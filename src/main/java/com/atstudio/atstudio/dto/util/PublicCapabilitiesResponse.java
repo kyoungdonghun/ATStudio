@@ -1,5 +1,6 @@
 package com.atstudio.atstudio.dto.util;
 
+import com.atstudio.atstudio.config.ConsentPolicyProperties.SignupPolicies;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -8,7 +9,8 @@ public record PublicCapabilitiesResponse(
         MailCapability emailVerification,
         MailCapability passwordReset,
         SocialLoginCapability socialLogin,
-        boolean testUsersEnabled
+        boolean testUsersEnabled,
+        SignupPolicies signupPolicies
 ) {
 
     public record MailCapability(

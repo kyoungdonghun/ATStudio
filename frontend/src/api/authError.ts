@@ -107,6 +107,7 @@ export function getProfileUpdateErrorMessage(error: unknown): string {
 export function getSignupErrorMessage(error: unknown): string {
   return getSafeAuthErrorMessage(error, {
     codeMessages: {
+      CONSENT_VERSION_CHANGED: '가입 약관이 변경되었습니다. 새로고침 후 원문을 다시 확인해주세요.',
       EMAIL_ALREADY_REGISTERED: '이미 가입된 이메일입니다.',
       ...PROFILE_FIELD_MESSAGES,
       PASSWORD_LOGIN_DISABLED: PASSWORD_LOGIN_DISABLED_MESSAGE,

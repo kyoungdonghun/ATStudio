@@ -1,0 +1,3 @@
+# WI015 · Checkout mode notice
+
+Approved REQ-20261124-ATS-006, SE, no dependencies or successor. Implement and test accurate checkout notices for initial charge and zero-cost re-registration, test/live/unknown/incomplete inputs through existing entry points. Preserve correct callers, checkout callbacks and pilot closure. Do not expose credentials or make provider calls. Tier 0: docs/standards/core-principles.md, development-standards.md, documentation-standards.md and glossary.md. Tier 1 security and quality policies. Tier 2: WI014 evidence, WI008 preflight. Use existing React guidelines, test/typecheck, standard Korean summary and evidence pack. No production or Git operations.

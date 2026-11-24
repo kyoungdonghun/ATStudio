@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { verifyEmail } from '@/api/auth';
+import { resendVerification, verifyEmail } from '@/api/auth';
 import { getEmailVerificationErrorMessage } from '@/api/authError';
 import styles from './EmailVerifyPage.module.css';
 
@@ -13,6 +13,50 @@ function isUnverifiedLoginNavigationState(state: unknown): boolean {
     typeof state === 'object' &&
     state !== null &&
     (state as EmailVerificationNavigationState).source === 'unverified-login'
+  );
+}
+
+function ResendForm() {
+  const [email, setEmail] = useState('');
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState('');
+
+  return (
+    <form
+      className={styles.form}
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (pending) return;
+        setPending(true);
+        setMessage('');
+        try {
+          await resendVerification(email.trim());
+          setMessage(
+            '인증 대기 중인 계정이면 메일을 받을 수 있습니다. 최근 요청했다면 1분 후 다시 시도해 주세요.',
+          );
+        } catch {
+          setMessage('지금은 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.');
+        } finally {
+          setPending(false);
+        }
+      }}
+    >
+      <label htmlFor="resend-email">가입한 이메일</label>
+      <input
+        className={styles.input}
+        id="resend-email"
+        type="email"
+        autoComplete="email"
+        required
+        maxLength={254}
+        value={email}
+        onChange={(event) => setEmail(event.target.value)}
+      />
+      <button className={styles.link} type="submit" disabled={pending}>
+        인증 메일 다시 요청
+      </button>
+      <span role="status">{message}</span>
+    </form>
   );
 }
 
@@ -82,6 +126,7 @@ export default function EmailVerifyPage() {
           </div>
           <h1 className={styles.title}>인증 실패</h1>
           <p className={styles.errorText}>{errorMessage}</p>
+          <ResendForm />
           <div className={styles.links}>
             <Link to="/login" className={styles.link}>
               로그인으로 돌아가기
@@ -105,6 +150,7 @@ export default function EmailVerifyPage() {
             ? '이메일 인증을 완료한 후 로그인할 수 있습니다. 가입할 때 받은 이메일의 인증 링크를 클릭해주세요.'
             : '이메일에서 인증 링크를 클릭해주세요.'}
         </p>
+        <ResendForm />
         <div className={styles.links}>
           <Link to="/login" className={styles.link}>
             로그인으로 돌아가기

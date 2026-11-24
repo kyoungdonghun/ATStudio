@@ -25,6 +25,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
             + "AND u.isDeleted = false ORDER BY u.id")
     List<User> findActiveAdminsForRoleChange();
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.email = :email AND u.isVerified = false AND u.isDeleted = false")
+    Optional<User> findUnverifiedByEmailForUpdate(@Param("email") String email);
+
     Optional<User> findOneByEmail(String email);
 
     @Query("SELECT u FROM User u WHERE u.email = :email AND u.isDeleted = false")

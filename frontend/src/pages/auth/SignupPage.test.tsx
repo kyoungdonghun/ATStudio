@@ -224,7 +224,20 @@ describe('SignupPage', () => {
   });
 
   it('requires separate terms and privacy consent and submits the approved consent contract', async () => {
+    const policies = {
+      terms: { version: 'v1@terms', text: '이용약관 시험 본문' },
+      privacy: { version: 'v1@privacy', text: '개인정보 시험 본문' },
+      marketing: { version: 'v1@marketing', text: '마케팅 시험 본문' },
+    };
+    usePublicCapabilitiesMock.mockReturnValue({
+      capabilities: buildCapabilities({ signupPolicies: policies }),
+      loading: false,
+      error: '',
+    });
+
     renderPage();
+    fireEvent.click(screen.getByText('이용약관 원문 (v1)'));
+    expect(screen.getByText(policies.terms.text)).toBeVisible();
 
     const terms = screen.getByRole('checkbox', { name: '이용약관 동의 (필수)' });
     const privacy = screen.getByRole('checkbox', { name: '개인정보 처리방침 동의 (필수)' });
@@ -267,6 +280,9 @@ describe('SignupPage', () => {
         job: 'EDITOR',
         companyName: undefined,
         userType: 'INDIVIDUAL',
+        termsVersion: policies.terms.version,
+        privacyVersion: policies.privacy.version,
+        marketingVersion: policies.marketing.version,
         termsAgreed: true,
         privacyAgreed: true,
         marketingAgreed: true,

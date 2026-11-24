@@ -63,6 +63,12 @@ public class AuthController {
                 .build());
     }
 
+    @PostMapping("/resend-verification")
+    public ResponseEntity<Void> resendVerification(@Valid @RequestBody VerificationResendRequest request) {
+        emailService.resendVerification(request.email());
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/forgot-password")
     public ResponseEntity<ResponseDTO<Void>> forgotPassword(
             @Valid @RequestBody ForgotPasswordRequest request) {

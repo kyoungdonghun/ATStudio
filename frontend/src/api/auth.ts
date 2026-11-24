@@ -18,6 +18,9 @@ export interface RegisterRequest {
   job: string | null;
   companyName?: string;
   userType: 'INDIVIDUAL' | 'BUSINESS';
+  termsVersion?: string;
+  privacyVersion?: string;
+  marketingVersion?: string;
   termsAgreed: boolean;
   privacyAgreed: boolean;
   marketingAgreed: boolean;
@@ -72,15 +75,21 @@ export interface OAuthProviderCapability {
   redirectUri: string | null;
 }
 
+export interface SignupPolicy {
+  version: string;
+  text: string;
+}
+
 export interface PublicCapabilitiesResponse {
+  signupPolicies?: { terms: SignupPolicy; privacy: SignupPolicy; marketing: SignupPolicy };
   passwordLoginEnabled: boolean;
   emailVerification: {
     enabled: boolean;
-    deliveryMode: 'UNCONFIGURED' | 'LOCAL_SMTP' | 'REMOTE_SMTP';
+    deliveryMode: 'UNCONFIGURED' | 'LOCAL_SMTP' | 'REMOTE_SMTP' | 'NCP_MAIL';
   };
   passwordReset: {
     enabled: boolean;
-    deliveryMode: 'UNCONFIGURED' | 'LOCAL_SMTP' | 'REMOTE_SMTP';
+    deliveryMode: 'UNCONFIGURED' | 'LOCAL_SMTP' | 'REMOTE_SMTP' | 'NCP_MAIL';
   };
   socialLogin: {
     google: OAuthProviderCapability;
@@ -173,6 +182,10 @@ export async function logoutSession(): Promise<LogoutSessionOutcome> {
   } catch {
     return 'unconfirmed';
   }
+}
+
+export async function resendVerification(email: string): Promise<void> {
+  await client.post('/auth/resend-verification', { email });
 }
 
 /** GET /api/auth/verify-email?token=... */

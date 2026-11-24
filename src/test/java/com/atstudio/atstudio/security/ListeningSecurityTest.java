@@ -73,6 +73,8 @@ class ListeningSecurityTest {
     }
 
     @Test void methodAndOperatorRoleRestrictions() throws Exception {
+        mvc.perform(post("/api/auth/resend-verification"))
+                .andExpect(status().isForbidden());
         mvc.perform(post("/api/auth/forgot-password").with(user("fixture").roles("ADMIN"))
                 .header("X-ATStudio-Client-IP", "192.0.2.10")).andExpect(status().isForbidden());
         mvc.perform(put("/api/tracks/1").with(user("fixture").roles("USER"))

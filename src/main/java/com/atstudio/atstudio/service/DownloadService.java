@@ -63,17 +63,16 @@ public class DownloadService {
                 .filter(Track::isActive)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.TRACK_NOT_FOUND));
 
-        // Re-download: if license already exists, skip count & just return file
         boolean isRedownload = licenseRepository.findByUserAndTrack(user, track).isPresent();
+        if (user.getRole() != UserRole.ADMIN) {
+            LocalDate accessDate = LocalDate.now(PilotAccess.SEOUL);
+            UserSubscription subscription = pilotMode ? pilotGrant : userSubscriptionRepository
+                    .findActiveByUser(user, accessDate)
+                    .filter(grant -> !grant.getStartedAt().isAfter(accessDate))
+                    .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
 
-        if (!isRedownload) {
-            // ADMIN bypasses subscription and daily limit checks
-            if (user.getRole() != UserRole.ADMIN) {
-                UserSubscription subscription = pilotMode ? pilotGrant : userSubscriptionRepository
-                        .findActiveByUser(user, LocalDate.now())
-                        .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
-
-                LocalDate today = pilotMode ? LocalDate.now(PilotAccess.SEOUL) : LocalDate.now();
+            if (!isRedownload) {
+                LocalDate today = pilotMode ? accessDate : LocalDate.now();
                 long todayCount = pilotMode ? PilotAccess.dayCount(trackDownloadRepository, user, today)
                         : trackDownloadRepository.countByUserAndDownloadedAtBetween(user,
                                 today.atStartOfDay(), today.plusDays(1).atStartOfDay());
@@ -82,7 +81,9 @@ public class DownloadService {
                     throw new BusinessException(BUSINESS_ERROR.DOWNLOAD_LIMIT_EXCEEDED);
                 }
             }
+        }
 
+        if (!isRedownload) {
             trackDownloadRepository.save(TrackDownload.builder()
                     .user(user)
                     .track(track)

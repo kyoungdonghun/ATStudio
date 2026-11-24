@@ -115,6 +115,9 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
             if ("/api/auth/login".equals(uri)) {
                 return RateLimitTarget.clientOnly(properties.getLogin(), "POST /api/auth/login");
             }
+            if ("/api/auth/resend-verification".equals(uri)) {
+                return RateLimitTarget.clientOnly(properties.getForgotPassword(), "POST /api/auth/resend-verification");
+            }
             if ("/api/auth/forgot-password".equals(uri)) {
                 return RateLimitTarget.clientOnly(properties.getForgotPassword(), "POST /api/auth/forgot-password");
             }

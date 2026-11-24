@@ -1,0 +1,3 @@
+# WI-20261124-ATS-013 · QA loopback proxy and built selling UI
+
+Approved REQ-20261124-ATS-005. Use real selling React/Spring, loopback proxy, synthetic isolated local DB/media/accounts and fake NCP/Toss. No external action. 012 and 013 supply 014; construct and test concurrently. Tier 0: docs/standards/core-principles.md, documentation-standards.md, development-standards.md, glossary.md. Tier 1: security-policy and quality-gates. Tier 2: deliverables/agent/WI-20261124-ATS-009 through 011 evidence packs. Record reproducible commands, actual surface and limitations, cleanup and standard summary/evidence. Reuse existing tooling. Avoid shipping test services in product artifacts.

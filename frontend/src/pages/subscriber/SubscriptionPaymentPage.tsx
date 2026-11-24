@@ -27,6 +27,7 @@ import styles from './SubscriptionPaymentPage.module.css';
 
 type BillingCycle = 'MONTHLY' | 'YEARLY';
 type BillingPurpose = 'SUBSCRIBE' | 'BILLING_AGREEMENT';
+type PreparedCheckout = BillingAgreementPrepareResponse & { mode: 'test' | 'live' };
 type RecoveryState = 'CHECKING' | 'RELOAD_FAILED' | 'UNKNOWN' | 'FAILED';
 
 interface BillingCallbackContext {
@@ -120,7 +121,7 @@ export default function SubscriptionPaymentPage() {
 
   const [plan, setPlan] = useState<SubscriptionPlan | null>(null);
   const [returnPlan, setReturnPlan] = useState<SubscriptionPlan | null>(null);
-  const [paymentOrder, setPaymentOrder] = useState<BillingAgreementPrepareResponse | null>(null);
+  const [paymentOrder, setPaymentOrder] = useState<PreparedCheckout | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -388,12 +389,16 @@ export default function SubscriptionPaymentPage() {
               ? found.priceYearly
               : found.priceMonthly
             : 0;
-        if (!isValidPreparedOrder(prepared, found.id, routeCycle, routePurpose, expectedAmount)) {
+        const mode = getCheckoutMode(prepared?.checkout?.clientKey);
+        if (
+          !mode ||
+          !isValidPreparedOrder(prepared, found.id, routeCycle, routePurpose, expectedAmount)
+        ) {
           setErrorMessage(INVALID_PREPARE_RESPONSE_MESSAGE);
           showToast('error', INVALID_PREPARE_RESPONSE_MESSAGE);
           return;
         }
-        setPaymentOrder(prepared);
+        setPaymentOrder({ ...prepared, mode });
       } catch (err: unknown) {
         if (!active) return;
         const errorCode = await getApiErrorCode(err);
@@ -642,15 +647,11 @@ export default function SubscriptionPaymentPage() {
         </div>
       )}
 
-      <div className={styles.pgNotice}>
-        <div className={styles.pgText}>
-          {isBillingAgreementOnly
-            ? 'Toss 테스트 환경에서 결제수단만 다시 등록합니다. 이 단계에서는 플랜 변경 차액이 결제되지 않으며, 등록 후 내 구독 화면에서 변경을 확정합니다.'
-            : 'Toss 테스트 환경에서 자동결제 수단을 등록하고, 서버가 빌링키 발급과 첫 결제를 확인한 뒤에만 구독이 시작됩니다.'}
-          <br />
-          {'authKey, customerKey, billingKey, 카드 원문 정보는 화면에 표시하지 않습니다.'}
+      {paymentOrder && (
+        <div className={styles.pgNotice}>
+          <div className={styles.pgText}>{getCheckoutNotice(paymentOrder)}</div>
         </div>
-      </div>
+      )}
 
       <div className={styles.providerPanel}>
         <div className={styles.providerHeader}>
@@ -782,6 +783,24 @@ function toOptionalNonNegativeInteger(value: string | null): number | null {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
+function getCheckoutMode(clientKey: unknown): PreparedCheckout['mode'] | null {
+  if (typeof clientKey !== 'string' || !/^(test|live)_ck_[A-Za-z0-9_-]+$/.test(clientKey)) {
+    return null;
+  }
+  return clientKey.startsWith('live_') ? 'live' : 'test';
+}
+
+function getCheckoutNotice(order: PreparedCheckout): string {
+  if (order.purpose === 'BILLING_AGREEMENT') {
+    return order.mode === 'live'
+      ? '토스페이먼츠에 실제 정기결제 카드를 다시 등록합니다. 지금 청구되는 금액은 0원입니다. 플랜 변경은 등록 후 내 구독에서 확정합니다.'
+      : '토스페이먼츠 테스트 환경에서 카드 재등록을 연습합니다. 실제 청구는 없습니다.';
+  }
+  return order.mode === 'live'
+    ? `카드 인증을 마치면 실제 첫 결제가 진행됩니다. 첫 구독료는 ${formatPrice(order.amount)}이며, 이후 ${order.billingCycle === 'MONTHLY' ? '매월' : '매년'} 자동결제됩니다.`
+    : '토스페이먼츠 테스트 환경에서 첫 결제와 정기결제를 시험합니다. 실제 청구는 없습니다.';
+}
+
 function isValidPreparedOrder(
   response: BillingAgreementPrepareResponse,
   subscriptionId: number,
@@ -803,7 +822,6 @@ function isValidPreparedOrder(
     isUsableExpiry(response.expiresAt) &&
     checkout?.type === 'TOSS_BILLING_AUTH' &&
     checkout.method === 'CARD' &&
-    isNonBlank(checkout.clientKey) &&
     isNonBlank(checkout.customerKey) &&
     isUsableCheckoutUrl(checkout.successUrl) &&
     isUsableCheckoutUrl(checkout.failUrl)

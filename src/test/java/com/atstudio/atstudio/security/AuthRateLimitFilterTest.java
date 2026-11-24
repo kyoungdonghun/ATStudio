@@ -266,6 +266,7 @@ class AuthRateLimitFilterTest {
     void passwordAndTokenRecoveryEndpointsHaveIndependentClientLimits() throws Exception {
         for (String uri : List.of(
                 "/api/auth/forgot-password",
+                "/api/auth/resend-verification",
                 "/api/auth/reset-password",
                 "/api/auth/refresh")) {
             MockHttpServletRequest first = request("POST", uri, "203.0.113.60");

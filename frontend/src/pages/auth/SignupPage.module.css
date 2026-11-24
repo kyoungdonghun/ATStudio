@@ -142,6 +142,15 @@
   color: var(--text1);
 }
 
+.policyText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.policyText summary {
+  cursor: pointer;
+}
+
 .consentOption {
   display: flex;
   align-items: center;

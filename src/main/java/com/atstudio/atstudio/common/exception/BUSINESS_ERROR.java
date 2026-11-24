@@ -24,6 +24,11 @@ public enum BUSINESS_ERROR {
             "이미 존재하는 데이터입니다.",
             "중복된 리소스를 생성하려고 했습니다."),
 
+    CONSENT_VERSION_CHANGED(
+            HttpStatus.CONFLICT,
+            "가입 약관이 변경되었습니다. 새로고침 후 다시 확인해 주세요.",
+            "가입 약관 버전이 일치하지 않습니다."),
+
     INVALID_ARGUMENT(
             HttpStatus.BAD_REQUEST,
             "입력값이 올바르지 않습니다. 다시 확인해주세요.",

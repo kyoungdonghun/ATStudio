@@ -21,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.atstudio.atstudio.config.ConsentPolicyProperties;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -50,6 +51,14 @@ public class UtilService {
     private final TrackDownloadRepository trackDownloadRepository;
     private final TestUserBootstrapProperties testUserBootstrapProperties;
     private final PasswordLoginPolicy passwordLoginPolicy;
+
+    private final ConsentPolicyProperties consentPolicies;
+
+    @Value("${app.listening.enabled:false}")
+    private boolean listening;
+
+    @Value("${app.mail.transport:smtp}")
+    private String mailTransport;
 
     @Value("${spring.mail.host:}")
     private String mailHost;
@@ -99,7 +108,8 @@ public class UtilService {
                         buildProviderCapability(kakaoClientId, kakaoClientSecret, kakaoRedirectUri),
                         buildProviderCapability(naverClientId, naverClientSecret, naverRedirectUri)
                 ),
-                testUserBootstrapProperties.isEnabled()
+                testUserBootstrapProperties.isEnabled(),
+                listening ? null : consentPolicies.getSignupPolicies()
         );
     }
 
@@ -243,6 +253,7 @@ public class UtilService {
     }
 
     private String resolveMailDeliveryMode() {
+        if ("ncp".equals(mailTransport)) return "NCP_MAIL";
         if (!StringUtils.hasText(mailHost)) {
             return UNCONFIGURED;
         }

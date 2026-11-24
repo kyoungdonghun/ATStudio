@@ -334,10 +334,51 @@ describe('SubscriptionPaymentPage', () => {
     });
   });
 
+  it.each([
+    ['MONTHLY', 9900, '₩9,900', '매월'],
+    ['YEARLY', 99000, '₩99,000', '매년'],
+  ])(
+    'discloses a LIVE %s first charge before billing auth',
+    async (cycle, amount, price, period) => {
+      prepareBillingAgreementMock.mockResolvedValue(
+        preparedResponse({ billingCycle: cycle, amount }, { clientKey: 'live_ck_fixture' }),
+      );
+      renderPage(
+        `/subscriptions/checkout?planId=1&userType=INDIVIDUAL&billingCycle=${cycle}&purpose=SUBSCRIBE`,
+      );
+      const notice = await screen.findByText(/실제 첫 결제가 진행됩니다/);
+      expect(notice).toHaveTextContent(String(price));
+      expect(notice).toHaveTextContent(String(period));
+      expect(screen.queryByText(/테스트 환경/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' })).toBeEnabled();
+      expect(window.TossPayments).not.toHaveBeenCalled();
+      expect(screen.queryByText(/live_ck_fixture/)).not.toBeInTheDocument();
+    },
+  );
+
+  it('discloses LIVE card re-registration without an immediate charge', async () => {
+    prepareBillingAgreementMock.mockResolvedValue(
+      preparedResponse(
+        { purpose: 'BILLING_AGREEMENT', amount: 0 },
+        { clientKey: 'live_ck_fixture' },
+      ),
+    );
+    renderPage(
+      '/subscriptions/checkout?planId=1&userType=INDIVIDUAL&billingCycle=MONTHLY&purpose=BILLING_AGREEMENT',
+    );
+    expect(await screen.findByText(/실제 정기결제 카드를 다시 등록합니다/)).toHaveTextContent(
+      '0원',
+    );
+    expect(screen.queryByText(/테스트 환경|실제 첫 결제가 진행됩니다/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '카드 등록하기' })).toBeEnabled();
+    expect(window.TossPayments).not.toHaveBeenCalled();
+  });
+
   it('opens Toss billing auth without one-time payment confirm', async () => {
     renderPage();
 
     await screen.findByText('ATS-BILL-1');
+    expect(screen.getByText(/테스트 환경에서 첫 결제/)).toHaveTextContent('실제 청구는 없습니다');
     fireEvent.click(screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' }));
 
     await waitFor(() => {
@@ -413,6 +454,9 @@ describe('SubscriptionPaymentPage', () => {
     });
 
     await screen.findByText('결제수단 등록');
+    expect(screen.getByText(/테스트 환경에서 카드 재등록/)).toHaveTextContent(
+      '실제 청구는 없습니다',
+    );
     expect(screen.getByText('즉시 결제 없음')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '카드 등록하기' }));
@@ -719,6 +763,12 @@ describe('SubscriptionPaymentPage', () => {
     ['checkout type', () => preparedResponse({}, { type: 'OTHER' })],
     ['checkout method', () => preparedResponse({}, { method: 'TRANSFER' })],
     ['client key', () => preparedResponse({}, { clientKey: ' ' })],
+    ['unrecognized mode', () => preparedResponse({}, { clientKey: 'demo_ck_fixture' })],
+    ['server key role', () => preparedResponse({}, { clientKey: 'live_sk_fixture' })],
+    ['missing client key body', () => preparedResponse({}, { clientKey: 'test_ck_' })],
+    ['embedded whitespace', () => preparedResponse({}, { clientKey: 'live_ck_bad value' })],
+    ['missing checkout', () => preparedResponse({ checkout: null })],
+    ['inactive agreement', () => preparedResponse({ agreementStatus: 'SUSPENDED' })],
     ['customer key', () => preparedResponse({}, { customerKey: '' })],
     ['success URL', () => preparedResponse({}, { successUrl: '' })],
     ['fail URL', () => preparedResponse({}, { failUrl: '' })],
@@ -738,6 +788,9 @@ describe('SubscriptionPaymentPage', () => {
     const buttons = screen.getAllByRole('button');
     const billingAuthButton = buttons[buttons.length - 1];
     expect(billingAuthButton).toBeDisabled();
+    expect(
+      screen.queryByText(/테스트 환경|실제 첫 결제가 진행됩니다|실제 정기결제 카드/),
+    ).not.toBeInTheDocument();
     fireEvent.click(billingAuthButton);
     expect(window.TossPayments).not.toHaveBeenCalled();
     expect(requestBillingAuthMock).not.toHaveBeenCalled();

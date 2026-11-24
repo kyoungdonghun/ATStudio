@@ -138,3 +138,22 @@ tasks.named('jacocoTestCoverageVerification') {
 tasks.named('check') {
     dependsOn tasks.named('jacocoTestCoverageVerification')
 }
+
+def checkSalesCandidate = tasks.register('checkSalesCandidate', Exec) {
+    group = 'distribution'
+    description = 'Validate the local sales candidate settings supplied on stdin.'
+    workingDir projectDir
+    standardInput = System.in
+    commandLine 'python', '-B', 'scripts/deployment/check_sales_candidate.py',
+            providers.gradleProperty('salesPaymentMode').getOrElse('off')
+}
+
+tasks.named('bootJar') {
+    mustRunAfter checkSalesCandidate
+}
+
+tasks.register('prepareSalesCandidate') {
+    group = 'distribution'
+    description = 'Check the sales settings and prepare the local Spring Boot JAR.'
+    dependsOn checkSalesCandidate, tasks.named('bootJar')
+}

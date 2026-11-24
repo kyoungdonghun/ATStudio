@@ -68,8 +68,25 @@ public class EmailService {
     }
 
     @Transactional
+    public void resendVerification(String email) {
+        passwordLoginPolicy.ensureEnabled();
+        userRepository.findUnverifiedByEmailForUpdate(email).ifPresent(user -> {
+            // 계정 단위 재요청 제한으로 여러 장치에서 연달아 링크가 교체되는 일을 막는다.
+            boolean recentlySent = emailTokenRepository.findFirstByUserOrderByCreatedAtDesc(user)
+                    .filter(previous -> previous.getCreatedAt().isAfter(LocalDateTime.now().minusMinutes(1)))
+                    .isPresent();
+            if (!recentlySent) sendVerificationEmail(user);
+        });
+    }
+
+    @Transactional
     public void verifyEmail(String token) {
-        EmailVerificationToken verificationToken = emailTokenRepository.findByToken(token)
+        Long userId = emailTokenRepository.findUserIdByToken(token)
+                .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.INVALID_TOKEN));
+        User user = userRepository.findByIdForUpdate(userId)
+                .filter(candidate -> !candidate.isDeleted())
+                .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.INVALID_TOKEN));
+        EmailVerificationToken verificationToken = emailTokenRepository.findByTokenForUpdate(token, userId)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.INVALID_TOKEN));
 
         if (verificationToken.isUsed()) {
@@ -81,7 +98,6 @@ public class EmailService {
 
         verificationToken.markUsed();
 
-        User user = verificationToken.getUser();
         user.verify();
     }
 

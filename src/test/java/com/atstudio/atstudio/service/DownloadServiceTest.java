@@ -121,13 +121,15 @@ class DownloadServiceTest {
         given(userRepository.findByIdForUpdate(1L)).willReturn(Optional.of(user));
         given(trackRepository.findByIdForUpdate(1L)).willReturn(Optional.of(track));
         given(licenseRepository.findByUserAndTrack(user, track)).willReturn(Optional.of(buildLicense(user, track)));
+        given(userSubscriptionRepository.findActiveByUser(eq(user), any(LocalDate.class)))
+                .willReturn(Optional.of(buildSubscription(1)));
         given(storageService.loadAsResource(eq(StorageRoot.PUBLIC), anyString())).willReturn(mockResource);
 
         assertThat(downloadService.download(1L, userDetails)).isSameAs(mockResource);
 
         verify(licenseRepository, never()).save(any());
         verify(trackRepository, never()).incrementDownloadCountAtomically(anyLong());
-        verifyNoInteractions(userSubscriptionRepository, trackDownloadRepository);
+        verifyNoInteractions(trackDownloadRepository);
     }
 
     @Test

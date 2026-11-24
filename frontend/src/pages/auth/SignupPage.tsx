@@ -54,11 +54,18 @@ export default function SignupPage() {
   const [phoneCompany, setPhoneCompany] = useState('');
   const [job, setJob] = useState('');
   const [companyName, setCompanyName] = useState('');
-  const [termsAgreed, setTermsAgreed] = useState(false);
-  const [privacyAgreed, setPrivacyAgreed] = useState(false);
-  const [marketingAgreed, setMarketingAgreed] = useState(false);
+  const [termsConsent, setTermsConsent] = useState<string | null>(null);
+  const [privacyConsent, setPrivacyConsent] = useState<string | null>(null);
+  const [marketingConsent, setMarketingConsent] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const policies = capabilities?.signupPolicies;
+  const termsVersion = policies?.terms.version ?? 'legacy';
+  const privacyVersion = policies?.privacy.version ?? 'legacy';
+  const marketingVersion = policies?.marketing.version ?? 'legacy';
+  const termsAgreed = termsConsent === termsVersion;
+  const privacyAgreed = privacyConsent === privacyVersion;
+  const marketingAgreed = marketingConsent === marketingVersion;
   const isPasswordLoginEnabled = capabilities?.passwordLoginEnabled === true;
   const isEmailVerificationAvailable = capabilities?.emailVerification.enabled === true;
   const isSignupEnabled = isPasswordLoginEnabled && isEmailVerificationAvailable;
@@ -172,6 +179,11 @@ export default function SignupPage() {
         job: userType === 'BUSINESS' ? null : job,
         companyName: userType === 'BUSINESS' ? companyName.trim() : undefined,
         userType,
+        ...(policies && {
+          termsVersion,
+          privacyVersion,
+          ...(marketingAgreed && { marketingVersion }),
+        }),
         termsAgreed,
         privacyAgreed,
         marketingAgreed,
@@ -405,32 +417,56 @@ export default function SignupPage() {
 
           <fieldset className={styles.consentGroup}>
             <legend className={styles.consentLegend}>약관 동의</legend>
+            {policies && (
+              <details className={styles.policyText}>
+                <summary>이용약관 원문 ({policies.terms.version.split('@')[0]})</summary>
+                <p>{policies.terms.text}</p>
+              </details>
+            )}
             <label className={styles.consentOption} htmlFor="signup-terms-agreed">
               <input
                 id="signup-terms-agreed"
                 type="checkbox"
                 checked={termsAgreed}
-                onChange={(event) => setTermsAgreed(event.target.checked)}
+                onChange={(event) => setTermsConsent(event.target.checked ? termsVersion : null)}
                 required
               />
               <span>이용약관 동의 (필수)</span>
             </label>
+            {policies && (
+              <details className={styles.policyText}>
+                <summary>개인정보 처리방침 원문 ({policies.privacy.version.split('@')[0]})</summary>
+                <p>{policies.privacy.text}</p>
+              </details>
+            )}
             <label className={styles.consentOption} htmlFor="signup-privacy-agreed">
               <input
                 id="signup-privacy-agreed"
                 type="checkbox"
                 checked={privacyAgreed}
-                onChange={(event) => setPrivacyAgreed(event.target.checked)}
+                onChange={(event) =>
+                  setPrivacyConsent(event.target.checked ? privacyVersion : null)
+                }
                 required
               />
               <span>개인정보 처리방침 동의 (필수)</span>
             </label>
+            {policies && (
+              <details className={styles.policyText}>
+                <summary>
+                  마케팅 정보 수신 원문 ({policies.marketing.version.split('@')[0]})
+                </summary>
+                <p>{policies.marketing.text}</p>
+              </details>
+            )}
             <label className={styles.consentOption} htmlFor="signup-marketing-agreed">
               <input
                 id="signup-marketing-agreed"
                 type="checkbox"
                 checked={marketingAgreed}
-                onChange={(event) => setMarketingAgreed(event.target.checked)}
+                onChange={(event) =>
+                  setMarketingConsent(event.target.checked ? marketingVersion : null)
+                }
               />
               <span>마케팅 정보 수신 동의 (선택)</span>
             </label>

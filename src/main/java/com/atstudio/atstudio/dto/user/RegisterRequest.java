@@ -64,4 +64,11 @@ public class RegisterRequest {
     private Boolean privacyAgreed;
 
     private Boolean marketingAgreed;
+
+    @Size(max = 100)
+    private String termsVersion;
+    @Size(max = 100)
+    private String privacyVersion;
+    @Size(max = 100)
+    private String marketingVersion;
 }

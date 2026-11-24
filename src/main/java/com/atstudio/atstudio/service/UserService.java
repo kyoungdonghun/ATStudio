@@ -472,12 +472,31 @@ public class UserService {
     }
 
     private void recordAcceptedConsents(User user, RegisterRequest request) {
+        var policies = consentPolicyProperties.getSignupPolicies();
+        if (policies != null) {
+            saveDisplayedConsent(user, UserConsentType.TERMS_OF_SERVICE, request.getTermsVersion(), policies.terms());
+            saveDisplayedConsent(user, UserConsentType.PRIVACY_COLLECTION_AND_USE, request.getPrivacyVersion(), policies.privacy());
+            if (Boolean.TRUE.equals(request.getMarketingAgreed())) {
+                saveDisplayedConsent(user, UserConsentType.MARKETING, request.getMarketingVersion(), policies.marketing());
+            }
+            return;
+        }
+        if (request.getTermsVersion() != null || request.getPrivacyVersion() != null || request.getMarketingVersion() != null) {
+            throw new BusinessException(BUSINESS_ERROR.CONSENT_VERSION_CHANGED);
+        }
         recordConsent(user, UserConsentType.TERMS_OF_SERVICE);
         recordConsent(user, UserConsentType.PRIVACY_COLLECTION_AND_USE);
 
         if (Boolean.TRUE.equals(request.getMarketingAgreed())) {
             recordConsent(user, UserConsentType.MARKETING);
         }
+    }
+
+    private void saveDisplayedConsent(User user, UserConsentType type, String submitted, ConsentPolicyProperties.Document document) {
+        if (!document.version().equals(submitted)) {
+            throw new BusinessException(BUSINESS_ERROR.CONSENT_VERSION_CHANGED);
+        }
+        userConsentRepository.save(UserConsent.agree(user, type, submitted));
     }
 
     private void recordConsent(User user, UserConsentType consentType) {

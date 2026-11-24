@@ -21,6 +21,7 @@ import com.atstudio.atstudio.service.auth.PasswordLoginPolicy;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import com.atstudio.atstudio.config.ConsentPolicyProperties;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -48,6 +49,8 @@ class UtilServiceTest {
     @Mock TrackDownloadRepository trackDownloadRepository;
     @Mock TestUserBootstrapProperties testUserBootstrapProperties;
     @Mock PasswordLoginPolicy passwordLoginPolicy;
+
+    @Mock ConsentPolicyProperties consentPolicies;
 
     @InjectMocks UtilService utilService;
 
@@ -105,6 +108,24 @@ class UtilServiceTest {
         assertThat(result.dailyLimit()).isEqualTo(0);
         assertThat(result.remaining()).isEqualTo(0);
         assertThat(result.nextResetAt()).isEqualTo(LocalDate.now().plusDays(1).atStartOfDay());
+    }
+
+    @Test
+    void ncpCapabilitiesAreIndependentOfSmtpHost() {
+        given(passwordLoginPolicy.isEnabled()).willReturn(true);
+        ReflectionTestUtils.setField(utilService, "mailTransport", "ncp");
+        ReflectionTestUtils.setField(utilService, "mailHost", "localhost");
+        var capabilities = utilService.getPublicCapabilities();
+        assertThat(capabilities.emailVerification().enabled()).isTrue();
+        assertThat(capabilities.emailVerification().deliveryMode()).isEqualTo("NCP_MAIL");
+        assertThat(capabilities.passwordReset()).isEqualTo(capabilities.emailVerification());
+    }
+
+    @Test
+    void listeningCapabilitiesNeverPublishSellingSignupPolicies() {
+        ReflectionTestUtils.setField(utilService, "listening", true);
+        assertThat(utilService.getPublicCapabilities().signupPolicies()).isNull();
+        verify(consentPolicies, never()).getSignupPolicies();
     }
 
     // ── getPublicCapabilities() ──────────────────────────────────────────────

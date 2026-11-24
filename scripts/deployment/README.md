@@ -14,6 +14,34 @@ dependencies:
 
 # Offline Deployment Template Audit
 
+## B2 local sales candidate preparation
+
+Run the Gradle `prepareSalesCandidate` task from the repository root. It runs the
+existing public-template audit together with the candidate's consent-binding and
+Toss field checks before packaging the Spring Boot JAR. Python 3 must be on PATH.
+For a local payment-disabled rehearsal in PowerShell:
+
+```powershell
+'APP_CONSENT_POLICY_BIND_AT_SIGNUP=true' | .\gradlew.bat --offline --no-configuration-cache prepareSalesCandidate
+```
+
+For a synthetic billing rehearsal, select `-PsalesPaymentMode=test` and pipe
+the consent setting plus the selected `APP_BASE_URL`, `TOSS_CLIENT_KEY`,
+`TOSS_SECRET_KEY`, `TOSS_BILLING_AUTH_SUCCESS_URL` and `TOSS_BILLING_AUTH_FAIL_URL`
+assignments to the same task. Include any overridden Toss endpoint fields as well.
+Use only the selected fields from the same configuration source intended for
+the candidate. Supply secret-bearing values by protected pipe, not CLI arguments.
+The checker expects single-line KEY=value entries and never writes their values.
+An explicit `live` mode validates field shape offline; it grants no authority
+to deploy or charge. For each run use the process exit status; an older JAR may
+still exist after a failed run. Ordinary `bootJar` and pilot preparation use
+their existing behavior.
+
+This task prepares a local backend artifact. The projection does not establish
+effective Spring settings, approved policy bodies, MID ownership, scheduler
+state, frontend/edge installation or provider operation. The target must supply
+the same binding flag and the approved versioned policy texts on actual startup.
+
 > Purpose: Detect regression in unrendered single-VPS candidates without applying them.
 
 ## 2026-10-10 Implementation

@@ -30,6 +30,17 @@ class AuthControllerTest {
     @MockitoBean EmailService emailService;
 
     @Test
+    void anonymousResendReturnsEmptyResponseAndRejectsMalformedAddresses() throws Exception {
+        mockMvc.perform(post("/api/auth/resend-verification").contentType("application/json")
+                        .content("{\"email\":\"person@example.invalid\"}"))
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
+        verify(emailService).resendVerification("person@example.invalid");
+        mockMvc.perform(post("/api/auth/resend-verification").contentType("application/json")
+                        .content("{\"email\":\"invalid\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     @DisplayName("POST /api/auth/logout - 비인증 요청은 401")
     void logout_unauthenticated_returns401() throws Exception {
         mockMvc.perform(post("/api/auth/logout"))
