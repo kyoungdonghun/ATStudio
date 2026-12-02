@@ -25,7 +25,8 @@ import runtime
 
 
 ADDRESS = "fixture@example.invalid"
-JAR = ROOT / "build/WI-20261124-ATS-009/gradle/libs/ATStudio-0.0.1-SNAPSHOT.jar"
+JAR = ROOT / "build/libs/ATStudio-0.0.1-SNAPSHOT.jar"
+PINNED_APP_JAR = ROOT / "build/WI-20261124-ATS-009/gradle/libs/ATStudio-0.0.1-SNAPSHOT.jar"
 CLASSES = ROOT / "build/wi004-sender-classes"
 
 
@@ -45,15 +46,16 @@ def rendered(reset, origin=relay.PREFIX, nickname="Mail1234abcd"):
 
 
 class FakeProvider:
-    def __init__(self, sales=False):
+    def __init__(self, sales=False, jar=JAR):
         self.calls = []
         self.sales = sales
+        self.jar = jar
         self.fail = False
 
     def validate(self, stage, fields):
         cmd = ["java", "-Xmx96m", "-Dloader.path=" + str(CLASSES),
                "-Dloader.main=" + ("SalesMailSubmit" if self.sales else "DomainTrialSend"),
-               "-cp", str(JAR), runtime.LOADER, "dry", str(stage)]
+               "-cp", str(self.jar), runtime.LOADER, "dry", str(stage)]
         raw = [x.encode() for x in fields + ["dummy", "dummy", "ncp:mail:kr:fixture:atstudio-mail"]]
         result = subprocess.run(cmd, input=b"".join(struct.pack(">I", len(x)) + x for x in raw),
                                 capture_output=True, timeout=15)
@@ -66,6 +68,17 @@ class FakeProvider:
 
 
 class PolicyTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        global CLASSES
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.addClassCleanup(setattr, sys.modules[__name__], "CLASSES", CLASSES)
+        CLASSES = Path(tmp.name)
+        subprocess.run(["javac", "--release", "17", "-encoding", "UTF-8", "-d", str(CLASSES),
+                        *(str(HERE / source) for source in
+                          ("SensTrialSubmit.java", "DomainTrialSend.java", "SalesMailSubmit.java"))], check=True)
+
     def test_restart_duplicate_and_unknown(self):
         with tempfile.TemporaryDirectory() as t:
             db, worker = Path(t) / "ledger", FakeProvider()
@@ -133,9 +146,9 @@ def app_journey(sales=False):
     gradle = Path(os.environ.get("GRADLE_USER_HOME", str(Path.home() / ".gradle")))
     h2 = next((gradle / "caches/modules-2/files-2.1/com.h2database/h2/2.4.240").glob("*/*.jar"))
     assert hashlib.sha256(h2.read_bytes()).hexdigest() == runtime.H2_HASH
-    assert hashlib.sha256(JAR.read_bytes()).hexdigest() == runtime.JAR_HASH
+    assert hashlib.sha256(PINNED_APP_JAR.read_bytes()).hexdigest() == runtime.JAR_HASH
     with tempfile.TemporaryDirectory() as t, relay.SMTPServer(("127.0.0.1", 0), relay.SMTP) as server:
-        root, worker = Path(t), FakeProvider(sales)
+        root, worker = Path(t), FakeProvider(sales, jar=PINNED_APP_JAR)
         db = root / "ledger"
         server.password = b"internal-synthetic-hop-only"
         if sales:
@@ -166,7 +179,7 @@ def app_journey(sales=False):
                                        text=True, errors="replace", check=True).stderr
         java_home = Path(re.search(r"(?m)^\s*java\.home = (.+)$", java_settings)[1].strip())
         java = java_home / "bin" / ("java.exe" if os.name == "nt" else "java")
-        args = [str(java), "-Xmx384m", "-Dloader.path=" + str(h2), "-cp", str(JAR), runtime.LOADER]
+        args = [str(java), "-Xmx384m", "-Dloader.path=" + str(h2), "-cp", str(PINNED_APP_JAR), runtime.LOADER]
         with (root / "app.log").open("wb") as log:
             proc = subprocess.Popen(args, env=env, cwd=root, stdout=log, stderr=log)
         try:
