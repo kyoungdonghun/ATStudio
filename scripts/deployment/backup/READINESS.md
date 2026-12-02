@@ -62,8 +62,9 @@ recovery, recurring operation or independent alert delivery.
    91,570,225-byte single-run bound would be 2,747,106,750 bytes for 30 attempts
    before existing storage/reserve; it is not current billing or a full-DR bound.
 4. Implement/verify real host-specific hooks and independent alert transport.
-   Reuse `existing-ID1-mailbox` and current Gmail; no new recipient/account request
-   is needed. An independent monitor must detect host outage and missed schedules,
+   Use `client-admin-gmail` for the selected client's administrator mailbox. Historical
+   plans may retain `existing-ID1-mailbox`. Resolve the selected reference privately
+   in the independent monitor configuration. An independent monitor must detect host outage and missed schedules,
    deliver a failure notification and retain acknowledgement evidence. Local status
    output and an acknowledgement reference alone do not prove delivery.
 5. Independently validate real receipts and protected credential restoration on

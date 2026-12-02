@@ -69,6 +69,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/auth/verify-email").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/forgot-password", "/api/auth/resend-verification").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/reset-password").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/marketing/unsubscribe").permitAll()
+                .requestMatchers("/api/users/me/marketing").access(USER_ONLY_ACCESS)
                 .requestMatchers(HttpMethod.GET, "/api/utils/public-capabilities").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/utils/check-email").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/utils/check-phone").permitAll()

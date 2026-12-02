@@ -25,6 +25,8 @@ import com.atstudio.atstudio.repository.PaymentOrderRepository;
 import com.atstudio.atstudio.repository.SubscriptionRepository;
 import com.atstudio.atstudio.repository.SubscriptionPaymentRepository;
 import com.atstudio.atstudio.repository.UserSubscriptionRepository;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -47,7 +49,7 @@ public class PaymentCommandTransactionService {
 
     private static final PaymentProviderType RECURRING_PROVIDER = PaymentProviderType.TOSS;
     private static final int STALE_PROCESSING_MINUTES = 15;
-    private static final int RENEWAL_GRACE_DAYS = 3;
+    static final int RENEWAL_GRACE_DAYS = 3;
     private static final int RENEWAL_MAX_RETRY_COUNT = 3;
     private static final int MAX_FAILURE_CODE_LENGTH = 100;
     private static final int MAX_FAILURE_MESSAGE_LENGTH = 500;
@@ -65,6 +67,10 @@ public class PaymentCommandTransactionService {
     private final PaymentReceiptEvidenceService paymentReceiptEvidenceService;
     private final PaymentReconciliationIncidentService incidentService;
     private final PaymentCommandKeyFactory keyFactory;
+    private final ApplicationEventPublisher events;
+    private final PricingConsentService pricing;
+    @Value("${app.mail.billing.enabled:false}")
+    private boolean billingMailEnabled;
 
     @Transactional(
             propagation = Propagation.REQUIRES_NEW,
@@ -280,6 +286,11 @@ public class PaymentCommandTransactionService {
         if (order == null && agreement.getRenewalRetryAt() != null) {
             return RenewalClaim.skipped(billingAgreementID);
         }
+        if ((order == null || order.getStatus() == PaymentOrderStatus.FAILED)
+                && !pricing.permits(current, billingPeriodStart)) {
+            agreement.suspend();
+            return RenewalClaim.skipped(billingAgreementID);
+        }
         if (order == null) {
             order = createRenewalOrder(agreement, current, billingPeriodStart);
         }
@@ -315,6 +326,9 @@ public class PaymentCommandTransactionService {
         LocalDate graceEndsAt = renewalGraceEndsAt(order);
         if (today.isAfter(graceEndsAt)) {
             finalizeRenewalFailure(agreement, current, graceEndsAt, today);
+            if (billingMailEnabled) {
+                events.publishEvent(BillingNotices.renewalFailure(order, graceEndsAt, null, true));
+            }
             return RenewalClaim.failedWithoutAttempt(
                     billingAgreementID,
                     order.getOrderId(),
@@ -346,7 +360,7 @@ public class PaymentCommandTransactionService {
                 providerIdempotencyKey);
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = PriceConsentWithdrawn.class)
     public void authorizeRenewalProviderCall(Long agreementID, String orderID) {
         LockedBillingCommand command = lockBillingCommand(agreementID, orderID);
         PaymentOrder order = command.order();
@@ -359,6 +373,15 @@ public class PaymentCommandTransactionService {
         }
         validateRenewalOrder(order, command.agreement(), current, command.agreement().getNextBillingAt());
         validateRenewalCancellationFence(command.agreement(), current);
+        if (!pricing.permits(current, order.getBillingPeriodStart())) {
+            order.markCancelled("New renewal amount was not authorized before provider submission.");
+            command.agreement().suspend();
+            throw new PriceConsentWithdrawn();
+        }
+    }
+
+    private static final class PriceConsentWithdrawn extends BusinessException {
+        private PriceConsentWithdrawn() { super(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE); }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -521,6 +544,9 @@ public class PaymentCommandTransactionService {
         if (finalFailure) {
             finalizeRenewalFailure(agreement, subscription, graceEndsAt, today);
         }
+        if (billingMailEnabled && (finalFailure || order.getProviderAttempt() == 1)) {
+            events.publishEvent(BillingNotices.renewalFailure(order, graceEndsAt, nextRetryAt, finalFailure));
+        }
         return new RenewalFailureResult(order.getOrderId(), agreement.getUser(), graceEndsAt, finalFailure);
     }
 
@@ -563,6 +589,9 @@ public class PaymentCommandTransactionService {
             order.markDone(order.getPgTransactionId(), existingSubscription, order.getProviderPayload());
             activateAgreement(agreement, existingSubscription);
             agreement.recordSuccessfulCharge(existingSubscription.getExpiresAt());
+            if (billingMailEnabled) {
+                events.publishEvent(BillingNotices.payment(order, existingSubscription, agreement, false, false));
+            }
             return toConfirmResponse(order, agreement);
         }
 
@@ -602,8 +631,12 @@ public class PaymentCommandTransactionService {
                 .build());
 
         order.markDone(order.getPgTransactionId(), userSubscription, order.getProviderPayload());
+        pricing.recordNewCheckout(order, LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")));
         activateAgreement(agreement, userSubscription);
         agreement.recordSuccessfulCharge(userSubscription.getExpiresAt());
+        if (billingMailEnabled) {
+            events.publishEvent(BillingNotices.payment(order, userSubscription, agreement, false, false));
+        }
         paymentReceiptEvidenceService.publishSuccessfulChargeEvidence(
                 order,
                 subscriptionPayment,
@@ -667,6 +700,9 @@ public class PaymentCommandTransactionService {
         current.upgradeKeepingPeriod(order.getSubscription(), targetBillingCycle);
         order.markDone(order.getPgTransactionId(), current, order.getProviderPayload());
         agreement.recordSuccessfulCharge(agreement.getNextBillingAt());
+        if (billingMailEnabled) {
+            events.publishEvent(BillingNotices.payment(order, current, agreement, false, false));
+        }
         paymentReceiptEvidenceService.publishSuccessfulChargeEvidence(
                 order,
                 existingPayment,
@@ -714,6 +750,8 @@ public class PaymentCommandTransactionService {
                     .build());
         }
 
+        boolean recovered = order.getProviderAttempt() > 1;
+        boolean changed = current.hasPending();
         LocalDate periodStart = order.getBillingPeriodStart();
         LocalDate newExpiresAt = expiresAt(periodStart, order.getBillingCycle());
         current.startNewSubscription(
@@ -723,6 +761,9 @@ public class PaymentCommandTransactionService {
                 newExpiresAt);
         order.markDone(order.getPgTransactionId(), current, order.getProviderPayload());
         agreement.recordSuccessfulCharge(newExpiresAt);
+        if (billingMailEnabled) {
+            events.publishEvent(BillingNotices.payment(order, current, agreement, recovered, changed));
+        }
         paymentReceiptEvidenceService.publishSuccessfulChargeEvidence(
                 order,
                 existingPayment,
@@ -789,8 +830,8 @@ public class PaymentCommandTransactionService {
             return existing;
         }
 
-        Subscription renewalSubscription = renewalSubscription(current);
-        BillingCycle renewalBillingCycle = renewalBillingCycle(current);
+        Subscription renewalSubscription = current.renewalSubscription();
+        BillingCycle renewalBillingCycle = current.renewalBillingCycle();
         PaymentOrder order = PaymentOrder.builder()
                 .orderId(generateRenewalOrderID(billingPeriodStart))
                 .commandKey(commandKey)
@@ -802,7 +843,7 @@ public class PaymentCommandTransactionService {
                 .billingAgreement(agreement)
                 .billingCycle(renewalBillingCycle)
                 .billingPeriodStart(billingPeriodStart)
-                .amount(priceFor(renewalSubscription, renewalBillingCycle))
+                .amount(renewalSubscription.priceFor(renewalBillingCycle, billingPeriodStart))
                 .currency("KRW")
                 .expiresAt(billingPeriodStart.plusDays(RENEWAL_GRACE_DAYS).atTime(java.time.LocalTime.MAX))
                 .build();
@@ -860,9 +901,9 @@ public class PaymentCommandTransactionService {
             UserSubscription current,
             LocalDate billingPeriodStart) {
         validateRenewalPaymentOrder(order);
-        Subscription expectedSubscription = renewalSubscription(current);
-        BillingCycle expectedBillingCycle = renewalBillingCycle(current);
-        BigDecimal expectedAmount = priceFor(expectedSubscription, expectedBillingCycle);
+        Subscription expectedSubscription = current.renewalSubscription();
+        BillingCycle expectedBillingCycle = current.renewalBillingCycle();
+        BigDecimal expectedAmount = expectedSubscription.priceFor(expectedBillingCycle, billingPeriodStart);
         String expectedCommandKey = keyFactory.renewal(
                 agreement.getId(),
                 current.getId(),
@@ -1070,8 +1111,8 @@ public class PaymentCommandTransactionService {
             return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         }
 
-        BigDecimal currentPrice = priceFor(current.getSubscription(), current.getBillingCycle());
-        BigDecimal targetPrice = priceFor(target, current.getBillingCycle());
+        BigDecimal currentPrice = current.getSubscription().priceFor(current.getBillingCycle());
+        BigDecimal targetPrice = target.priceFor(current.getBillingCycle());
         BigDecimal difference = targetPrice.subtract(currentPrice);
         if (difference.signum() <= 0) {
             return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
@@ -1079,26 +1120,6 @@ public class PaymentCommandTransactionService {
         return difference.multiply(BigDecimal.valueOf(remainingDays))
                 .divide(BigDecimal.valueOf(totalDays), 2, RoundingMode.HALF_UP)
                 .setScale(0, RoundingMode.HALF_UP);
-    }
-
-    private BigDecimal priceFor(
-            com.atstudio.atstudio.entity.Subscription subscription,
-            BillingCycle billingCycle) {
-        return billingCycle == BillingCycle.MONTHLY
-                ? subscription.getPriceMonthly()
-                : subscription.getPriceYearly();
-    }
-
-    private Subscription renewalSubscription(UserSubscription subscription) {
-        return subscription.getPendingSubscription() == null
-                ? subscription.getSubscription()
-                : subscription.getPendingSubscription();
-    }
-
-    private BillingCycle renewalBillingCycle(UserSubscription subscription) {
-        return subscription.getPendingBillingCycle() == null
-                ? subscription.getBillingCycle()
-                : subscription.getPendingBillingCycle();
     }
 
     private LocalDate expiresAt(LocalDate startedAt, BillingCycle billingCycle) {

@@ -1,0 +1,35 @@
+[Unit]
+Description=ATStudio restricted automatic mail sender
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=5min
+StartLimitBurst=3
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=atstudio-restricted-mail
+StateDirectoryMode=0700
+UMask=0077
+LoadCredentialEncrypted=provider.json:/etc/credstore.encrypted/atstudio-restricted-mail/provider.json.cred
+LoadCredential=smtp-auth:/etc/atstudio-restricted-mail/smtp-auth
+ExecStart=/usr/bin/python3 -B /opt/atstudio/restricted-mail/relay.py serve
+Restart=on-failure
+RestartSec=5s
+LimitCORE=0
+MemoryMax=384M
+TasksMax=100
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectControlGroups=true
+ProtectKernelTunables=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/srv/atstudio -/etc/atstudio -/opt/atstudio/current -/var/lib/atstudio-restricted-mail-app
+
+[Install]
+WantedBy=multi-user.target

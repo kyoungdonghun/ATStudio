@@ -38,6 +38,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
@@ -72,6 +73,7 @@ class AdminPaymentEntitlementCorrectionServiceTest {
     @Mock PaymentOrderRepository paymentOrderRepository;
     @Mock SubscriptionRepository subscriptionRepository;
     @Mock UserSubscriptionRepository userSubscriptionRepository;
+    @Mock ApplicationEventPublisher events;
     @Mock BillingAgreementRepository billingAgreementRepository;
     @Mock UserRepository userRepository;
     @Mock PaymentOperationAuditLogService auditLogService;
@@ -88,7 +90,7 @@ class AdminPaymentEntitlementCorrectionServiceTest {
                 userSubscriptionRepository,
                 billingAgreementRepository,
                 userRepository,
-                auditLogService);
+                auditLogService, events);
     }
 
     @Test

@@ -56,6 +56,15 @@ class NcpMailTransportTest {
         assertThat(sender.submit("from@example.test", "to@example.test", "메일 인증", "<b>한글 & token</b>").requestId()).isEqualTo("opaque-request");
         assertThat(calls).hasValue(1);
     }
+    @Test void optedInMarketingUsesProviderAdvertisingFlag() throws Exception {
+        NcpMailTransport sender = transport(request -> {
+            var json = new ObjectMapper().readTree(body(request));
+            assertThat(json.path("advertising").asBoolean()).isTrue();
+            assertThat(json.path("recipients").size()).isEqualTo(1);
+            return response(202, "{\"requestId\":\"test\",\"requestCount\":1}");
+        });
+        sender.submit("from@example.test", "to@example.test", "(광고) [AT.M] 이벤트 안내", "시험", true);
+    }
     @ParameterizedTest @ValueSource(ints = {200, 301, 400, 401, 429, 500})
     void errorsAreSanitizedAndNeverRetried(int status) {
         AtomicInteger calls = new AtomicInteger();

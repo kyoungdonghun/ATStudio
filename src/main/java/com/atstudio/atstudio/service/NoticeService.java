@@ -124,6 +124,7 @@ public class NoticeService {
         Notice notice = noticeRepository.findById(noticeId)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
         validateNoticeOwnership(notice, userDetails);
+        requireEditablePolicyNotice(noticeId);
         notice.update(request.getTitle(), request.getContent(), request.getIsPinned());
 
         // Delete specified attachments
@@ -155,6 +156,7 @@ public class NoticeService {
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
         validateNoticeOwnership(notice, userDetails);
 
+        requireEditablePolicyNotice(noticeId);
         // Delete attachment files from storage + DB before notice
         List<NoticeAttachment> attachments = attachmentRepository.findAllByNoticeId(noticeId);
         storageMutationCoordinator.deleteAfterCommit(
@@ -180,6 +182,14 @@ public class NoticeService {
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
+
+    private void requireEditablePolicyNotice(Long noticeId) {
+        if (noticeRepository.countPublishedPoliciesInEffectWindow(noticeId,
+                java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))) > 0) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "시행일까지 게시해야 하는 정책 변경 공지입니다.");
+        }
+    }
 
     private void validateNoticeOwnership(Notice notice, CustomUserDetails userDetails) {
         if (userDetails.getRole() == UserRole.ADMIN) {

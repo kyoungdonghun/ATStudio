@@ -57,12 +57,40 @@ class QuestionServiceTest {
     @Mock StorageMutationCoordinator storageMutationCoordinator;
 
     @InjectMocks QuestionService questionService;
+    @Mock org.springframework.context.ApplicationEventPublisher events;
 
     // ── 8.1 createQuestion ──────────────────────────────────────────────────
 
     @Nested
     @DisplayName("createQuestion()")
     class CreateQuestion {
+
+        @Test
+        void rightsSubmissionIsPrivateAndOnlyTicketMetadataIsMailed() {
+            var user = buildUser(1L, UserRole.USER);
+            var request = new QuestionCreateRequest();
+            request.setTitle("private-title");
+            request.setContent("private-detail");
+            request.setCategory(QuestionCategory.PRIVACY_ACCESS);
+            request.setIsPublic(true);
+            given(userRepository.findById(1L)).willReturn(Optional.of(user));
+            given(questionRepository.save(any())).willAnswer(call -> {
+                Question q = call.getArgument(0);
+                assertThat(q.isPublic()).isFalse();
+                ReflectionTestUtils.setField(q, "id", 41L);
+                return q;
+            });
+            questionService.createQuestion(request, buildUserDetails(1L, UserRole.USER));
+            var capture = org.mockito.ArgumentCaptor.forClass(com.atstudio.atstudio.service.mail.BillingMailEvent.class);
+            org.mockito.Mockito.verify(events, org.mockito.Mockito.times(2)).publishEvent(capture.capture());
+            assertThat(capture.getAllValues()).extracting(e -> e.userId()).containsExactly(1L, 0L);
+            assertThat(capture.getAllValues()).allSatisfy(e ->
+                    assertThat(e.details()).contains("41").doesNotContain("private-title", "private-detail"));
+            request.setAttachments(List.of(new MockMultipartFile("file", "identity.png","image/png",new byte[]{1})));
+            assertThatThrownBy(() -> questionService.createQuestion(request, buildUserDetails(1L, UserRole.USER)))
+                    .isInstanceOf(BusinessException.class);
+            org.mockito.Mockito.verifyNoInteractions(storageMutationCoordinator);
+        }
 
         @Test
         @DisplayName("성공 - 첨부파일 없이 문의 생성")

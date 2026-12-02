@@ -1,0 +1,11 @@
+{
+  "activation": "PENDING_OPERATOR_APPROVAL",
+  "recipientPolicy": "application",
+  "recipientHashes": [],
+  "billingNotices": true,
+  "operationalNotices": true,
+  "operatorRecipientHash": "REPLACE_FROM_PROTECTED_CLIENT_ADMIN_GMAIL",
+  "monthlyLimit": 0,
+  "recipientDailyLimit": 0,
+  "minimumIntervalSeconds": 60
+}

@@ -42,6 +42,8 @@ public class RecurringRenewalService {
     private final PaymentCommandTransactionService paymentCommandTransactions;
     private final BillingKeyCrypto billingKeyCrypto;
     private final EmailService emailService;
+    @org.springframework.beans.factory.annotation.Value("${app.mail.billing.enabled:false}")
+    private boolean billingMailEnabled;
     private final Map<PaymentProviderType, RecurringPaymentProvider> recurringProviders;
     private final Clock paymentClock;
 
@@ -279,7 +281,7 @@ public class RecurringRenewalService {
             String orderID,
             LocalDate graceEndsAt,
             boolean finalFailure) {
-        if (user == null || orderID == null || graceEndsAt == null) {
+        if (billingMailEnabled || user == null || orderID == null || graceEndsAt == null) {
             return;
         }
         String summary = finalFailure

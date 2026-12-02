@@ -1,4 +1,5 @@
 /** Screen 13: Question list (mine) */
+import { questionCategories } from '@/utils/questionCategories';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { fetchQuestions, type QuestionListItem } from '@/api/questions';
@@ -12,16 +13,10 @@ import styles from './QuestionListPage.module.css';
 
 /* ── Constants ── */
 
-type QuestionCategory = 'DOWNLOAD' | 'PAYMENT' | 'COPYRIGHT' | 'PRODUCTION' | 'OTHER';
+type QuestionCategory = keyof typeof questionCategories;
 type QuestionStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED';
 
-const CATEGORY_LABELS: Record<QuestionCategory, string> = {
-  DOWNLOAD: '다운로드',
-  PAYMENT: '결제',
-  COPYRIGHT: '저작권',
-  PRODUCTION: '제작',
-  OTHER: '기타',
-};
+const CATEGORY_LABELS: Record<string, string> = questionCategories;
 
 const STATUS_LABELS: Record<QuestionStatus, string> = {
   OPEN: '접수',

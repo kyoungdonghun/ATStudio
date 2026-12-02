@@ -4,10 +4,13 @@ import com.atstudio.atstudio.config.PaymentProperties;
 import com.atstudio.atstudio.entity.UserSubscription;
 import com.atstudio.atstudio.entity.PaymentOrder;
 import com.atstudio.atstudio.entity.enums.PaymentOrderStatus;
+import com.atstudio.atstudio.entity.enums.SubscriptionStatus;
 import com.atstudio.atstudio.repository.PaymentOrderRepository;
 import com.atstudio.atstudio.repository.UserSubscriptionRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,29 +33,33 @@ public class SubscriptionScheduler {
     private final RecurringRenewalService recurringRenewalService;
     private final PaymentOrderRepository paymentOrderRepository;
     private final Clock paymentClock;
+    @Value("${app.mail.billing.enabled:false}")
+    private boolean billingMailEnabled;
+    private final ApplicationEventPublisher events;
 
     @Autowired
     public SubscriptionScheduler(
             UserSubscriptionRepository userSubscriptionRepository,
             RecurringRenewalService recurringRenewalService,
             PaymentOrderRepository paymentOrderRepository,
-            PaymentProperties paymentProperties) {
+            ApplicationEventPublisher events, PaymentProperties paymentProperties) {
         this(
                 userSubscriptionRepository,
                 recurringRenewalService,
                 paymentOrderRepository,
-                Clock.system(paymentProperties.schedulerZoneId()));
+                events, Clock.system(paymentProperties.schedulerZoneId()));
     }
 
     SubscriptionScheduler(
             UserSubscriptionRepository userSubscriptionRepository,
             RecurringRenewalService recurringRenewalService,
             PaymentOrderRepository paymentOrderRepository,
-            Clock paymentClock) {
+            ApplicationEventPublisher events, Clock paymentClock) {
         this.userSubscriptionRepository = userSubscriptionRepository;
         this.recurringRenewalService = recurringRenewalService;
         this.paymentOrderRepository = paymentOrderRepository;
         this.paymentClock = paymentClock;
+        this.events = events;
     }
 
     @Scheduled(cron = "0 0 0 * * *", zone = "${app.payment.scheduler-zone:Asia/Seoul}")
@@ -90,6 +97,12 @@ public class SubscriptionScheduler {
         int expiredCount = 0;
 
         for (UserSubscription sub : expired) {
+            if (billingMailEnabled && sub.getStatus() == SubscriptionStatus.ACTIVE) {
+                // Downtime may consume the remaining retry window before the next renewal scan.
+                paymentOrderRepository.findFailedRenewalAtGraceExpiry(sub,
+                                sub.getExpiresAt().minusDays(PaymentCommandTransactionService.RENEWAL_GRACE_DAYS))
+                        .ifPresent(order -> events.publishEvent(BillingNotices.expiredAfterFailedRenewal(order, sub.getExpiresAt())));
+            }
             sub.expire();
             expiredCount++;
         }

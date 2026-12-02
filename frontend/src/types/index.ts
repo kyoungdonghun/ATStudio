@@ -227,7 +227,7 @@ export interface AlbumLikeItem {
 
 /* ── Question ── */
 
-export type QuestionCategory = 'DOWNLOAD' | 'PAYMENT' | 'COPYRIGHT' | 'PRODUCTION' | 'OTHER';
+export type QuestionCategory = keyof typeof import('@/utils/questionCategories').questionCategories;
 
 export type QuestionStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'CLOSED';
 

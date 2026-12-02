@@ -21,6 +21,9 @@ const AlbumDetailPage = createLazyPage(() => import('@/pages/public/AlbumDetailP
 const SubscriptionPlanPage = createLazyPage(() => import('@/pages/public/SubscriptionPlanPage'));
 const NoticeListPage = createLazyPage(() => import('@/pages/public/NoticeListPage'));
 const NoticeDetailPage = createLazyPage(() => import('@/pages/public/NoticeDetailPage'));
+const MarketingUnsubscribePage = createLazyPage(() => import('@/pages/public/MarketingUnsubscribePage'));
+const MarketingPreferencesPage = createLazyPage(() => import('@/pages/subscriber/MarketingPreferencesPage'));
+const MailCampaignsPage = createLazyPage(() => import('@/pages/admin/MailCampaignsPage'));
 
 // Auth
 const LoginPage = createLazyPage(() => import('@/pages/auth/LoginPage'));
@@ -140,6 +143,8 @@ const sellingRoutes: RouteObject[] = [
       { path: '/subscriptions', element: <SubscriptionPlanPage /> },
       { path: '/notices', element: <NoticeListPage /> },
       { path: '/notices/:noticeId', element: <NoticeDetailPage /> },
+      { path: '/marketing/unsubscribe', element: <MarketingUnsubscribePage /> },
+      { path: '/marketing/preferences', element: userPaymentOnly(<MarketingPreferencesPage />) },
 
       /* ── Auth (6 routes) ── */
       { path: '/login', element: <LoginPage /> },
@@ -221,6 +226,7 @@ const sellingRoutes: RouteObject[] = [
       { path: 'payments', element: <PaymentOperationsPage /> },
       { path: 'whitelist-channels', element: <WhitelistChannelManagePage /> },
       { path: 'notices/new', element: <NoticeCreatePage /> },
+      { path: 'mail-campaigns', element: <MailCampaignsPage /> },
       { path: 'notices/:noticeId/edit', element: <NoticeEditPage /> },
       { path: 'settings', element: <SiteSettingsPage /> },
     ],

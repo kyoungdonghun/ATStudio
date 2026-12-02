@@ -17,9 +17,12 @@ import com.atstudio.atstudio.repository.PaymentOrderRepository;
 import com.atstudio.atstudio.repository.PaymentReconciliationIncidentRepository;
 import com.atstudio.atstudio.repository.UserRepository;
 import com.atstudio.atstudio.service.payment.ProviderSupportReference;
+import com.atstudio.atstudio.service.mail.BillingMailEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,6 +60,9 @@ public class PaymentReconciliationIncidentService {
     private final PaymentProperties paymentProperties;
     private final EmailService emailService;
     private final ObjectProvider<PaymentOperationAuditLogService> auditLogServiceProvider;
+    private final ApplicationEventPublisher mailEvents;
+    @Value("${app.mail.billing.enabled:false}")
+    private boolean billingMailEnabled;
 
     @Transactional
     public void recordIssues(
@@ -357,11 +363,16 @@ public class PaymentReconciliationIncidentService {
 
     private void notifyOperatorIfNeeded(PaymentReconciliationIncident incident) {
         PaymentProperties.Operations operations = paymentProperties.getOperations();
-        if (!operations.isReconciliationNotificationEnabled()) {
+        if (!operations.isReconciliationNotificationEnabled() || !incident.shouldNotify()) {
+            return;
+        }
+        if (billingMailEnabled) {
+            mailEvents.publishEvent(BillingMailEvent.operatorIncident(incident.getId(), incident.getOccurrenceCount()));
+            incident.markNotified(LocalDateTime.now());
             return;
         }
         String operatorEmail = operations.getOperatorEmail();
-        if (operatorEmail == null || operatorEmail.isBlank() || !incident.shouldNotify()) {
+        if (operatorEmail == null || operatorEmail.isBlank()) {
             return;
         }
 

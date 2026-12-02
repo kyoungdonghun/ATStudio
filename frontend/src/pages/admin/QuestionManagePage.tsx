@@ -1,4 +1,5 @@
 /** Screen K-4: Question management (admin) */
+import { questionCategories } from '@/utils/questionCategories';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchQuestions, updateQuestionStatus, type QuestionListItem } from '@/api/questions';
@@ -9,7 +10,7 @@ import styles from './QuestionManagePage.module.css';
 
 /* ── Constants ── */
 
-type QuestionCategory = 'DOWNLOAD' | 'PAYMENT' | 'COPYRIGHT' | 'PRODUCTION' | 'OTHER';
+type QuestionCategory = keyof typeof questionCategories;
 
 interface QuestionListProjection {
   key: string;
@@ -18,13 +19,7 @@ interface QuestionListProjection {
   status?: QuestionStatus;
 }
 
-const CATEGORY_LABELS: Record<QuestionCategory, string> = {
-  DOWNLOAD: '다운로드',
-  PAYMENT: '결제',
-  COPYRIGHT: '저작권',
-  PRODUCTION: '제작',
-  OTHER: '기타',
-};
+const CATEGORY_LABELS: Record<string, string> = questionCategories;
 
 const STATUS_LABELS: Record<QuestionStatus, string> = {
   OPEN: '접수',

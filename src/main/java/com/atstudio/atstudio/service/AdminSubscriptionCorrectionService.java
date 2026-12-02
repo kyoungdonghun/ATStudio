@@ -29,6 +29,8 @@ import com.atstudio.atstudio.repository.SubscriptionRepository;
 import com.atstudio.atstudio.repository.UserRepository;
 import com.atstudio.atstudio.repository.UserSubscriptionRepository;
 import com.atstudio.atstudio.security.CustomUserDetails;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -72,6 +74,9 @@ public class AdminSubscriptionCorrectionService {
     private final UserRepository userRepository;
     private final AdminOperationAuditService auditService;
     private final AdminOperationRejectionAuditService rejectionAuditService;
+    private final ApplicationEventPublisher events;
+    @Value("${app.mail.billing.enabled:false}")
+    private boolean billingMailEnabled;
     private final Clock businessClock;
 
     @Autowired
@@ -84,6 +89,7 @@ public class AdminSubscriptionCorrectionService {
             UserRepository userRepository,
             AdminOperationAuditService auditService,
             AdminOperationRejectionAuditService rejectionAuditService,
+            ApplicationEventPublisher events,
             PaymentProperties paymentProperties) {
         this(
                 correctionRepository,
@@ -94,7 +100,7 @@ public class AdminSubscriptionCorrectionService {
                 userRepository,
                 auditService,
                 rejectionAuditService,
-                Clock.system(paymentProperties.schedulerZoneId()));
+                events, Clock.system(paymentProperties.schedulerZoneId()));
     }
 
     AdminSubscriptionCorrectionService(
@@ -106,7 +112,7 @@ public class AdminSubscriptionCorrectionService {
             UserRepository userRepository,
             AdminOperationAuditService auditService,
             AdminOperationRejectionAuditService rejectionAuditService,
-            Clock businessClock) {
+            ApplicationEventPublisher events, Clock businessClock) {
         this.correctionRepository = correctionRepository;
         this.billingAgreementRepository = billingAgreementRepository;
         this.userSubscriptionRepository = userSubscriptionRepository;
@@ -115,6 +121,7 @@ public class AdminSubscriptionCorrectionService {
         this.userRepository = userRepository;
         this.auditService = auditService;
         this.rejectionAuditService = rejectionAuditService;
+        this.events = events;
         this.businessClock = businessClock;
     }
 
@@ -310,6 +317,11 @@ public class AdminSubscriptionCorrectionService {
             BillingAgreementStatus afterAgreementStatus = agreement == null ? null : agreement.getStatus();
             correction.markSucceeded(afterAgreementStatus, LocalDateTime.now(businessClock));
             auditService.recordUserSubscriptionCorrectionSuccess(actor.getId(), correction, current);
+            if (billingMailEnabled) {
+                events.publishEvent(BillingNotices.change(current, agreement, "admin-correction-" + correctionID,
+                        "관리자가 이용권 변경을 적용했습니다. 이전 이용권 " + BillingNotices.plan(
+                                correction.getBeforeSubscription(), correction.getBeforeBillingCycle())));
+            }
             return singleResponse(correction);
         } catch (BusinessException exception) {
             recordExecutionRejectionSafely(

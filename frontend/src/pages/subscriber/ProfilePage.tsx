@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { isListeningMode } from '@/config/appMode';
 import {
   checkNicknameAvailability,
   checkPhoneAvailability,
@@ -478,6 +479,9 @@ export default function ProfilePage() {
               </div>
 
               {/* 기업 회원 전용: 기업 인증 */}
+              {!isListeningMode && profile.role === 'USER' && (
+                <Link to="/marketing/preferences">광고 이메일 수신 설정</Link>
+              )}
               {profile.userType === 'BUSINESS' && (
                 <div className={styles.infoRow}>
                   <span className={styles.infoLabel}>{'기업 인증'}</span>

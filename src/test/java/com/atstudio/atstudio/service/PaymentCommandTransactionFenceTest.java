@@ -24,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.context.ApplicationEventPublisher;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -43,6 +44,7 @@ import static org.mockito.Mockito.verify;
 @DisplayName("PaymentCommandTransactionService renewal cancellation fences")
 class PaymentCommandTransactionFenceTest {
 
+    @Mock ApplicationEventPublisher events;
     @Mock BillingAgreementRepository billingAgreementRepository;
     @Mock PaymentOrderRepository paymentOrderRepository;
     @Mock UserSubscriptionRepository userSubscriptionRepository;
@@ -68,7 +70,7 @@ class PaymentCommandTransactionFenceTest {
                 playlistService,
                 paymentReceiptEvidenceService,
                 incidentService,
-                keyFactory);
+                keyFactory, events, org.mockito.Mockito.mock(PricingConsentService.class));
     }
 
     @Test

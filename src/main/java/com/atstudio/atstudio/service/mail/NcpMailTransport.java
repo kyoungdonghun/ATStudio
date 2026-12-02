@@ -70,6 +70,10 @@ public class NcpMailTransport {
     public boolean isEnabled() { return enabled; }
 
     public Accepted submit(String from, String to, String title, String body) throws IOException {
+        return submit(from, to, title, body, false);
+    }
+
+    public Accepted submit(String from, String to, String title, String body, boolean advertising) throws IOException {
         if (!enabled) throw new IllegalStateException("NCP_MAIL_DISABLED");
         // MAIL interprets ${key} even without a saved template. Titles are plain text:
         // reject interpolation syntax rather than silently changing visible text.
@@ -79,7 +83,7 @@ public class NcpMailTransport {
             byte[] payload = json.writeValueAsBytes(Map.of(
                     "senderAddress", from, "title", title, "body", literalHtml(body),
                     "recipients", List.of(Map.of("address", to, "type", "TO")),
-                    "individual", true, "advertising", false, "confirmAndSend", false));
+                    "individual", true, "advertising", advertising, "confirmAndSend", false));
             HttpRequest request = HttpRequest.newBuilder(URI.create(ORIGIN + path))
                     .timeout(Duration.ofSeconds(10))
                     .header("Content-Type", "application/json; charset=UTF-8")

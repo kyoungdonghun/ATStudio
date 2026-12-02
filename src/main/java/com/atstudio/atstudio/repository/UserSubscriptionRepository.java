@@ -14,8 +14,22 @@ import org.springframework.data.repository.query.Param;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import com.atstudio.atstudio.entity.enums.BillingCycle;
 
 public interface UserSubscriptionRepository extends JpaRepository<UserSubscription, Long> {
+
+    @Query("""
+            select us.user.id from UserSubscription us left join us.pendingSubscription pending, BillingAgreement ba
+            where ba.user = us.user and ba.provider = 'TOSS' and ba.status = 'ACTIVE'
+            and us.user.isDeleted = false and us.status = 'ACTIVE' and us.expiresAt >= :today
+            and coalesce(pending.id, us.subscription.id) = :planId
+            and coalesce(us.pendingBillingCycle, us.billingCycle) = :cycle
+            and not exists (select n.id from BillingMailNotice n where n.owner = us.user and n.eventKey = :eventKey
+                            and n.kind = 'PRICE_CONSENT_REQUESTED' and n.status <> 'SUPPRESSED')
+            and us.user.id > :cursor order by us.user.id
+            """)
+    List<Long> findPriceNoticeOwners(long planId, BillingCycle cycle, LocalDate today, String eventKey,
+                                     long cursor, Pageable pageable);
 
     Optional<UserSubscription> findByUser(User user);
 

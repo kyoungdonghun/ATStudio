@@ -37,6 +37,14 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, Long
 
     Optional<PaymentOrder> findByOrderId(String orderId);
 
+    @Query("select po from PaymentOrder po join po.billingAgreement ba join po.userSubscription us "
+            + "where us = :subscription and po.user = us.user "
+            + "and ba.user = po.user and ba.provider = 'TOSS' and ba.status = 'ACTIVE' "
+            + "and ba.renewalRetryAt is not null and po.purpose = 'RENEWAL' and po.status = 'FAILED' "
+            + "and po.billingPeriodStart = ba.nextBillingAt and po.billingPeriodStart = :periodStart")
+    Optional<PaymentOrder> findFailedRenewalAtGraceExpiry(@Param("subscription") UserSubscription subscription,
+                                                          @Param("periodStart") LocalDate periodStart);
+
     @EntityGraph(attributePaths = {"subscription", "userSubscription"})
     @Query("select paymentOrder from PaymentOrder paymentOrder "
             + "where paymentOrder.orderId = :orderID and paymentOrder.user.id = :userID")

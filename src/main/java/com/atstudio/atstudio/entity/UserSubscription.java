@@ -128,6 +128,14 @@ public class UserSubscription extends BaseEntity {
         return this.pendingSubscription != null || this.pendingBillingCycle != null;
     }
 
+    public Subscription renewalSubscription() {
+        return pendingSubscription == null ? subscription : pendingSubscription;
+    }
+
+    public BillingCycle renewalBillingCycle() {
+        return pendingBillingCycle == null ? billingCycle : pendingBillingCycle;
+    }
+
     public void adminUpdate(SubscriptionStatus newStatus, BillingCycle newBillingCycle, LocalDate newExpiresAt) {
         if (newStatus != null) this.status = newStatus;
         if (newBillingCycle != null) this.billingCycle = newBillingCycle;

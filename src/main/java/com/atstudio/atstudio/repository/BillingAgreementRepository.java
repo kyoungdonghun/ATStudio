@@ -2,6 +2,7 @@ package com.atstudio.atstudio.repository;
 
 import com.atstudio.atstudio.entity.BillingAgreement;
 import com.atstudio.atstudio.entity.User;
+import com.atstudio.atstudio.entity.UserSubscription;
 import com.atstudio.atstudio.entity.enums.BillingAgreementStatus;
 import com.atstudio.atstudio.entity.enums.PaymentProviderType;
 import jakarta.persistence.LockModeType;
@@ -19,6 +20,19 @@ import java.util.List;
 import java.util.Optional;
 
 public interface BillingAgreementRepository extends JpaRepository<BillingAgreement, Long> {
+
+    String REMINDER_FROM = " from BillingAgreement ba, UserSubscription us "
+            + "where us.user = ba.user and ba.status = 'ACTIVE' and us.status = 'ACTIVE' "
+            + "and ba.provider = 'TOSS' and ba.user.isDeleted = false "
+            + "and ba.billingKeyCiphertext is not null and trim(ba.billingKeyCiphertext) <> '' "
+            + "and ba.nextBillingAt = :due and ba.renewalRetryAt is null and us.expiresAt >= :due ";
+
+    @Query("select ba.id" + REMINDER_FROM + "and ba.id > :lastId order by ba.id")
+    List<Long> findReminderIds(@Param("due") LocalDate due, @Param("lastId") long lastId, Pageable page);
+
+    @Query("select us" + REMINDER_FROM + "and ba.id = :agreementId")
+    Optional<UserSubscription> findReminderSubscription(@Param("due") LocalDate due,
+                                                        @Param("agreementId") long agreementId);
 
     boolean existsByUser_Id(Long userId);
 

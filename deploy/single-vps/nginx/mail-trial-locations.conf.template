@@ -1,0 +1,36 @@
+# Include temporarily in the existing atmusic.co.kr HTTPS server only.
+# Operator CIDR must be exactly one verified client IPv4 /32 or IPv6 /128.
+# The existing server's ats_safe access log, no-referrer and token-safe error
+# logging remain prerequisites. Only these three pages and four API paths
+# route to the trial. Mail-generating requests run on the host loopback.
+location ~ ^/_mail-trial/(?:email-verify|password-reset|login)$ {
+    allow __OPERATOR_CIDR__;
+    deny all;
+    limit_except GET { deny all; }
+    root /opt/atstudio/mail-trial/frontend;
+    disable_symlinks on;
+    expires -1;
+    try_files /index.html =404;
+}
+location ~ ^/_mail-trial/assets/([a-zA-Z0-9_-]+\.(?:js|css))$ {
+    allow __OPERATOR_CIDR__;
+    deny all;
+    limit_except GET { deny all; }
+    alias /opt/atstudio/mail-trial/frontend/assets/$1;
+    disable_symlinks on;
+}
+location ~ ^/_mail-trial/api/(?:auth/verify-email|utils/public-capabilities)$ {
+    allow __OPERATOR_CIDR__;
+    deny all;
+    # Spring GET mappings can handle HEAD. Verification consumes a token.
+    if ($request_method != GET) { return 405; }
+    limit_except GET { deny all; }
+    include /opt/atstudio/mail-trial/mail-trial-upstream.conf;
+}
+location ~ ^/_mail-trial/api/auth/(?:reset-password|login)$ {
+    allow __OPERATOR_CIDR__;
+    deny all;
+    limit_except POST { deny all; }
+    include /opt/atstudio/mail-trial/mail-trial-upstream.conf;
+}
+location /_mail-trial/ { return 404; }

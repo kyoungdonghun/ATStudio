@@ -18,6 +18,8 @@ import com.atstudio.atstudio.repository.QuestionRepository;
 import com.atstudio.atstudio.repository.UserRepository;
 import com.atstudio.atstudio.repository.spec.QuestionSpecification;
 import com.atstudio.atstudio.security.CustomUserDetails;
+import com.atstudio.atstudio.service.mail.BillingMailEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import com.atstudio.atstudio.service.storage.StorageDomain;
 import com.atstudio.atstudio.service.storage.StorageMutationCoordinator;
 import com.atstudio.atstudio.service.storage.StorageRoot;
@@ -47,6 +49,7 @@ public class QuestionService {
     private final UserRepository userRepository;
     private final StorageService storageService;
     private final StorageMutationCoordinator storageMutationCoordinator;
+    private final ApplicationEventPublisher events;
 
     // ── 8.1 POST /api/questions ─────────────────────────────────────────────
 
@@ -57,16 +60,24 @@ public class QuestionService {
         User user = userRepository.findById(userDetails.getId())
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
 
+        boolean rights = request.getCategory().isRightsRequest();
+        if (rights && request.getAttachments() != null && request.getAttachments().stream()
+                .anyMatch(file -> file != null && !file.isEmpty())) {
+            throw new BusinessException(BUSINESS_ERROR.INVALID_ARGUMENT);
+        }
         Question question = Question.builder()
                 .user(user)
                 .title(request.getTitle())
                 .content(request.getContent())
                 .category(request.getCategory())
-                .isPublic(request.getIsPublic())
+                .isPublic(!rights && Boolean.TRUE.equals(request.getIsPublic()))
                 .build();
         question = questionRepository.save(question);
 
         List<QuestionAttachment> attachments = saveAttachments(question, request.getAttachments());
+        long ticket = question.getId();
+        events.publishEvent(BillingMailEvent.inquiryReceived(user.getId(), ticket, rights));
+        events.publishEvent(BillingMailEvent.operatorInquiry(ticket));
 
         return QuestionResponse.fromCreate(question, attachments);
     }
@@ -99,6 +110,10 @@ public class QuestionService {
         // Auto-transition: ADMIN's first answer → OPEN → IN_PROGRESS
         if (isAdmin && question.getStatus() == QuestionStatus.OPEN) {
             question.updateStatus(QuestionStatus.IN_PROGRESS);
+        }
+        if (isAdmin && !isOwner) {
+            events.publishEvent(BillingMailEvent.inquiryUpdated(question.getUser().getId(), questionId,
+                    "question-answer:" + answer.getId(), "답변이 등록되었습니다."));
         }
 
         return AnswerResponse.from(answer);
@@ -171,6 +186,11 @@ public class QuestionService {
                                                   QuestionStatusUpdateRequest request) {
         Question question = findQuestionById(questionId);
         question.updateStatus(request.status());
+        if (request.status() == QuestionStatus.RESOLVED || request.status() == QuestionStatus.CLOSED) {
+            events.publishEvent(BillingMailEvent.inquiryUpdated(question.getUser().getId(), questionId,
+                    "question-status:" + questionId + ":" + request.status(),
+                    request.status() == QuestionStatus.RESOLVED ? "처리 결과가 해결로 변경되었습니다." : "문의 처리가 종료되었습니다."));
+        }
         return QuestionResponse.fromStatusUpdate(question);
     }
 

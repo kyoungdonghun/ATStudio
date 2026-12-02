@@ -31,6 +31,8 @@ import com.atstudio.atstudio.service.payment.billing.BillingKeyCrypto;
 import com.atstudio.atstudio.service.payment.provider.recurring.BillingChargeCommand;
 import com.atstudio.atstudio.service.payment.provider.recurring.BillingChargeResult;
 import com.atstudio.atstudio.service.payment.provider.recurring.RecurringPaymentProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -50,6 +52,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.Objects;
 
 @Service
 @Transactional(readOnly = true)
@@ -75,6 +78,10 @@ public class UserSubscriptionService {
     private final PaymentCommandTransactionService paymentCommandTransactionService;
     private final SubscriptionUpgradePaymentExecutor subscriptionUpgradePaymentExecutor;
     private final List<RecurringPaymentProvider> recurringProviders;
+    private final ApplicationEventPublisher events;
+    private final PricingConsentService pricing;
+    @Value("${app.mail.billing.enabled:false}")
+    private boolean billingMailEnabled;
 
     // 6.4 GET /api/user-subscriptions/me
     public UserSubscriptionResponse getMySubscription(CustomUserDetails userDetails) {
@@ -140,8 +147,13 @@ public class UserSubscriptionService {
 
         if (isSamePlanAndCycle(current, newPlan, request.billingCycle())) {
             validateNoUnresolvedMonetaryCommand(agreement);
+            boolean scheduleCleared = current.hasPending();
+            boolean resumed = current.getStatus() == SubscriptionStatus.CANCELLED;
             reactivateIfCancelled(agreement, current);
             current.clearPendingChange();
+            if (scheduleCleared || resumed) {
+                publishChange(current, agreement, "현재 이용권으로 자동 갱신을 유지합니다.");
+            }
             return SubscriptionChangePlan.local(new ChangeSubscriptionResponse(
                     SubscriptionResponse.from(current.getSubscription()),
                     current.getBillingCycle().name(),
@@ -153,6 +165,10 @@ public class UserSubscriptionService {
             ));
         }
 
+        if (!newPlan.getId().equals(current.renewalSubscription().getId())
+                || request.billingCycle() != current.renewalBillingCycle()) {
+            pricing.recordSelectedPlan(user.getId(), newPlan, request.billingCycle(), request.priceVersion(), request.quotedAmount());
+        }
         boolean isUpgrade = newPlan.getPriceMonthly().compareTo(
                 current.getSubscription().getPriceMonthly()) > 0;
 
@@ -170,6 +186,7 @@ public class UserSubscriptionService {
             validateReusableBillingAgreement(agreement, current);
             reactivateIfCancelled(agreement, current);
             current.upgradeKeepingPeriod(newPlan, request.billingCycle());
+            publishChange(current, agreement, "새 요금제가 적용되었습니다. 이번 변경의 추가 결제액은 0원입니다.");
 
             return SubscriptionChangePlan.local(new ChangeSubscriptionResponse(
                     SubscriptionResponse.from(newPlan),
@@ -184,7 +201,13 @@ public class UserSubscriptionService {
 
         validateNoUnresolvedMonetaryCommand(agreement);
         reactivateIfCancelled(agreement, current);
+        boolean newSchedule = !Objects.equals(current.getPendingSubscription(), newPlan)
+                || current.getPendingBillingCycle() != request.billingCycle();
         current.schedulePendingChange(newPlan, request.billingCycle());
+        if (newSchedule) {
+            publishChange(current, agreement, "다음 갱신 결제에 " + BillingNotices.plan(newPlan, request.billingCycle())
+                    + " 이용권을 적용하도록 예약했습니다.");
+        }
         return SubscriptionChangePlan.local(new ChangeSubscriptionResponse(
                 SubscriptionResponse.from(newPlan),
                 request.billingCycle().name(),
@@ -205,10 +228,14 @@ public class UserSubscriptionService {
                 .findActiveByUserForUpdate(user, LocalDate.now())
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
         validateNoUnresolvedMonetaryCommand(agreement);
+        boolean firstRequest = userSubscription.getStatus() != SubscriptionStatus.CANCELLED;
         userSubscription.cancel();
         if (agreement != null && agreement.getStatus() != BillingAgreementStatus.CANCELLED
                 && agreement.getStatus() != BillingAgreementStatus.EXPIRED) {
             agreement.cancel();
+        }
+        if (billingMailEnabled && firstRequest) {
+            events.publishEvent(BillingNotices.cancellation(user.getId(), userSubscription));
         }
     }
 
@@ -221,8 +248,18 @@ public class UserSubscriptionService {
                 .findActiveByUserForUpdate(user, LocalDate.now())
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
         validateNoUnresolvedMonetaryCommand(agreement);
+        boolean cancelled = userSubscription.getStatus() == SubscriptionStatus.CANCELLED;
         reactivateIfCancelled(agreement, userSubscription);
+        if (cancelled) {
+            publishChange(userSubscription, agreement, "해지 신청을 철회하고 자동 갱신을 다시 시작했습니다.");
+        }
         return UserSubscriptionResponse.from(userSubscription);
+    }
+
+    private void publishChange(UserSubscription current, BillingAgreement agreement, String reason) {
+        if (billingMailEnabled) {
+            events.publishEvent(BillingNotices.change(current, agreement, UUID.randomUUID().toString(), reason));
+        }
     }
 
     private User findUser(CustomUserDetails userDetails) {

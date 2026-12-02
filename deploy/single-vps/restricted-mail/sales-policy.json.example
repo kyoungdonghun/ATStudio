@@ -1,0 +1,8 @@
+{
+  "activation": "PENDING_OPERATOR_APPROVAL",
+  "recipientPolicy": "allowlist",
+  "recipientHashes": [],
+  "monthlyLimit": 0,
+  "recipientDailyLimit": 0,
+  "minimumIntervalSeconds": 60
+}

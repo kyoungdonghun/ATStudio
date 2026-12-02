@@ -1,0 +1,5 @@
+[Service]
+# Install only after sales signup, audience, price and volume approval.
+LoadCredential=sales-policy:/etc/atstudio-restricted-mail/sales-policy.json
+ExecStart=
+ExecStart=/usr/bin/python3 -B /opt/atstudio/restricted-mail/relay.py serve-sales

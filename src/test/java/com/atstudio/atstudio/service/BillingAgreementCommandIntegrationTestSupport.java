@@ -158,6 +158,7 @@ abstract class BillingAgreementCommandIntegrationTestSupport {
     }
 
     @TestConfiguration
+    @org.springframework.context.annotation.Import(PricingConsentService.class)
     static class ProviderConfiguration {
 
         @Bean

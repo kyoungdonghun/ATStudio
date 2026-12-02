@@ -63,6 +63,9 @@ public class UtilService {
     @Value("${spring.mail.host:}")
     private String mailHost;
 
+    @Value("${app.mail.smtp-external-delivery:false}")
+    private boolean smtpExternalDelivery;
+
     @Value("${oauth2.google.client-id:}")
     private String googleClientId;
 
@@ -257,6 +260,7 @@ public class UtilService {
         if (!StringUtils.hasText(mailHost)) {
             return UNCONFIGURED;
         }
+        if (smtpExternalDelivery) return REMOTE_SMTP;
 
         String normalizedHost = mailHost.trim().toLowerCase(Locale.ROOT);
         if (normalizedHost.equals("localhost")

@@ -7,6 +7,10 @@ import com.atstudio.atstudio.config.PaymentProperties;
 import com.atstudio.atstudio.entity.BillingAgreement;
 import com.atstudio.atstudio.entity.PaymentOrder;
 import com.atstudio.atstudio.entity.Subscription;
+import com.atstudio.atstudio.entity.SubscriptionPriceChange;
+import com.atstudio.atstudio.entity.SubscriptionPriceDecision.Choice;
+import com.atstudio.atstudio.repository.SubscriptionPriceChangeRepository;
+import com.atstudio.atstudio.repository.SubscriptionPriceDecisionRepository;
 import com.atstudio.atstudio.entity.Track;
 import com.atstudio.atstudio.entity.User;
 import com.atstudio.atstudio.entity.UserSubscription;
@@ -43,6 +47,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import javax.sql.DataSource;
 import java.math.BigDecimal;
+import com.atstudio.atstudio.service.mail.BillingMailEvent;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -63,13 +70,16 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
-@DataJpaTest
+@RecordApplicationEvents
+@DataJpaTest(properties = "app.mail.billing.enabled=true")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.ANY)
 @Import({
         JpaConfig.class,
         PaymentCommandKeyFactory.class,
         PaymentCommandTransactionService.class,
         RecurringRenewalService.class,
+        RenewalNoticeService.class,
+        SubscriptionScheduler.class,
         DownloadService.class,
         RecurringRenewalCommandIntegrationTest.PaymentConfiguration.class,
         BillingAgreementCommandIntegrationTestSupport.ProviderConfiguration.class
@@ -90,6 +100,13 @@ class RecurringRenewalCommandIntegrationTest {
     }
 
     @Autowired RecurringRenewalService service;
+    @Autowired ApplicationEvents notices;
+    @Autowired RenewalNoticeService reminderService;
+    @Autowired PricingConsentService pricing;
+    @Autowired SubscriptionPriceChangeRepository priceChanges;
+    @Autowired SubscriptionPriceDecisionRepository priceDecisions;
+    @Autowired PaymentCommandTransactionService paymentCommands;
+    @Autowired SubscriptionScheduler scheduler;
     @Autowired DownloadService downloadService;
     @Autowired DataSource dataSource;
     @Autowired com.atstudio.atstudio.repository.UserRepository userRepository;
@@ -104,6 +121,7 @@ class RecurringRenewalCommandIntegrationTest {
     @Autowired BillingAgreementCommandIntegrationTestSupport.TestRecurringPaymentProvider recurringPaymentProvider;
     @Autowired EntityManager entityManager;
 
+    @MockitoBean PilotAccess pilotAccess;
     @MockitoBean BillingKeyCrypto billingKeyCrypto;
     @MockitoBean EmailService emailService;
     @MockitoBean PaymentReceiptEvidenceService paymentReceiptEvidenceService;
@@ -120,6 +138,8 @@ class RecurringRenewalCommandIntegrationTest {
 
     @AfterEach
     void cleanDatabase() {
+        priceDecisions.deleteAll();
+        priceChanges.deleteAll();
         licenseRepository.deleteAll();
         trackDownloadRepository.deleteAll();
         trackRepository.deleteAll();
@@ -129,6 +149,167 @@ class RecurringRenewalCommandIntegrationTest {
         userSubscriptionRepository.deleteAll();
         subscriptionRepository.deleteAll();
         userRepository.deleteAll();
+    }
+
+    @Test
+    void announcedPriceRequiresEachOwnersChoiceAndPreservesPaidThroughDate() {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        LocalDate due = today.plusDays(3);
+        Fixture accept = persistRenewalFixture("consenting", due);
+        Fixture decline = persistRenewalFixture("declining", due);
+        Fixture silent = persistRenewalFixture("silent", due);
+        Fixture foreign = persistRenewalFixture("other-plan", due.plusMonths(1));
+        for (Fixture other : List.of(decline, silent)) {
+            other.userSubscription().startNewSubscription(accept.subscription(), BillingCycle.MONTHLY,
+                    due.minusMonths(1), due);
+            userSubscriptionRepository.saveAndFlush(other.userSubscription());
+        }
+        var offer = pricing.schedule(accept.user().getId(), accept.subscription().getId(), BillingCycle.MONTHLY,
+                BigDecimal.valueOf(12000), due);
+        assertThat(notices.stream(BillingMailEvent.class).toList()).hasSize(3)
+                .allSatisfy(e -> assertThat(e.details()).contains("9,900원", "12,000원", due.toString(), "토스", "해지"));
+        assertThat(pricing.mine(foreign.user().getId())).isEmpty();
+        assertThatThrownBy(() -> pricing.decide(foreign.user().getId(), offer.id(), Choice.ACCEPT))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> pricing.decide(accept.user().getId(), offer.id(), Choice.NEW_CHECKOUT))
+                .isInstanceOf(BusinessException.class);
+        pricing.decide(accept.user().getId(), offer.id(), Choice.ACCEPT);
+        pricing.decide(accept.user().getId(), offer.id(), Choice.ACCEPT);
+        pricing.decide(decline.user().getId(), offer.id(), Choice.DECLINE);
+        assertThat(priceDecisions.count()).isEqualTo(2);
+        reminderService.capture(accept.agreementID(), due);
+        reminderService.capture(silent.agreementID(), due);
+        assertThat(notices.stream(BillingMailEvent.class).filter(e -> e.kind() == BillingMailEvent.Kind.RENEWAL_REMINDER))
+                .singleElement().satisfies(e -> assertThat(e.details()).contains("12,000원"));
+        given(billingKeyCrypto.decrypt("encrypted-key")).willReturn("billing_raw_key");
+        recurringPaymentProvider.chargeResult(BillingChargeResult.success("price-tx", "CARD", "1234", "{}"));
+        var run = service.processDueRenewals(due);
+        assertThat(run.succeeded()).isOne();
+        assertThat(run.skipped()).isEqualTo(2);
+        assertThat(recurringPaymentProvider.calls()).containsExactly("charge");
+        assertThat(renewalOrderFor(accept.agreementID()).getAmount()).isEqualByComparingTo("12000");
+        for (Fixture protectedOwner : List.of(decline, silent)) {
+            assertThat(billingAgreementRepository.findById(protectedOwner.agreementID()).orElseThrow().getStatus())
+                    .isEqualTo(BillingAgreementStatus.SUSPENDED);
+            assertThat(userSubscriptionRepository.findById(protectedOwner.userSubscriptionID()).orElseThrow().getExpiresAt()).isEqualTo(due);
+        }
+    }
+
+    @Test
+    void withdrawalBetweenClaimAndProviderSubmissionCancelsOnlyUnsubmittedOrder() {
+        LocalDate due = LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).plusDays(1);
+        Fixture owner = persistRenewalFixture("withdraw", due);
+        var offer = pricing.schedule(owner.user().getId(), owner.subscription().getId(), BillingCycle.MONTHLY,
+                new BigDecimal("12000"), due);
+        pricing.decide(owner.user().getId(), offer.id(), Choice.ACCEPT);
+        var claim = paymentCommands.claimRenewal(owner.agreementID(), due, due.atStartOfDay());
+        assertThat(claim.action()).isEqualTo(PaymentCommandTransactionService.RenewalAction.CALL_PROVIDER);
+        pricing.decide(owner.user().getId(), offer.id(), Choice.WITHDRAW);
+        assertThatThrownBy(() -> paymentCommands.authorizeRenewalProviderCall(owner.agreementID(), claim.orderID()))
+                .isInstanceOf(BusinessException.class);
+        assertThat(renewalOrderFor(owner.agreementID()).getStatus()).isEqualTo(PaymentOrderStatus.CANCELLED);
+        assertThat(subscriptionPaymentRepository.count()).isZero();
+        assertThat(recurringPaymentProvider.calls()).isEmpty();
+    }
+
+    @Test
+    void consentWindowIsThirtyDaysThroughTheDayBeforeAndFreeToPaidIsVersionBound() {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        var due = today.plusDays(30);
+        Fixture owner = persistRenewalFixture("trial-change", due, BigDecimal.ZERO);
+        var offer = pricing.schedule(owner.user().getId(), owner.subscription().getId(), BillingCycle.MONTHLY,
+                BigDecimal.valueOf(1000), due);
+        var revision = priceChanges.findById(offer.id()).orElseThrow();
+        assertThat(revision.acceptsDecisionOn(today.minusDays(1))).isFalse();
+        assertThat(revision.acceptsDecisionOn(today)).isTrue();
+        assertThat(revision.acceptsDecisionOn(due.minusDays(1))).isTrue();
+        assertThat(revision.acceptsDecisionOn(due)).isFalse();
+        assertThat(offer.previousAmount()).isEqualByComparingTo("0");
+        assertThatThrownBy(() -> pricing.schedule(owner.user().getId(), owner.subscription().getId(), BillingCycle.MONTHLY,
+                BigDecimal.valueOf(2000), today.plusDays(2))).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> pricing.schedule(owner.user().getId(), owner.subscription().getId(), BillingCycle.YEARLY,
+                BigDecimal.valueOf(200000), today.plusDays(31))).isInstanceOf(BusinessException.class);
+        assertThat(service.processDueRenewals(due).attempted()).isZero();
+        assertThat(recurringPaymentProvider.calls()).isEmpty();
+        assertThat(paymentOrderRepository.count()).isZero();
+    }
+
+    @Test
+    void historicalConsentDoesNotTransferAndWithdrawalStopsAFailedRenewalRetry() {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        LocalDate effective = today.plusDays(1);
+        Fixture old = persistRenewalFixture("old-version", effective);
+        var oldRevision = priceChanges.saveAndFlush(SubscriptionPriceChange.builder()
+                .subscription(old.subscription()).billingCycle(BillingCycle.MONTHLY)
+                .previousAmount(BigDecimal.valueOf(9900)).newAmount(BigDecimal.valueOf(10000))
+                .effectiveOn(today.minusMonths(1)).announcedBy(old.user().getId()).build());
+        priceDecisions.saveAndFlush(com.atstudio.atstudio.entity.SubscriptionPriceDecision.builder()
+                .ownerId(old.user().getId()).change(oldRevision).choice(Choice.ACCEPT)
+                .recordedAt(today.minusMonths(1).minusDays(1).atStartOfDay()).build());
+        pricing.schedule(old.user().getId(), old.subscription().getId(), BillingCycle.MONTHLY,
+                BigDecimal.valueOf(11000), effective);
+        assertThat(service.processDueRenewals(effective).attempted()).isZero();
+        assertThat(recurringPaymentProvider.calls()).isEmpty();
+
+        Fixture retry = persistRenewalFixture("retry-version", effective);
+        var offer = pricing.schedule(retry.user().getId(), retry.subscription().getId(), BillingCycle.MONTHLY,
+                BigDecimal.valueOf(12000), effective);
+        pricing.decide(retry.user().getId(), offer.id(), Choice.ACCEPT);
+        given(billingKeyCrypto.decrypt("encrypted-key")).willReturn("billing_raw_key");
+        recurringPaymentProvider.chargeResult(BillingChargeResult.failure("DECLINED", "Synthetic decline"));
+        assertThat(service.processDueRenewals(effective).failed()).isOne();
+        pricing.decide(retry.user().getId(), offer.id(), Choice.WITHDRAW);
+        assertThat(service.processDueRenewals(effective.plusDays(1)).attempted()).isZero();
+        assertThat(recurringPaymentProvider.calls()).containsExactly("charge");
+        assertThat(subscriptionPaymentRepository.count()).isZero();
+    }
+
+    @Test
+    void expiryAfterOfflineRetryWindowSendsOneStopWithoutAnotherCharge() {
+        LocalDate due = LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).minusDays(4);
+        Fixture fixture = persistRenewalFixture("missed-window", due);
+        given(billingKeyCrypto.decrypt("encrypted-key")).willReturn("billing_raw_key");
+        recurringPaymentProvider.chargeResult(BillingChargeResult.failure("DECLINED", "Renewal declined."));
+        assertThat(service.processDueRenewals(due).failed()).isOne();
+        assertThat(service.processDueRenewals(due.plusDays(4)).attempted()).isZero();
+        scheduler.processExpiredSubscriptions();
+        scheduler.processExpiredSubscriptions();
+        assertThat(notices.stream(BillingMailEvent.class).toList()).satisfiesExactly(
+                first -> assertThat(first.kind()).isEqualTo(BillingMailEvent.Kind.RENEWAL_FAILED),
+                stop -> {
+                    assertThat(stop.kind()).isEqualTo(BillingMailEvent.Kind.SUBSCRIPTION_STOPPED);
+                    assertThat(stop.details()).contains("만료", due.plusDays(3).toString());
+                });
+        assertThat(userSubscriptionRepository.findById(fixture.userSubscriptionID()).orElseThrow().getStatus())
+                .isEqualTo(SubscriptionStatus.EXPIRED);
+        assertThat(recurringPaymentProvider.calls()).containsExactly("charge");
+    }
+
+    @Test
+    void reminderUsesBothOwnersActualNextCyclesAndRejectsChangedOrCancelledSnapshot() {
+        LocalDate due = LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).plusDays(3);
+        Fixture monthly = persistRenewalFixture("monthly", due);
+        Fixture annual = persistRenewalFixture("annual", due);
+        persistRenewalFixture("one-day-later", due.plusDays(1));
+        annual.userSubscription().schedulePendingChange(annual.subscription(), BillingCycle.YEARLY);
+        userSubscriptionRepository.saveAndFlush(annual.userSubscription());
+
+        var ids = billingAgreementRepository.findReminderIds(due, 0, org.springframework.data.domain.PageRequest.of(0, 100));
+        assertThat(ids).containsExactly(monthly.agreementID(), annual.agreementID());
+        ids.forEach(id -> reminderService.capture(id, due));
+        var mail = notices.stream(BillingMailEvent.class).toList();
+        assertThat(mail).extracting(BillingMailEvent::userId).containsExactly(monthly.user().getId(), annual.user().getId());
+        assertThat(mail.get(0).details()).contains("월간 9,900원", due.toString());
+        assertThat(mail.get(1).details()).contains("연간 99,000원", due.toString());
+        assertThat(mail).allMatch(reminderService::matchesCurrent);
+        assertThat(reminderService.matchesCurrent(new BillingMailEvent(annual.user().getId(), mail.get(0).kind(),
+                mail.get(0).eventKey(), mail.get(0).details()))).isFalse();
+        monthly.userSubscription().cancel();
+        userSubscriptionRepository.saveAndFlush(monthly.userSubscription());
+        annual.userSubscription().clearPendingChange();
+        userSubscriptionRepository.saveAndFlush(annual.userSubscription());
+        assertThat(mail).noneMatch(reminderService::matchesCurrent);
+        assertThat(subscriptionPaymentRepository.count()).isZero();
     }
 
     @Test
@@ -194,6 +375,15 @@ class RecurringRenewalCommandIntegrationTest {
 
         assertThat(result.succeeded()).isEqualTo(1);
         assertThat(result.failed()).isEqualTo(1);
+        assertThat(notices.stream(BillingMailEvent.class).toList()).satisfiesExactly(
+                paid -> {
+                    assertThat(paid.kind()).isEqualTo(BillingMailEvent.Kind.PAYMENT_SUCCEEDED);
+                    assertThat(paid.userId()).isEqualTo(first.user().getId());
+                },
+                failure -> {
+                    assertThat(failure.kind()).isEqualTo(BillingMailEvent.Kind.RENEWAL_FAILED);
+                    assertThat(failure.userId()).isEqualTo(second.user().getId());
+                });
         entityManager.clear();
 
         PaymentOrder firstOrder = renewalOrderFor(first.agreementID());
@@ -242,6 +432,9 @@ class RecurringRenewalCommandIntegrationTest {
         RecurringRenewalService.RenewalRunResult second = service.processDueRenewals(due.plusDays(1));
 
         assertThat(second.succeeded()).isEqualTo(1);
+        assertThat(notices.stream(BillingMailEvent.class).toList()).satisfiesExactly(
+                failed -> assertThat(failed.details()).contains(due.plusDays(3).toString(), due.plusDays(1).toString()),
+                recovered -> assertThat(recovered.details()).contains("재결제 성공", due.plusMonths(1).toString()));
         entityManager.clear();
         PaymentOrder retried = renewalOrderFor(fixture.agreementID());
         assertThat(retried.getId()).isEqualTo(retainedOrderID);
@@ -342,13 +535,15 @@ class RecurringRenewalCommandIntegrationTest {
         assertThat(subscriptionPaymentRepository.count()).isZero();
         assertThat(recurringPaymentProvider.calls()).containsExactly("charge", "charge", "charge");
         verify(billingKeyCrypto, times(3)).decrypt("encrypted-key");
-        verify(emailService, times(3)).sendSubscriptionPaymentFailureEmail(any(User.class), anyString(), anyString());
+        assertThat(notices.stream(BillingMailEvent.class).toList()).extracting(BillingMailEvent::kind)
+                .containsExactly(BillingMailEvent.Kind.RENEWAL_FAILED, BillingMailEvent.Kind.SUBSCRIPTION_STOPPED);
+        verifyNoInteractions(emailService);
         verifyNoInteractions(paymentReceiptEvidenceService);
     }
 
     @Test
-    @DisplayName("terminal renewal preserves downloads through grace end, then denies first downloads but allows licensed repeats")
-    void terminalRenewalGraceBoundaryControlsFirstDownloadButNotLicensedRepeat() {
+    @DisplayName("terminal renewal permits downloads through grace end and preserves license records after access ends")
+    void terminalRenewalGraceBoundaryControlsDownloadsAndPreservesLicenses() {
         LocalDate due = LocalDate.of(2026, 9, 8);
         LocalDate graceEndsAt = due.plusDays(3);
         Fixture fixture = persistRenewalFixture("download-grace", due);
@@ -384,8 +579,12 @@ class RecurringRenewalCommandIntegrationTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         exception -> assertThat(exception.getErrorCode())
                                 .isEqualTo(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
-        assertThat(downloadOn(beforeBoundary.getId(), userDetails, expiredDay)).isSameAs(audio);
-        assertThat(downloadOn(onBoundary.getId(), userDetails, expiredDay)).isSameAs(audio);
+        for (Track licensed : List.of(beforeBoundary, onBoundary)) {
+            assertThatThrownBy(() -> downloadOn(licensed.getId(), userDetails, expiredDay))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            exception -> assertThat(exception.getErrorCode()).isEqualTo(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
+            assertThat(licenseRepository.findByUserAndTrack(fixture.user(), licensed)).isPresent();
+        }
 
         entityManager.clear();
         assertThat(licenseRepository.findByUserAndTrack(fixture.user(), unlicensed)).isEmpty();
@@ -394,8 +593,8 @@ class RecurringRenewalCommandIntegrationTest {
         assertThat(trackRepository.findById(beforeBoundary.getId()).orElseThrow().getDownloadCount()).isEqualTo(1);
         assertThat(trackRepository.findById(onBoundary.getId()).orElseThrow().getDownloadCount()).isEqualTo(1);
         assertThat(trackRepository.findById(unlicensed.getId()).orElseThrow().getDownloadCount()).isZero();
-        verify(storageService, times(2)).loadAsResource(StorageRoot.PUBLIC, beforeBoundary.getAudioFile());
-        verify(storageService, times(2)).loadAsResource(StorageRoot.PUBLIC, onBoundary.getAudioFile());
+        verify(storageService).loadAsResource(StorageRoot.PUBLIC, beforeBoundary.getAudioFile());
+        verify(storageService).loadAsResource(StorageRoot.PUBLIC, onBoundary.getAudioFile());
         verify(storageService, never()).loadAsResource(StorageRoot.PUBLIC, unlicensed.getAudioFile());
         assertThat(subscriptionPaymentRepository.count()).isZero();
         assertThat(recurringPaymentProvider.calls()).containsExactly("charge", "charge", "charge");
@@ -418,6 +617,7 @@ class RecurringRenewalCommandIntegrationTest {
         PaymentOrder pending = renewalOrderFor(fixture.agreementID());
         assertThat(pending.getStatus()).isEqualTo(PaymentOrderStatus.PENDING_PROVIDER_CONFIRMATION);
         assertThat(pending.getProviderAttempt()).isEqualTo(1);
+        assertThat(notices.stream(BillingMailEvent.class)).isEmpty();
         assertThat(paymentOrderRepository.count()).isEqualTo(1);
         assertThat(recurringPaymentProvider.calls()).containsExactly("charge");
         assertThat(billingAgreementRepository.findById(fixture.agreementID()).orElseThrow().getNextBillingAt())
@@ -484,9 +684,10 @@ class RecurringRenewalCommandIntegrationTest {
     }
 
     private Resource downloadOn(Long trackID, CustomUserDetails userDetails, LocalDate date) {
-        // DownloadService has no Clock seam; pin only its no-argument date lookup.
+        // Pin the scheduler and entitlement calendar reads used by the sales download path.
         try (MockedStatic<LocalDate> dates = mockStatic(LocalDate.class, CALLS_REAL_METHODS)) {
             dates.when(LocalDate::now).thenReturn(date);
+            dates.when(() -> LocalDate.now(PilotAccess.SEOUL)).thenReturn(date);
             return downloadService.download(trackID, userDetails);
         }
     }
@@ -503,6 +704,10 @@ class RecurringRenewalCommandIntegrationTest {
     }
 
     private Fixture persistRenewalFixture(String label, LocalDate due) {
+        return persistRenewalFixture(label, due, BigDecimal.valueOf(9900));
+    }
+
+    private Fixture persistRenewalFixture(String label, LocalDate due, BigDecimal monthlyAmount) {
         recurringPaymentProvider.reset();
         User user = userRepository.saveAndFlush(User.builder()
                 .nickname(label)
@@ -515,7 +720,7 @@ class RecurringRenewalCommandIntegrationTest {
                 .name("Basic " + label)
                 .description("Renewal integration plan")
                 .userType(UserType.INDIVIDUAL)
-                .priceMonthly(BigDecimal.valueOf(9900))
+                .priceMonthly(monthlyAmount)
                 .priceYearly(BigDecimal.valueOf(99000))
                 .downloadPerDay(10)
                 .maxWhitelistChannels(3)

@@ -75,6 +75,7 @@ import static org.mockito.Mockito.doThrow;
         PaymentProperties.class,
         PaymentCommandKeyFactory.class,
         PaymentCommandTransactionService.class,
+        PricingConsentService.class,
         PaymentReconciliationTransactionService.class,
         PaymentReconciliationService.class,
         PaymentReconciliationIncidentService.class,

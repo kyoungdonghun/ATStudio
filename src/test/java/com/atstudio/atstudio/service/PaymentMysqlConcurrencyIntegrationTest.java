@@ -102,6 +102,7 @@ import static org.mockito.Mockito.reset;
         PaymentProperties.class,
         PaymentCommandKeyFactory.class,
         PaymentCommandTransactionService.class,
+        PricingConsentService.class,
         BillingAgreementCleanupTransactionService.class,
         PaymentOperationAuditLogService.class,
         PaymentRefundTransactionService.class,

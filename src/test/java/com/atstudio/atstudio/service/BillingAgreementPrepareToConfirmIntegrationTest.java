@@ -63,6 +63,7 @@ import static org.mockito.BDDMockito.given;
         PaymentCommandKeyFactory.class,
         BillingAgreementPrepareTransactionService.class,
         PaymentCommandTransactionService.class,
+        PricingConsentService.class,
         BillingAgreementApplicationService.class,
         BillingAgreementPrepareToConfirmIntegrationTest.ProviderConfiguration.class
 })

@@ -52,6 +52,8 @@ export interface SubscriptionChangePreview {
 }
 
 export interface ChangeSubscriptionRequest {
+  priceVersion?: number;
+  quotedAmount?: number;
   subscriptionId: number;
   billingCycle: SubscriptionBillingCycle;
 }

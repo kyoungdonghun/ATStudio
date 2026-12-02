@@ -55,9 +55,10 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
-@DataJpaTest
+@DataJpaTest(properties = "app.mail.billing.enabled=true")
 @Import({
         JpaConfig.class,
+        com.atstudio.atstudio.service.mail.BillingMailOutbox.class,
         PaymentCommandKeyFactory.class,
         PaymentCommandTransactionService.class,
         SubscriptionUpgradePaymentExecutor.class,
@@ -68,6 +69,8 @@ import static org.mockito.Mockito.verify;
 @DisplayName("Subscription upgrade payment command integration tests")
 class SubscriptionUpgradeCommandIntegrationTest {
 
+    @MockitoBean RenewalNoticeService renewalNotices;
+    @Autowired com.atstudio.atstudio.repository.BillingMailNoticeRepository notices;
     @Autowired UserSubscriptionService service;
     @Autowired PaymentCommandTransactionService commandTransactions;
     @Autowired SubscriptionUpgradePaymentExecutor subscriptionUpgradePaymentExecutor;
@@ -88,6 +91,7 @@ class SubscriptionUpgradeCommandIntegrationTest {
 
     @AfterEach
     void cleanDatabase() {
+        notices.deleteAll();
         subscriptionPaymentRepository.deleteAll();
         paymentOrderRepository.deleteAll();
         billingAgreementRepository.deleteAll();
@@ -142,6 +146,7 @@ class SubscriptionUpgradeCommandIntegrationTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("forced upgrade finalization failure");
 
+        assertThat(notices.count()).isZero();
         PaymentOrder providerSucceeded = reloadOrder();
         assertThat(providerSucceeded.getStatus()).isEqualTo(PaymentOrderStatus.PROVIDER_SUCCEEDED);
         assertThat(providerSucceeded.getUpgradeTargetBillingCycle()).isEqualTo(BillingCycle.MONTHLY);
@@ -169,6 +174,10 @@ class SubscriptionUpgradeCommandIntegrationTest {
         assertThat(billingAgreementRepository.findById(agreement.getId()).orElseThrow().getNextBillingAt())
                 .isEqualTo(agreement.getNextBillingAt());
         assertThat(finalized.getStatus()).isEqualTo(PaymentOrderStatus.DONE);
+        assertThat(notices.findAll()).singleElement().satisfies(mail -> {
+            assertThat(mail.getOwner().getId()).isEqualTo(fixture.userID());
+            assertThat(mail.getDetails()).contains("업그레이드 차액 결제", BillingNotices.money(finalized.getAmount()));
+        });
         assertThat(subscriptionPaymentRepository.count()).isEqualTo(1);
         assertThat(reloadSubscription(fixture.userSubscriptionID()).getSubscription().getId())
                 .isEqualTo(fixture.targetSubscriptionID());

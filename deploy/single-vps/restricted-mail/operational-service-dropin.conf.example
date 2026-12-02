@@ -1,0 +1,5 @@
+[Service]
+LoadCredential=sales-policy:/etc/atstudio-restricted-mail/sales-policy.json
+LoadCredential=sales-artifacts:/etc/atstudio-restricted-mail/sales-artifacts.json
+ExecStart=
+ExecStart=/usr/bin/python3 -B /opt/atstudio/restricted-mail/relay.py serve-sales

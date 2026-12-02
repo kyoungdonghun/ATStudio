@@ -17,6 +17,8 @@ import com.atstudio.atstudio.repository.BillingAgreementRepository;
 import com.atstudio.atstudio.repository.PaymentReconciliationIncidentRepository;
 import com.atstudio.atstudio.repository.UserRepository;
 import com.atstudio.atstudio.repository.UserSubscriptionRepository;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +43,9 @@ public class BillingAgreementCleanupTransactionService {
     private final PaymentReconciliationIncidentService incidentService;
     private final PaymentReconciliationIncidentRepository incidentRepository;
     private final PaymentOperationAuditLogService auditLogService;
+    private final ApplicationEventPublisher events;
+    @Value("${app.mail.billing.enabled:false}")
+    private boolean billingMailEnabled;
 
     public BillingAgreementCleanupTransactionService(
             UserRepository userRepository,
@@ -48,13 +53,15 @@ public class BillingAgreementCleanupTransactionService {
             UserSubscriptionRepository userSubscriptionRepository,
             PaymentReconciliationIncidentService incidentService,
             PaymentReconciliationIncidentRepository incidentRepository,
-            PaymentOperationAuditLogService auditLogService) {
+            PaymentOperationAuditLogService auditLogService,
+            ApplicationEventPublisher events) {
         this.userRepository = userRepository;
         this.billingAgreementRepository = billingAgreementRepository;
         this.userSubscriptionRepository = userSubscriptionRepository;
         this.incidentService = incidentService;
         this.incidentRepository = incidentRepository;
         this.auditLogService = auditLogService;
+        this.events = events;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -79,6 +86,9 @@ public class BillingAgreementCleanupTransactionService {
             agreement.cancel();
             if (subscription != null) {
                 subscription.cancel();
+            }
+            if (billingMailEnabled) {
+                events.publishEvent(BillingNotices.cancellation(userID, subscription));
             }
         }
 

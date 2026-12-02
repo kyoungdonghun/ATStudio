@@ -111,6 +111,16 @@ class UtilServiceTest {
     }
 
     @Test
+    void externalRelayDistinguishesRealDeliveryFromLocalCapture() {
+        ReflectionTestUtils.setField(utilService, "mailHost", "127.0.0.1");
+        assertThat(utilService.getPublicCapabilities().passwordReset().deliveryMode()).isEqualTo("LOCAL_SMTP");
+        ReflectionTestUtils.setField(utilService, "smtpExternalDelivery", true);
+        assertThat(utilService.getPublicCapabilities().passwordReset().deliveryMode()).isEqualTo("REMOTE_SMTP");
+        ReflectionTestUtils.setField(utilService, "mailHost", "");
+        assertThat(utilService.getPublicCapabilities().passwordReset().deliveryMode()).isEqualTo("UNCONFIGURED");
+    }
+
+    @Test
     void ncpCapabilitiesAreIndependentOfSmtpHost() {
         given(passwordLoginPolicy.isEnabled()).willReturn(true);
         ReflectionTestUtils.setField(utilService, "mailTransport", "ncp");

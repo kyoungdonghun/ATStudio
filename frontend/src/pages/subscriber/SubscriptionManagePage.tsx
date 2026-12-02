@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import PricingConsentPanel from './PricingConsentPanel';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
 import {
@@ -788,6 +789,15 @@ export default function SubscriptionManagePage() {
       const res = await changeMySubscription({
         subscriptionId: selectedPlan.id,
         billingCycle: selectedCycle,
+        ...((selectedCycle === 'MONTHLY'
+          ? selectedPlan.monthlyPriceVersion
+          : selectedPlan.yearlyPriceVersion) && {
+          priceVersion:
+            selectedCycle === 'MONTHLY'
+              ? selectedPlan.monthlyPriceVersion
+              : selectedPlan.yearlyPriceVersion,
+          quotedAmount: preview.nextBillingAmount,
+        }),
       });
 
       const reactivatedPrefix = sub?.status === 'CANCELLED' ? '구독 취소가 철회되었습니다. ' : '';
@@ -1006,6 +1016,7 @@ export default function SubscriptionManagePage() {
     <div className={styles.page}>
       <h1 className={styles.pageTitle}>{'내 구독'}</h1>
 
+      <PricingConsentPanel />
       {recovery && recoveryMessage && (
         <div className={styles.actionSection}>
           <div className={styles.errorMsg}>{recoveryMessage}</div>

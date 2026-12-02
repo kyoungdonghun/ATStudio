@@ -2,6 +2,7 @@
 import { useState, useRef, type FormEvent, type ChangeEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createQuestion } from '@/api/questions';
+import { questionCategories } from '@/utils/questionCategories';
 import {
   TITLE_QUESTION_MAX,
   ATTACHMENT_MAX_COUNT,
@@ -15,11 +16,7 @@ import styles from './QuestionCreatePage.module.css';
 
 const CATEGORY_OPTIONS = [
   { label: '카테고리 선택', value: '' },
-  { label: '다운로드', value: 'DOWNLOAD' },
-  { label: '결제', value: 'PAYMENT' },
-  { label: '저작권', value: 'COPYRIGHT' },
-  { label: '제작', value: 'PRODUCTION' },
-  { label: '기타', value: 'OTHER' },
+  ...Object.entries(questionCategories).map(([value, label]) => ({ value, label })),
 ];
 
 function formatFileSize(bytes: number): string {
@@ -35,6 +32,7 @@ export default function QuestionCreatePage() {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [category, setCategory] = useState('');
+  const rightsRequest = category.startsWith('PRIVACY_');
   const [isPublic, setIsPublic] = useState(true);
   const [files, setFiles] = useState<File[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -94,8 +92,8 @@ export default function QuestionCreatePage() {
         title: title.trim(),
         content: content.trim(),
         category,
-        isPublic,
-        attachments: files.length > 0 ? files : undefined,
+        isPublic: !rightsRequest && isPublic,
+        attachments: !rightsRequest && files.length > 0 ? files : undefined,
       });
       navigate('/questions');
     } catch {
@@ -170,50 +168,55 @@ export default function QuestionCreatePage() {
           <label className={styles.checkLabel}>
             <input
               type="checkbox"
-              checked={isPublic}
+              checked={!rightsRequest && isPublic}
+              disabled={rightsRequest}
               onChange={(e) => setIsPublic(e.target.checked)}
             />
             <span>{'공개 문의'}</span>
           </label>
-          <span className={styles.checkHint}>{'비공개 시 관리자만 열람할 수 있습니다.'}</span>
+          <span className={styles.checkHint}>
+            {rightsRequest
+              ? '권리행사 요청은 본인과 관리자만 볼 수 있습니다. 신분증·비밀번호·카드번호를 입력하지 마세요.'
+              : '비공개 시 본인과 관리자만 열람할 수 있습니다.'}
+          </span>
         </div>
 
-        {/* File attachments */}
-        <div className={styles.field}>
-          <label className={styles.label}>{'첨부파일'}</label>
-          <button
-            type="button"
-            className={styles.fileBtn}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {'파일 선택'}
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            className={styles.fileInput}
-            onChange={handleFileChange}
-          />
-          {files.length > 0 && (
-            <ul className={styles.fileList}>
-              {files.map((file, idx) => (
-                <li key={`${file.name}-${idx}`} className={styles.fileItem}>
-                  <span className={styles.fileName}>{file.name}</span>
-                  <span className={styles.fileSize}>{formatFileSize(file.size)}</span>
-                  <button
-                    type="button"
-                    className={styles.fileRemove}
-                    onClick={() => removeFile(idx)}
-                  >
-                    {'\u2715'}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
+        {!rightsRequest && (
+          <div className={styles.field}>
+            <label className={styles.label}>{'첨부파일'}</label>
+            <button
+              type="button"
+              className={styles.fileBtn}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {'파일 선택'}
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className={styles.fileInput}
+              onChange={handleFileChange}
+            />
+            {files.length > 0 && (
+              <ul className={styles.fileList}>
+                {files.map((file, idx) => (
+                  <li key={`${file.name}-${idx}`} className={styles.fileItem}>
+                    <span className={styles.fileName}>{file.name}</span>
+                    <span className={styles.fileSize}>{formatFileSize(file.size)}</span>
+                    <button
+                      type="button"
+                      className={styles.fileRemove}
+                      onClick={() => removeFile(idx)}
+                    >
+                      {'\u2715'}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {/* Actions */}
         <div className={styles.actions}>
           <Button variant="ghost" type="button" onClick={() => navigate(-1)}>

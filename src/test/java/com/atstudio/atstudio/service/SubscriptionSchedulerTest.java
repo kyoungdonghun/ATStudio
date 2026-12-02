@@ -17,6 +17,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
+import org.springframework.context.ApplicationEventPublisher;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -46,6 +47,7 @@ class SubscriptionSchedulerTest {
     @Mock UserSubscriptionRepository userSubscriptionRepository;
     @Mock RecurringRenewalService recurringRenewalService;
     @Mock PaymentOrderRepository paymentOrderRepository;
+    @Mock ApplicationEventPublisher events;
 
     @Test
     @DisplayName("all subscription payment crons use the configurable Asia/Seoul zone")
@@ -69,7 +71,7 @@ class SubscriptionSchedulerTest {
                 userSubscriptionRepository,
                 recurringRenewalService,
                 paymentOrderRepository,
-                PAYMENT_CLOCK);
+                events, PAYMENT_CLOCK);
         given(recurringRenewalService.processDueRenewals())
                 .willReturn(new RecurringRenewalService.RenewalRunResult(0, 0, 0, 0));
 
@@ -85,7 +87,7 @@ class SubscriptionSchedulerTest {
                 userSubscriptionRepository,
                 recurringRenewalService,
                 paymentOrderRepository,
-                PAYMENT_CLOCK);
+                events, PAYMENT_CLOCK);
         User user = buildUser(1L);
         Subscription subscription = buildSubscription(10L);
         PaymentOrder ready = buildOrder("ATS-READY", user, subscription);
@@ -109,7 +111,7 @@ class SubscriptionSchedulerTest {
                 userSubscriptionRepository,
                 recurringRenewalService,
                 paymentOrderRepository,
-                PAYMENT_CLOCK);
+                events, PAYMENT_CLOCK);
         User user = buildUser(1L);
         Subscription subscription = buildSubscription(10L);
         UserSubscription expired = UserSubscription.builder()
@@ -134,7 +136,7 @@ class SubscriptionSchedulerTest {
                 userSubscriptionRepository,
                 recurringRenewalService,
                 paymentOrderRepository,
-                PAYMENT_CLOCK);
+                events, PAYMENT_CLOCK);
         User user = buildUser(1L);
         Subscription currentPlan = buildSubscription(10L);
         Subscription pendingPlan = buildSubscription(20L);
@@ -168,7 +170,7 @@ class SubscriptionSchedulerTest {
                 userSubscriptionRepository,
                 recurringRenewalService,
                 paymentOrderRepository,
-                losAngelesClock);
+                events, losAngelesClock);
         given(userSubscriptionRepository.findExpired(LocalDate.of(2026, 7, 15)))
                 .willReturn(List.of());
 

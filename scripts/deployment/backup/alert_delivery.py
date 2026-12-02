@@ -15,6 +15,12 @@ CODES = {"CAPTURE_FAILED", "CAPTURE_INCOMPLETE", "MAINTENANCE_REQUIRES_OPERATOR"
          "INDEPENDENT_COPY_8D_STALE", "DISPATCH_REQUIRES_OPERATOR"}
 
 
+def sens_alert_body(codes, test=False):
+    require(type(codes) is list and 0 < len(codes) and all(c in CODES for c in codes), "ALERT_CODES")
+    return ("<div><h2>백업 점검 요청</h2><p>" + ("시험 알림<br>" if test else "") + "백업 점검 항목<br>"
+            + "<br>".join(sorted(set(codes))) + "</p></div>")
+
+
 def check(state, now, expected_by=None, copy=None, expected_since=None, *, dispatch_code=None):
     require(dispatch_code in {None, "DISPATCH_UNCERTAIN", "DISPATCH_FAILED"}, "DISPATCH_CODE")
     report = status_report(state, now, expected_by, copy, expected_since)
@@ -89,25 +95,41 @@ def deliver(report, event, directory, config, credential_resolver, *, smtp_facto
         require(type(config.get(name)) is str and re.fullmatch(
             r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+", config[name]), "MAIL_ADDRESS")
     require(type(config.get("host")) is str and re.fullmatch(r"[A-Za-z0-9.-]{1,253}", config["host"]), "SMTP_HOST")
-    require(config.get("port") == 465 and type(config.get("port")) is int, "SMTP_TLS_PORT")
+    mode = config.get("transport", "smtp-tls")
+    require(mode in ("smtp-tls", "sens-relay"), "MAIL_TRANSPORT")
+    if mode == "sens-relay":
+        require(config["host"] == "127.0.0.1" and config["port"] == 19125
+                and config["sender"] == "noreply@atmusic.co.kr", "RESTRICTED_SENS_RELAY_REQUIRED")
+    else:
+        require(config.get("port") == 465 and type(config.get("port")) is int, "SMTP_TLS_PORT")
     require(type(config.get("credential_ref")) is str and config["credential_ref"], "CREDENTIAL_REF")
+    test_id = config.get("test_id")
+    require(test_id is None or (type(test_id) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", test_id)), "TEST_ID")
     if not reserve(directory, event):
         return {"delivery": "RESERVED_HOLD", "recipient_received": "UNVERIFIED"}
     context = ssl.create_default_context()
     require(context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED, "TLS_VERIFICATION_REQUIRED")
     message = EmailMessage()
     message["From"], message["To"] = config["sender"], config["recipient"]
-    test_id = config.get("test_id")
-    require(test_id is None or (type(test_id) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", test_id)), "TEST_ID")
     prefix = "[TEST " + test_id + "] " if test_id else ""
-    message["Subject"] = prefix + "ATStudio backup attention"
-    message.set_content(prefix + "ATStudio backup needs operator attention.\n" + "\n".join(sorted(set(codes))))
+    if mode == "sens-relay":
+        message["Subject"] = "[AT.M] 백업 점검 요청"
+        message["X-ATStudio-Billing-Event"] = hashlib.sha256(("backup|" + event).encode("ascii")).hexdigest()
+        message.set_content(sens_alert_body(codes, bool(test_id)), subtype="html", charset="utf-8")
+    else:
+        message["Subject"] = prefix + "ATStudio backup attention"
+        message.set_content(prefix + "ATStudio backup needs operator attention.\n" + "\n".join(sorted(set(codes))))
     accepted = False
     try:
         credentials = credential_resolver(config["credential_ref"])
-        factory = smtp_factory or smtplib.SMTP_SSL
-        with factory(config["host"], config["port"], context=context, timeout=20) as smtp:
-            smtp.login(credentials[0], credentials[1])
+        factory = smtp_factory or (smtplib.SMTP if mode == "sens-relay" else smtplib.SMTP_SSL)
+        options = {} if mode == "sens-relay" else {"context": context}
+        with factory(config["host"], config["port"], **options, timeout=20) as smtp:
+            if mode == "sens-relay":
+                require(credentials[0] == "atstudio-app", "SMTP_USER")
+            authentication = smtp.login(credentials[0], credentials[1])
+            if mode == "sens-relay":
+                require(authentication and authentication[0] == 235, "SMTP_AUTH_UNCONFIRMED")
             refused = smtp.send_message(message)
             accepted = not refused
     except Exception:

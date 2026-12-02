@@ -19,12 +19,16 @@ import org.springframework.context.annotation.Import;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.atstudio.atstudio.service.mail.BillingMailEvent;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@DataJpaTest
+@RecordApplicationEvents
+@DataJpaTest(properties = "app.mail.billing.enabled=true")
 @Import({
         JpaConfig.class,
         PaymentProperties.class,
@@ -42,6 +46,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DisplayName("Billing agreement cancellation transaction integration tests")
 class BillingAgreementCancellationTransactionIntegrationTest
         extends BillingAgreementCleanupIntegrationTestSupport {
+    @org.springframework.beans.factory.annotation.Autowired ApplicationEvents notices;
 
     @Test
     @DisplayName("cancellation claim commits before provider deletion and success clears key once")
@@ -66,6 +71,12 @@ class BillingAgreementCancellationTransactionIntegrationTest
         assertThat(cleanupProvider.transactionActiveAtCancel()).isFalse();
         assertThat(cleanupProvider.calls()).containsExactly("cancel");
         assertThat(incidentRepository.count()).isZero();
+        applicationService.cancelMyBillingAgreement(userDetails(fixture.userID()));
+        assertThat(notices.stream(BillingMailEvent.class).toList()).singleElement().satisfies(mail -> {
+            assertThat(mail.kind()).isEqualTo(BillingMailEvent.Kind.CANCELLATION_REQUESTED);
+            assertThat(mail.userId()).isEqualTo(fixture.userID());
+            assertThat(mail.details()).contains(reloadSubscription(fixture.subscriptionID()).getExpiresAt().toString());
+        });
     }
 
     @Test

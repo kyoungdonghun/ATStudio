@@ -215,8 +215,8 @@ Assert-True `
     -Condition ($valid.Output.Contains("sql.order=schema.sql->seed.sql")) `
     -Message "Valid preflight should report the fixed SQL order."
 Assert-True `
-    -Condition ($valid.Output.Contains("source.schema.createTableStatements=43")) `
-    -Message "Valid preflight should derive the current 43-table source count."
+    -Condition ($valid.Output.Contains("source.schema.createTableStatements=49")) `
+    -Message "Valid preflight should derive the current 49-table source count."
 Assert-True `
     -Condition ($valid.Output.Contains("source.schema.createTableStatementsCheck=PASS")) `
     -Message "Valid preflight should report the source table-count check."
@@ -234,8 +234,8 @@ $sourceCreateTableCount = [regex]::Matches(
     "(?im)^\s*CREATE\s+TABLE\b"
 ).Count
 Assert-True `
-    -Condition ($sourceCreateTableCount -eq 43) `
-    -Message "Current schema.sql should contain exactly 43 CREATE TABLE statements."
+    -Condition ($sourceCreateTableCount -eq 49) `
+    -Message "Current schema.sql should contain exactly 49 CREATE TABLE statements."
 
 $syntheticWorkspace = Join-Path `
     ([System.IO.Path]::GetTempPath()) `
@@ -415,7 +415,7 @@ foreach ($manifestOutputKey in $manifestOutputKeys) {
 }
 Assert-True `
     -Condition ($javaSource.Contains(
-        "EXPECTED_SOURCE_CREATE_TABLE_STATEMENTS = 43L")) `
+        "EXPECTED_SOURCE_CREATE_TABLE_STATEMENTS = 49L")) `
     -Message "The helper should pin only the approved source-level table count."
 Assert-True `
     -Condition ([regex]::IsMatch(
@@ -661,7 +661,7 @@ if ($script:Failures.Count -gt 0) {
         "malformed-name-refusal-before-connector",
         "non-loopback-refusal-before-connector",
         "target-name-redaction",
-        "current-source-create-table-count-43",
+        "current-source-create-table-count-49",
         "stale-source-count-refusal-without-mysql",
         "unrecorded-manifest-create-validate-hibernate-refusal-without-mysql",
         "unrecorded-manifest-observe-preflight-without-mysql",

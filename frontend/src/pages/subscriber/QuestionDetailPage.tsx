@@ -1,4 +1,5 @@
 /** Screen 15: Question detail */
+import { questionCategories } from '@/utils/questionCategories';
 import { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
@@ -21,13 +22,7 @@ import styles from './QuestionDetailPage.module.css';
 
 /* ── Constants ── */
 
-const CATEGORY_LABELS: Record<string, string> = {
-  DOWNLOAD: '다운로드',
-  PAYMENT: '결제',
-  COPYRIGHT: '저작권',
-  PRODUCTION: '제작',
-  OTHER: '기타',
-};
+const CATEGORY_LABELS: Record<string, string> = questionCategories;
 
 const STATUS_LABELS: Record<string, string> = {
   OPEN: '접수',

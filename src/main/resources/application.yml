@@ -84,6 +84,8 @@ app:
   consent:
     policy:
       bind-at-signup: ${APP_CONSENT_POLICY_BIND_AT_SIGNUP:false}
+      # Set only when the approved marketing consent text specifies a validity period.
+      marketing-valid-days: ${APP_CONSENT_POLICY_MARKETING_VALID_DAYS:0}
   background-tasks:
     enabled: ${APP_BACKGROUND_TASKS_ENABLED:true}
     audio-only: ${APP_BACKGROUND_TASKS_AUDIO_ONLY:false}
@@ -125,6 +127,13 @@ app:
     from: ${MAIL_FROM:noreply@atstudio.com}
     base-url: ${APP_BASE_URL:http://localhost:5173}
     transport: ${APP_MAIL_TRANSPORT:smtp}
+    smtp-external-delivery: ${APP_MAIL_SMTP_EXTERNAL_DELIVERY:false}
+    campaigns:
+      dispatch-enabled: ${APP_MAIL_CAMPAIGNS_DISPATCH_ENABLED:false}
+    billing:
+      enabled: ${APP_MAIL_BILLING_ENABLED:false}
+      dispatch-enabled: ${APP_MAIL_BILLING_DISPATCH_ENABLED:false}
+      contact-email: ${APP_MAIL_BILLING_CONTACT_EMAIL:}
     ncp:
       service-id: ${NCP_MAIL_SERVICE_ID:}
       access-key: ${NCP_MAIL_ACCESS_KEY:}

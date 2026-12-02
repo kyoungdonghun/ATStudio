@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
@@ -56,6 +57,7 @@ class UserSubscriptionServiceTest {
     @Mock UserSubscriptionRepository userSubscriptionRepository;
     @Mock SubscriptionRepository subscriptionRepository;
     @Mock UserRepository userRepository;
+    @Mock ApplicationEventPublisher events;
     @Mock BillingAgreementRepository billingAgreementRepository;
     @Mock PaymentOrderRepository paymentOrderRepository;
     @Mock SubscriptionPaymentRepository subscriptionPaymentRepository;
@@ -87,7 +89,7 @@ class UserSubscriptionServiceTest {
                 transactionTemplate,
                 paymentCommandTransactionService,
                 subscriptionUpgradePaymentExecutor,
-                List.of(recurringPaymentProvider)
+                List.of(recurringPaymentProvider), events, org.mockito.Mockito.mock(PricingConsentService.class)
         );
     }
 

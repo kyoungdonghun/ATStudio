@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { fetchAdminSubscriptionPlans, type SubscriptionPlan } from '@/api/subscriptions';
 import { formatNumber } from '@/utils/format';
 import styles from './SubscriptionManagePage.module.css';
+import PlanPriceAnnouncement from './PlanPriceAnnouncement';
 
 function formatLimit(value: number): string {
   return value === -1 ? '무제한' : String(value);
@@ -44,6 +45,7 @@ export default function AdminSubscriptionManagePage() {
   return (
     <div className={styles.page}>
       <h1 className={styles.title}>구독 플랜 관리</h1>
+      <PlanPriceAnnouncement plans={plans} />
 
       <div className={styles.tableWrap}>
         <table className={styles.table}>

@@ -59,6 +59,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.atstudio.atstudio.service.mail.BillingMailEvent;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -74,7 +77,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@DataJpaTest
+@RecordApplicationEvents
+@DataJpaTest(properties = "app.mail.billing.enabled=true")
 @Import({
         JpaConfig.class,
         PaymentOperationAuditLogService.class,
@@ -85,6 +89,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @DisplayName("WI-20260715-ATS-003 payment refund lease recovery tests")
 class PaymentRefundResilienceIntegrationTest {
+    @Autowired ApplicationEvents notices;
 
     @Autowired AdminPaymentRefundService service;
     @Autowired PaymentRefundTransactionService transactionService;
@@ -431,6 +436,7 @@ class PaymentRefundResilienceIntegrationTest {
         assertThat(firstResponse.getData().status()).isEqualTo(PaymentRefundStatus.PENDING_PROVIDER_CONFIRMATION);
         assertThat(pending.getStatus()).isEqualTo(PaymentRefundStatus.PENDING_PROVIDER_CONFIRMATION);
         assertThat(pending.getIdempotencyKey()).isEqualTo("ATS-REFUND-WI018");
+        assertThat(notices.stream(BillingMailEvent.class)).isEmpty();
         assertThat(refundProvider.callCount()).isEqualTo(1);
         assertThat(refundProvider.commands()).extracting(PaymentRefundProviderCommand::idempotencyKey)
                 .containsExactly("ATS-REFUND-WI018");
@@ -451,6 +457,12 @@ class PaymentRefundResilienceIntegrationTest {
         assertThat(refundProvider.commands()).extracting(PaymentRefundProviderCommand::idempotencyKey)
                 .containsExactly("ATS-REFUND-WI018", "ATS-REFUND-WI018");
         assertThat(auditLogRepository.count()).isEqualTo(4);
+        assertThat(notices.stream(BillingMailEvent.class).toList()).singleElement().satisfies(mail -> {
+            assertThat(mail.kind()).isEqualTo(BillingMailEvent.Kind.REFUND_SUCCEEDED);
+            assertThat(mail.userId()).isEqualTo(fixture.userID());
+            assertThat(mail.details()).contains("4,000원", "9,900원", "이용권 조정이 확정되면")
+                    .doesNotContain("refund_tx", "payment_key");
+        });
     }
 
     @Test

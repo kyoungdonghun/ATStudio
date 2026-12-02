@@ -7,6 +7,8 @@ export interface SubscriptionPlan {
   description: string;
   userType: UserType;
   priceMonthly: number;
+  monthlyPriceVersion?: number;
+  yearlyPriceVersion?: number;
   priceYearly: number;
   downloadPerDay: number;
   maxWhitelistChannels: number;

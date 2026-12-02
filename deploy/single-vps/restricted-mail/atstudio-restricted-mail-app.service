@@ -1,0 +1,38 @@
+[Unit]
+Description=ATStudio isolated account and mail verification application
+After=atstudio-restricted-mail.service
+Wants=atstudio-restricted-mail.service
+StartLimitIntervalSec=5min
+StartLimitBurst=3
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=atstudio-restricted-mail-app
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/atstudio-restricted-mail-app
+UMask=0077
+LoadCredential=smtp-auth:/etc/atstudio-restricted-mail/smtp-auth
+ExecStart=/usr/bin/python3 -B /opt/atstudio/restricted-mail/app.py
+Restart=on-failure
+RestartSec=5s
+LimitCORE=0
+MemoryMax=768M
+MemoryHigh=640M
+TasksMax=160
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectControlGroups=true
+ProtectKernelTunables=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+InaccessiblePaths=-/srv/atstudio -/etc/atstudio -/opt/atstudio/current -/etc/credstore.encrypted -/var/lib/atstudio-restricted-mail
+
+[Install]
+WantedBy=multi-user.target

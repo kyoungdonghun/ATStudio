@@ -31,6 +31,8 @@ import com.atstudio.atstudio.repository.SubscriptionRepository;
 import com.atstudio.atstudio.repository.UserRepository;
 import com.atstudio.atstudio.repository.UserSubscriptionRepository;
 import com.atstudio.atstudio.security.CustomUserDetails;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -71,6 +73,9 @@ public class AdminPaymentEntitlementCorrectionService {
     private final BillingAgreementRepository billingAgreementRepository;
     private final UserRepository userRepository;
     private final PaymentOperationAuditLogService auditLogService;
+    private final ApplicationEventPublisher events;
+    @Value("${app.mail.billing.enabled:false}")
+    private boolean billingMailEnabled;
 
     public ResponseDTO<AdminPaymentEntitlementCorrectionResponse> listCorrections(int page, int size) {
         Pageable pageable = PageRequest.of(Math.max(0, page - 1), Math.max(1, size),
@@ -246,6 +251,11 @@ public class AdminPaymentEntitlementCorrectionService {
         }
 
         PaymentOperationAuditAction resultAction = correction.markSucceeded(afterAgreementStatus);
+        if (billingMailEnabled) {
+            events.publishEvent(BillingNotices.change(current, agreement, "refund-correction-" + correction.getId(),
+                    "환불 후 이용권 조정이 적용되었습니다. 이전 이용권 " + BillingNotices.plan(
+                            correction.getBeforeSubscription(), correction.getBeforeBillingCycle())));
+        }
         auditLogService.recordPaymentEntitlementCorrectionEvent(
                 actorDetails,
                 correction,

@@ -35,6 +35,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.sql.DataSource;
+import com.atstudio.atstudio.service.mail.BillingMailEvent;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -48,7 +51,8 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verifyNoInteractions;
 
-@DataJpaTest
+@RecordApplicationEvents
+@DataJpaTest(properties = "app.mail.billing.enabled=true")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.ANY)
 @Import({
         JpaConfig.class,
@@ -69,6 +73,7 @@ class BillingAgreementChargeTimestampIntegrationTest extends BillingAgreementCom
 
     @Autowired PaymentCommandTransactionService commandTransactions;
     @Autowired DataSource dataSource;
+    @Autowired ApplicationEvents notices;
     @MockitoSpyBean TestRecurringPaymentProvider provider;
 
     @BeforeEach
@@ -157,6 +162,11 @@ class BillingAgreementChargeTimestampIntegrationTest extends BillingAgreementCom
         assertThat(reloadAgreement(fixture.agreementID()).getLastChargedAt()).isEqualTo(chargedAt);
         assertThat(subscriptionPaymentRepository.count()).isEqualTo(1);
         assertThat(recurringPaymentProvider.calls()).containsExactly("confirm", "charge");
+        assertThat(notices.stream(BillingMailEvent.class).toList()).singleElement().satisfies(mail -> {
+            assertThat(mail.kind()).isEqualTo(BillingMailEvent.Kind.PAYMENT_SUCCEEDED);
+            assertThat(mail.userId()).isEqualTo(fixture.userID());
+            assertThat(mail.details()).contains(ORDER_ID, BillingNotices.money(AMOUNT), charged.getNextBillingAt().toString());
+        });
     }
 
     private void confirmRegistrationAndAssertUnchangedHistory(
@@ -193,6 +203,7 @@ class BillingAgreementChargeTimestampIntegrationTest extends BillingAgreementCom
                 .isEqualTo(PaymentOrderStatus.DONE);
         assertThat(recurringPaymentProvider.calls()).containsExactly("confirm");
         verifyNoInteractions(paymentReceiptEvidenceService, emailService);
+        assertThat(notices.stream(BillingMailEvent.class)).isEmpty();
     }
 
     private BillingAgreementPrepareResponse prepareRegistration(RegistrationFixture fixture) {

@@ -17,6 +17,8 @@ import com.atstudio.atstudio.repository.PaymentRefundRepository;
 import com.atstudio.atstudio.repository.UserRepository;
 import com.atstudio.atstudio.security.CustomUserDetails;
 import com.atstudio.atstudio.service.payment.provider.refund.PaymentRefundProviderResult;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -46,6 +48,9 @@ public class PaymentRefundTransactionService {
     private final PaymentReconciliationIncidentRepository incidentRepository;
     private final UserRepository userRepository;
     private final PaymentOperationAuditLogService auditLogService;
+    private final ApplicationEventPublisher events;
+    @Value("${app.mail.billing.enabled:false}")
+    private boolean billingMailEnabled;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RefundExecutionClaim claimExecution(
@@ -211,6 +216,9 @@ public class PaymentRefundTransactionService {
                 beforeResult,
                 refund.getStatus(),
                 providerResult.failureMessage());
+        if (billingMailEnabled) {
+            events.publishEvent(BillingNotices.refund(refund));
+        }
         return AdminPaymentRefundResponse.from(refund);
     }
 

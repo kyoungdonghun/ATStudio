@@ -102,7 +102,7 @@ def evaluate(plan: dict, now: float) -> dict:
     require(isinstance(alert, dict), "ALERT_OBJECT_REQUIRED")
     if not reference(alert.get("monitor_custody_ref")) or alert.get("monitor_custody_ref") == primary:
         blockers.append("ALERT_NOT_INDEPENDENT")
-    if alert.get("recipient_ref") != "existing-ID1-mailbox":
+    if alert.get("recipient_ref") not in ("existing-ID1-mailbox", "client-admin-gmail"):
         blockers.append("ALERT_RECIPIENT_NOT_BOUND")
     # Existing status protocol is reused; empty state intentionally asserts no live receipt.
     status = status_report({}, now, None, None)

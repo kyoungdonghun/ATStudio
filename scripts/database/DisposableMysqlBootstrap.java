@@ -46,7 +46,7 @@ public final class DisposableMysqlBootstrap {
             "src/main/resources/schema.sql";
     private static final String SEED_RELATIVE_PATH =
             "src/main/resources/seed.sql";
-    private static final long EXPECTED_SOURCE_CREATE_TABLE_STATEMENTS = 43L;
+    private static final long EXPECTED_SOURCE_CREATE_TABLE_STATEMENTS = 49L;
     private static final String INVENTORY_COUNT_SQL =
             "SELECT COUNT(*) FROM information_schema.schemata "
                     + "WHERE schema_name REGEXP '^ats_disposable_[0-9]{8}_[a-z0-9]{8}$'";

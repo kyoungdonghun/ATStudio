@@ -34,6 +34,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.InOrder;
+import org.springframework.context.ApplicationEventPublisher;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.jpa.repository.Lock;
@@ -78,6 +79,7 @@ class AdminSubscriptionCorrectionServiceTest {
             ZoneId.of("Asia/Seoul"));
 
     @Mock AdminSubscriptionCorrectionRepository correctionRepository;
+    @Mock ApplicationEventPublisher events;
     @Mock BillingAgreementRepository billingAgreementRepository;
     @Mock UserSubscriptionRepository userSubscriptionRepository;
     @Mock SubscriptionRepository subscriptionRepository;
@@ -99,7 +101,7 @@ class AdminSubscriptionCorrectionServiceTest {
                 userRepository,
                 auditService,
                 rejectionAuditService,
-                BUSINESS_CLOCK);
+                events, BUSINESS_CLOCK);
     }
 
     @ParameterizedTest(name = "{0} with expiresAt {1} executable={2}")

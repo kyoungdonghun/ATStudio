@@ -14,6 +14,7 @@ import com.atstudio.atstudio.repository.PaymentOrderRepository;
 import com.atstudio.atstudio.repository.PaymentReconciliationIncidentRepository;
 import com.atstudio.atstudio.repository.UserRepository;
 import com.atstudio.atstudio.service.payment.ProviderSupportReference;
+import com.atstudio.atstudio.service.mail.BillingMailEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -49,6 +51,7 @@ class PaymentReconciliationIncidentServiceTest {
     @Mock EmailService emailService;
     @Mock PaymentOperationAuditLogService auditLogService;
     @Mock ObjectProvider<PaymentOperationAuditLogService> auditLogServiceProvider;
+    @Mock ApplicationEventPublisher mailEvents;
 
     PaymentProperties paymentProperties;
     PaymentReconciliationIncidentService service;
@@ -65,7 +68,20 @@ class PaymentReconciliationIncidentServiceTest {
                 userRepository,
                 paymentProperties,
                 emailService,
-                auditLogServiceProvider);
+                auditLogServiceProvider, mailEvents);
+    }
+
+    @Test
+    void optedInIncidentQueuesOnlyOperatorNoticeWithInternalId() {
+        ReflectionTestUtils.setField(service, "billingMailEnabled", true);
+        given(incidentRepository.save(any(PaymentReconciliationIncident.class))).willAnswer(call -> {
+            PaymentReconciliationIncident created = call.getArgument(0);
+            ReflectionTestUtils.setField(created, "id", 35L);
+            return created;
+        });
+        service.recordIssues(emptyLocalResult(), providerResult(PaymentReconciliationIssueType.PROVIDER_DONE_LOCAL_NOT_FINALIZED));
+        verify(mailEvents).publishEvent(BillingMailEvent.operatorIncident(35, 1));
+        verify(emailService, never()).sendPaymentReconciliationIncidentAlert(any(), any(), any());
     }
 
     @Test

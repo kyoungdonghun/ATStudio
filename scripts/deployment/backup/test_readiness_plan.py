@@ -25,6 +25,17 @@ def fixture():
 
 
 class ReadinessTests(unittest.TestCase):
+    def test_client_admin_reference_and_historical_binding(self):
+        plan = fixture()
+        for reference in ("existing-ID1-mailbox", "client-admin-gmail"):
+            plan["alert"]["recipient_ref"] = reference
+            result = evaluate(plan, NOW)
+            self.assertNotIn("ALERT_RECIPIENT_NOT_BOUND", result["blockers"])
+            self.assertEqual(result["authority"], "NOT_ISSUED")
+        for reference in (None, "test@example.invalid", "unknown"):
+            plan["alert"]["recipient_ref"] = reference
+            self.assertIn("ALERT_RECIPIENT_NOT_BOUND", evaluate(plan, NOW)["blockers"])
+
     def test_synthetic_never_authority_and_no_private_references_echoed(self):
         plan = fixture()
         result = evaluate(plan, NOW)

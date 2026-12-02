@@ -11,6 +11,9 @@ import java.util.List;
 
 public interface NoticeRepository extends JpaRepository<Notice, Long> {
 
+    @Query("select count(c) from MailCampaign c where c.noticeId=:noticeId and c.effectiveOn>=:today")
+    long countPublishedPoliciesInEffectWindow(Long noticeId, java.time.LocalDate today);
+
     interface AdminEditRow {
         String getTitle();
         String getContent();

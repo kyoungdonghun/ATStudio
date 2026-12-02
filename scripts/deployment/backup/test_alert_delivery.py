@@ -45,6 +45,29 @@ class AlertTests(unittest.TestCase):
         return alert.deliver({"alerts": ["CAPTURE_MISSED"]}, "event-1", "/fake",
                              self.config, lambda ref: ("fake", "fake"), smtp_factory=FakeSMTP)
 
+    def test_restricted_sens_backup_template_and_authenticated_hop(self):
+        from unittest.mock import MagicMock
+        self.config.update(transport="sens-relay", host="127.0.0.1", port=19125, sender="noreply@atmusic.co.kr", test_id="synthetic")
+        smtp = MagicMock()
+        smtp.__enter__.return_value = smtp
+        smtp.login.return_value = (235, b"authenticated")
+        smtp.send_message.return_value = {}
+        with patch.object(alert, "reserve", return_value=True):
+            def send():
+                return alert.deliver({"alerts": ["CAPTURE_MISSED"]}, "test", "/fake", self.config,
+                                     lambda _: ("atstudio-app", "synthetic"), smtp_factory=lambda *a, **k: smtp)
+            self.assertEqual(send()["delivery"], "SMTP_ACCEPTED")
+            sent = smtp.send_message.call_args.args[0]
+            self.assertEqual(sent["Subject"], "[AT.M] 백업 점검 요청")
+            self.assertRegex(sent["X-ATStudio-Billing-Event"], "^[a-f0-9]{64}$")
+            self.assertEqual(sent.get_content().strip(), alert.sens_alert_body(["CAPTURE_MISSED"], True))
+            smtp.login.return_value = (503, b"no authentication proof")
+            self.assertEqual(send()["delivery"], "OUTCOME_UNKNOWN_HOLD")
+            self.assertEqual(smtp.send_message.call_count, 1)
+            self.config["host"] = "external.example.invalid"
+            with self.assertRaisesRegex(GateError, "RESTRICTED_SENS_RELAY_REQUIRED"):
+                send()
+
     def test_missing_stale_dispatch_and_provenance(self):
         report = alert.check({}, 1000000, 999999, expected_since=999000,
                              dispatch_code="DISPATCH_UNCERTAIN")

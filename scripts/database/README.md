@@ -88,9 +88,12 @@ The supported entry point is
 
 ## Current Source And Manifest State
 
-Current `schema.sql` contains 43 derived `CREATE TABLE` statements, and the
-current entity source contains 43 JPA entities. `Preflight` enforces the
-43-table source-level fact without loading credentials or connecting to MySQL.
+Current `schema.sql` contains 49 `CREATE TABLE` statements.
+`Preflight` checks the current source count without loading credentials or connecting to MySQL.
+For a deployment at the 43-table baseline, the [billing notice migration](manual-wi007-billing-mail.sql)
+brings the schema to 44 tables. From that baseline, apply the [subscription pricing](manual-wi20261203-001-subscription-pricing.sql),
+[mail campaigns](manual-wi20261203-002-mail-campaigns.sql) and [operational mail](manual-wi20261203-003-operational-mail.sql)
+migrations in order. The first two add five tables in total. The third updates the existing question and billing notice definitions.
 WI023 adds nine Track columns and a queue index, leaving 43 tables but invalidating
 the previous expectation. Current `mysql.manifest.expectation=UNRECORDED`.
 Separately, the WI029 handoff / approved REQ007 records the retained TEST DB as

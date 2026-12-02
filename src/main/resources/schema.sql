@@ -353,7 +353,8 @@ CREATE TABLE questions
     user_id    BIGINT                                                       NOT NULL,
     title      VARCHAR(200)                                                 NOT NULL,
     content    TEXT                                                         NOT NULL,
-    category   ENUM ('DOWNLOAD', 'PAYMENT', 'COPYRIGHT', 'PRODUCTION', 'OTHER') NOT NULL,
+    category   ENUM ('DOWNLOAD', 'PAYMENT', 'COPYRIGHT', 'PRODUCTION', 'OTHER', 'PRIVACY_ACCESS',
+                     'PRIVACY_CORRECTION', 'PRIVACY_DELETION', 'PRIVACY_RESTRICTION', 'PRIVACY_WITHDRAWAL') NOT NULL,
     is_public  TINYINT(1)                                                   NOT NULL DEFAULT 0,
     status     ENUM ('OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED')          NOT NULL DEFAULT 'OPEN',
     created_at DATETIME                                                     NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1198,6 +1199,100 @@ CREATE TABLE storage_mutations
 
 
 -- =============================================================================
+-- Billing notices are captured atomically with the committed payment state.
+CREATE TABLE billing_mail_notices
+(
+    id           BIGINT         NOT NULL AUTO_INCREMENT,
+    fingerprint  VARCHAR(64)    NOT NULL,
+    user_id      BIGINT         NULL,
+    event_key    VARCHAR(240)   NOT NULL,
+    kind         ENUM ('PAYMENT_SUCCEEDED','CHANGE_CONFIRMED','RENEWAL_REMINDER','RENEWAL_FAILED',
+                       'SUBSCRIPTION_STOPPED','CANCELLATION_REQUESTED','REFUND_SUCCEEDED','OPERATOR_RECONCILIATION',
+                       'PRICE_CONSENT_REQUESTED','INQUIRY_RECEIVED','INQUIRY_ANSWERED','OPERATOR_INQUIRY') NOT NULL,
+    details      VARCHAR(1500)  NOT NULL,
+    status       ENUM ('PENDING','CLAIMED','ACCEPTED','UNKNOWN','SUPPRESSED') NOT NULL,
+    created_at   DATETIME(6)    NOT NULL,
+    updated_at   DATETIME(6)    NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_billing_mail_event (fingerprint),
+    INDEX idx_billing_mail_pending (status, id),
+    CONSTRAINT fk_billing_mail_owner FOREIGN KEY (user_id) REFERENCES users (id),
+    CONSTRAINT ck_billing_mail_audience CHECK ((kind IN ('OPERATOR_RECONCILIATION','OPERATOR_INQUIRY')) = (user_id IS NULL))
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE subscription_price_changes (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    subscription_id BIGINT NOT NULL,
+    billing_cycle ENUM ('MONTHLY','YEARLY') NOT NULL,
+    previous_amount DECIMAL(10,2) NOT NULL,
+    new_amount DECIMAL(10,2) NOT NULL,
+    effective_on DATE NOT NULL,
+    announced_by BIGINT NOT NULL,
+    UNIQUE KEY uq_plan_cycle_effective (subscription_id,billing_cycle,effective_on),
+    CONSTRAINT fk_price_change_plan FOREIGN KEY (subscription_id) REFERENCES subscriptions(id),
+    CONSTRAINT fk_price_change_actor FOREIGN KEY (announced_by) REFERENCES users(id),
+    CONSTRAINT ck_price_increase CHECK (new_amount > previous_amount AND previous_amount >= 0)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE subscription_price_decisions (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    owner_id BIGINT NOT NULL,
+    change_id BIGINT NOT NULL,
+    choice ENUM ('ACCEPT','DECLINE','WITHDRAW','NEW_CHECKOUT','PLAN_SELECTION') NOT NULL,
+    recorded_at DATETIME(6) NOT NULL,
+    checkout_order VARCHAR(100) NULL,
+    INDEX idx_price_decision_owner_change (owner_id,change_id,id),
+    CONSTRAINT fk_price_decision_owner FOREIGN KEY (owner_id) REFERENCES users(id),
+    CONSTRAINT fk_price_decision_change FOREIGN KEY (change_id) REFERENCES subscription_price_changes(id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Member policy and marketing campaigns
+CREATE TABLE mail_campaigns (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    kind ENUM('TERMS','ADVERSE_TERMS','PRIVACY','MARKETING') NOT NULL,
+    audience ENUM('MEMBERS','SUBSCRIBERS','PLAN') NOT NULL,
+    plan_id BIGINT NULL,
+    revision VARCHAR(80) NOT NULL,
+    title VARCHAR(120) NOT NULL,
+    details VARCHAR(3200) NOT NULL,
+    send_on DATE NOT NULL, effective_on DATE NOT NULL,
+    state ENUM('DRAFT','PUBLISHED') NOT NULL,
+    created_by BIGINT NOT NULL, created_at DATETIME(6) NOT NULL,
+    published_by BIGINT NULL, published_at DATETIME(6) NULL, audience_fixed_at DATETIME(6) NULL, notice_id BIGINT NULL,
+    KEY idx_campaign_due(state,audience_fixed_at,send_on),
+    UNIQUE KEY uq_campaign_revision (kind,revision),
+    UNIQUE KEY uq_campaign_notice (notice_id),
+    CONSTRAINT fk_campaign_plan FOREIGN KEY (plan_id) REFERENCES subscriptions(id),
+    CONSTRAINT fk_campaign_author FOREIGN KEY (created_by) REFERENCES users(id),
+    CONSTRAINT fk_campaign_publisher FOREIGN KEY (published_by) REFERENCES users(id),
+    CONSTRAINT fk_campaign_notice FOREIGN KEY (notice_id) REFERENCES notices(id) ON DELETE SET NULL,
+    CONSTRAINT ck_campaign_plan CHECK ((audience='PLAN')=(plan_id IS NOT NULL)),
+    CONSTRAINT ck_campaign_dates CHECK (send_on<=effective_on),
+    CONSTRAINT ck_campaign_published CHECK ((state='PUBLISHED')=(published_by IS NOT NULL AND published_at IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE campaign_recipients (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    campaign_id BIGINT NOT NULL, user_id BIGINT NOT NULL,
+    status ENUM('PENDING','CLAIMED','ACCEPTED','UNKNOWN','SUPPRESSED') NOT NULL,
+    token_hash VARCHAR(64) NULL, updated_at DATETIME(6) NOT NULL,
+    UNIQUE KEY uq_campaign_recipient(campaign_id,user_id),
+    UNIQUE KEY uq_campaign_token(token_hash),
+    KEY idx_campaign_recipient_pending(status,id),
+    CONSTRAINT fk_campaign_recipient_event FOREIGN KEY(campaign_id) REFERENCES mail_campaigns(id),
+    CONSTRAINT fk_campaign_recipient_user FOREIGN KEY(user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE marketing_choices (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id BIGINT NOT NULL, allowed BIT NOT NULL,
+    policy_version VARCHAR(100) COLLATE utf8mb4_bin NULL,
+    source ENUM('PROFILE','EMAIL_LINK') NOT NULL, decided_at DATETIME(6) NOT NULL, expires_at DATETIME(6) NULL,
+    KEY idx_marketing_history(user_id,id),
+    CONSTRAINT fk_marketing_choice_user FOREIGN KEY(user_id) REFERENCES users(id),
+    CONSTRAINT ck_marketing_choice_version CHECK (allowed=(policy_version IS NOT NULL)),
+    CONSTRAINT ck_marketing_choice_link CHECK (source<>'EMAIL_LINK' OR allowed=0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- END OF SCHEMA
--- Total: 43 tables
+-- Total: 49 tables
 -- =============================================================================
