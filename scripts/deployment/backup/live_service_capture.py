@@ -55,22 +55,27 @@ def subject(attachment: dict) -> str:
     return digest(encoded(value))
 
 
-def validate_service(service: dict) -> None:
+def validate_service(service: dict, *, anchored=False) -> None:
     required = {"unit", "pid", "start_ticks", "invocation_id", "cgroup", "exe",
                 "exe_sha256", "cmdline_sha256", "unit_fragment", "unit_sha256",
                 "uid", "gid", "netns_inode"}
+    if anchored:
+        required -= {"exe", "exe_sha256", "netns_inode"}
+        required |= {"installed_exe", "installed_exe_sha256", "baseline_sha256"}
     require(type(service) is dict and set(service) == required, "SERVICE_SHAPE")
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}\.service",
                          service["unit"]) is not None, "SERVICE_UNIT")
-    for key in ("pid", "start_ticks", "uid", "gid", "netns_inode"):
+    for key in ("pid", "start_ticks", "uid", "gid", *(("netns_inode",) if not anchored else ())):
         require(type(service[key]) is int and service[key] > 0, "SERVICE_IDENTITY")
     require(re.fullmatch(r"[a-f0-9]{32}", service["invocation_id"]) is not None,
             "SERVICE_INVOCATION")
-    for key in ("cgroup", "exe", "unit_fragment"):
+    for key in ("cgroup", "installed_exe" if anchored else "exe", "unit_fragment"):
         linux_path(service[key])
     require(service["cgroup"] != "/", "SERVICE_CGROUP")
-    for key in ("exe_sha256", "cmdline_sha256", "unit_sha256"):
+    for key in ("installed_exe_sha256" if anchored else "exe_sha256", "cmdline_sha256", "unit_sha256"):
         exact_id(service[key])
+    if anchored:
+        exact_id(service["baseline_sha256"])
 
 
 def validate_inputs(config: dict, inner: dict, attachment: dict, authority: dict,
@@ -81,8 +86,12 @@ def validate_inputs(config: dict, inner: dict, attachment: dict, authority: dict
     require(attachment.get("version") == 1 and attachment.get("configured") is True,
             "ATTACHMENT_DISABLED")
     require(set(attachment["services"]) == {"app", "db"}, "SERVICE_SET")
+    anchored = config.get("cost_model") == online.DAILY_COST_MODEL
     for service in attachment["services"].values():
-        validate_service(service)
+        validate_service(service, anchored=anchored)
+        if anchored:
+            require(service["baseline_sha256"] == config["daily_source_baseline"]["sha256"],
+                    "DAILY_SOURCE_BASELINE")
     app, db = attachment["services"]["app"], attachment["services"]["db"]
     require(app["unit"] != db["unit"] and app["pid"] != db["pid"] and
             not overlap(app["cgroup"], db["cgroup"]), "DISTINCT_SERVICES")
@@ -94,6 +103,8 @@ def validate_inputs(config: dict, inner: dict, attachment: dict, authority: dict
     linux_path(attachment["app_jar"])
     require(Path(attachment["app_jar"]).is_relative_to(Path(config["release_root"])),
             "JAR_RELEASE_BINDING")
+    if anchored:
+        require(attachment["app_jar"] == config["daily_app_jar"], "DAILY_JAR_BINDING")
     exact_id(attachment["app_jar_sha256"])
     exact_id(attachment["systemctl_sha256"])
     require({"site_settings", "admin_operation_audit_logs"} <= set(config["online"]["tables"]),
@@ -238,9 +249,9 @@ def attach_once(root: Path, config: dict, inner: dict, attachment: dict,
             sync_dir(root)
 
 
-def attach_v2(config, inner, attachment, authority, proof, pins, backend, clock):
+def attach_v2(config, inner, attachment, authority, proof, pins, backend, clock, owner=None):
     """One gate across observation, entry, inner execution, cleanup and publication."""
-    with outer.gate(config) as owner:
+    with outer.gate(config, owner) as owner:
         outer.pins(config)
         require(config["recovery_gate"]["source_units"] == {k: v["unit"] for k, v in attachment["services"].items()}, "SOURCE_UNITS_BINDING")
         validate_inputs(config, inner, attachment, authority, proof, pins, clock())
@@ -293,6 +304,34 @@ def parse_properties(raw: bytes) -> dict[str, str]:
     return result
 
 
+def baseline_services(config):
+    ref = config["daily_source_baseline"]
+    require(set(ref) == {"path", "sha256"}, "DAILY_SOURCE_BASELINE")
+    raw = outer.read(checked_path(ref["path"], private=True), 65536)
+    require(digest(raw) == exact_id(ref["sha256"]), "DAILY_SOURCE_BASELINE")
+    import json
+    baseline = json.loads(raw)
+    require(baseline.get("version") == 1 and set(baseline["services"]) == {"app", "db"} and
+            all(baseline.get(k) == config["online"][k] for k in ("machine_sha256", "boot_sha256")),
+            "DAILY_SOURCE_BASELINE")
+    for role, row in baseline["services"].items():
+        validate_service(row)
+        require(row["unit"] == config["recovery_gate"]["source_units"][role], "DAILY_SOURCE_UNIT")
+    return baseline["services"]
+
+
+def daily_services(config, app_jar):
+    """Use the original WI009 process observation only for the same live invocations.
+
+    The new evidence names the installed binary and baseline; it does not claim
+    a fresh read of another UID's /proc/PID/exe or /proc/PID/ns/net.
+    """
+    require(config.get("cost_model") == online.DAILY_COST_MODEL, "DAILY_MODEL_REQUIRED")
+    return NativeBackend(config, {}, {"app_jar": str(app_jar), "services": {},
+                         "systemctl_sha256": config["recovery_gate"]["systemctl_sha256"]},
+                         {}, {}).observe()
+
+
 class NativeBackend:
     """Read-only source observations; online.execute alone owns its helpers."""
 
@@ -327,7 +366,9 @@ class NativeBackend:
         own = [line[3:] for line in own_groups if line.startswith("0::")]
         require(len(own) == 1 and own[0] != "/", "HELPER_CGROUP_REQUIRED")
         observed = {}
-        for name, expected in self.attachment["services"].items():
+        anchored = self.config.get("cost_model") == online.DAILY_COST_MODEL
+        targets = baseline_services(self.config) if anchored else self.attachment["services"]
+        for name, expected in targets.items():
             row = self.show(expected["unit"])
             require(row["LoadState"] == "loaded" and row["ActiveState"] == "active"
                     and row["SubState"] == "running" and row["ControlPID"] == "0"
@@ -338,7 +379,7 @@ class NativeBackend:
             process = Path("/proc") / str(pid)
             fields = (process / "stat").read_text().rpartition(")")[2].split()
             require(len(fields) > 19 and fields[0] not in {"Z", "X"}, "PROCESS_STATE")
-            executable = (process / "exe").resolve(strict=True)
+            executable = Path(expected["exe"]) if anchored else (process / "exe").resolve(strict=True)
             require(str(executable) == expected["exe"], "PROCESS_EXECUTABLE")
             checked_path(executable, trusted=True)
             fragment = checked_path(row["FragmentPath"], trusted=True)
@@ -358,16 +399,28 @@ class NativeBackend:
                 require(args.count(b"-jar") == 1 and args.index(b"-jar") + 1 < len(args)
                         and args[args.index(b"-jar") + 1].decode() == self.attachment["app_jar"],
                         "PROCESS_JAR")
-            observed[name] = {"unit": expected["unit"], "pid": pid,
+            current = {"unit": expected["unit"], "pid": pid,
                 "start_ticks": int(fields[19]), "invocation_id": row["InvocationID"],
                 "cgroup": groups[0], "exe": str(executable),
                 "exe_sha256": hash_file(executable, lambda: None, 256 * 1024**2)[1],
                 "cmdline_sha256": digest(command), "unit_fragment": str(fragment),
                 "unit_sha256": hash_file(fragment, lambda: None, 1024**2)[1],
-                "uid": uid[0], "gid": gid[0], "netns_inode": (process / "ns/net").stat().st_ino}
+                "uid": uid[0], "gid": gid[0]}
+            if anchored:
+                require(all(expected[k] == v for k, v in current.items()), "DAILY_SOURCE_CHANGED")
+                current["installed_exe"] = current.pop("exe")
+                current["installed_exe_sha256"] = current.pop("exe_sha256")
+                current["baseline_sha256"] = self.config["daily_source_baseline"]["sha256"]
+                require(self.show(expected["unit"]) == row and
+                        int((process / "stat").read_text().rpartition(")")[2].split()[19]) == current["start_ticks"],
+                        "DAILY_SOURCE_CHANGED")
+            else:
+                current["netns_inode"] = (process / "ns/net").stat().st_ino
+            observed[name] = current
         jar = checked_path(self.attachment["app_jar"], trusted=True)
-        require(hash_file(jar, lambda: None, 256 * 1024**2)[1] == self.attachment["app_jar_sha256"],
-                "APP_JAR_PIN")
+        if "app_jar_sha256" in self.attachment or not anchored:
+            require(hash_file(jar, lambda: None, 256 * 1024**2)[1] == self.attachment["app_jar_sha256"],
+                    "APP_JAR_PIN")
         return observed
 
     def capture(self) -> dict:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -19,12 +20,13 @@ import stat
 import sys
 import time
 import uuid
+from urllib.parse import urlsplit
 import outer_recovery as outer
 
 from backup_protocol import (GateError, backup_snapshot, digest, encoded, exact_id,
                              linux_path, overlap, require, snapshot_nodes, timestamp,
                              utc_now, validate_config, verify_nodes)
-from backup_runtime import (LinuxMonitor, LinuxRunner, atomic_json, checked_path,
+from backup_runtime import (GroupMemoryPressure, LinuxMonitor, LinuxRunner, atomic_json, checked_path,
                             checked_setting_source,
                             create_bytes, hash_file, inventory, operations_lock,
                             read_json, restic_command, restic_environment)
@@ -32,6 +34,9 @@ from backup_runtime import (LinuxMonitor, LinuxRunner, atomic_json, checked_path
 PROTOCOL = "ats-online-v1"
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
 MAX_JSON = 16 * 1024**2
+PILOT_COST_MODEL = "WI009_INTERNAL_STORAGE_SCENARIO_V1"
+DAILY_COST_MODEL = "PILOT_DAILY_INTERNAL_V1"
+INTERNAL_PILOT_MODELS = (PILOT_COST_MODEL, DAILY_COST_MODEL)
 
 
 def uuid_id(value):
@@ -136,6 +141,11 @@ def verify_proofs(config, now, run_id, prior_state_sha256, prior_updated_at=None
             cost.get("prior_state_sha256") == exact_id(prior_state_sha256), "COST_ATTEMPT_BINDING")
     require(prior_updated_at is None or timestamp(cost["observed_at"]) > timestamp(prior_updated_at),
             "COST_PREDECESSOR_STALE")
+    require(config.get("cost_model") == cost.get("cost_model") and
+            config.get("cost_model") in (None, *INTERNAL_PILOT_MODELS), "COST_MODEL")
+    if config.get("cost_model") in INTERNAL_PILOT_MODELS:
+        verify_pilot_cost(config, cost)
+        return
     require(type(cost.get("upper_bound_krw")) is int and type(cost.get("approved_limit_krw")) is int
             and 0 <= cost["upper_bound_krw"] == limits["projected_cost_krw"]
             <= cost["approved_limit_krw"] == limits["cost_limit_krw"]
@@ -144,6 +154,71 @@ def verify_proofs(config, now, run_id, prior_state_sha256, prior_updated_at=None
             sum(limits[k] for k in ("source_bytes", "dump_bytes", "metadata_bytes")), "COST_NEW_BYTES")
     require(type(cost.get("retrieval_bytes_bound")) is int and
             cost["retrieval_bytes_bound"] >= limits["retrieval_bytes"], "COST_RETRIEVAL")
+
+
+def verify_pilot_cost(config, cost):
+    """December per-capture estimate, not a cumulative provider billing limit."""
+    fields = {"approval_ref": "REQ-20261203-ATS-002/WI-20261203-ATS-009",
+              "new_storage_bytes": 12_000_000_000, "reference_days": 30, "estimate_krw": 264,
+              "retained_until_review": True, "internal_api_and_transfer_free": True,
+              "one_capture_only": True, "no_automatic_prune": True, "not_a_hard_cap": True}
+    if config.get("cost_model") == DAILY_COST_MODEL:
+        del fields["one_capture_only"]
+        fields.update(approval_ref="REQ-20261203-ATS-002/WI-20261204-ATS-001", max_daily_attempts=7)
+    scenario = cost.get("scenario")
+    hashes = {"route_evidence_sha256", "terms_evidence_sha256"}
+    require(isinstance(scenario, dict) and set(scenario) == set(fields) | hashes and
+            all(type(scenario[k]) is type(v) and scenario[k] == v for k, v in fields.items()),
+            "PILOT_COST_SCENARIO")
+    for key in hashes:
+        exact_id(scenario[key])
+    require(not ({"upper_bound_krw", "new_bytes_bound", "retrieval_bytes_bound",
+                  "approved_limit_krw", "unknown_components"} & cost.keys()), "PILOT_FALSE_CAP")
+    require(timestamp("2026-12-01T00:00:00+09:00") <= timestamp(cost["observed_at"]) <
+            timestamp("2027-01-01T00:00:00+09:00"), "PILOT_COST_MONTH")
+    endpoint = urlsplit(config["repository"].removeprefix("s3:"))
+    require(config["repository"].startswith("s3:https://") and endpoint.netloc == "kridc.object.iwinv.kr"
+            and not endpoint.query and not endpoint.fragment and config.get("s3_bucket_lookup") == "path"
+            and not any("proxy" in k.lower() for k in restic_environment(config)), "PILOT_INTERNAL_ROUTE")
+    limits = config["limits"]
+    require(limits["projected_cost_krw"] == limits["cost_limit_krw"] == scenario["estimate_krw"]
+            and sum(limits[k] for k in ("source_bytes", "dump_bytes", "metadata_bytes")) <= scenario["new_storage_bytes"]
+            and limits["retrieval_bytes"] <= scenario["new_storage_bytes"], "PILOT_COST_LIMITS")
+
+
+def verify_pilot_window(config, approval, now, *, monotonic_remaining=None):
+    if config.get("cost_model") not in INTERNAL_PILOT_MODELS:
+        return
+    budget = config.get("pilot_min_start_seconds")
+    require(type(budget) is int and 360 <= budget <= 1650, "PILOT_TIME_ESTIMATE")
+    remaining = timestamp(approval["not_after"]) - now
+    if monotonic_remaining is not None:
+        remaining = min(remaining, monotonic_remaining)
+    require(remaining >= budget, "PILOT_FREEZE_HEADROOM")
+
+
+def pilot_monotonic_deadline(model=PILOT_COST_MODEL):
+    name = "ATSTUDIO_BACKUP_STARTED_MONOTONIC" if model == DAILY_COST_MODEL else "WI009_START_MONOTONIC"
+    start = float(os.environ.get(name, "nan"))
+    require(math.isfinite(start) and 0 < start <= time.monotonic(), "PILOT_SERVICE_START")
+    return start + 1740
+
+
+class DailyMonitor(LinuxMonitor):
+    """Check the current invocation's independent cache supervisor on every tick."""
+
+    def __init__(self, config, deadline):
+        invocation = os.environ.get("INVOCATION_ID", "")
+        require(re.fullmatch(r"[0-9a-f]{32}", invocation), "DAILY_INVOCATION")
+        self.heartbeat = Path("/run/atstudio-daily-cache") / ("heartbeat-" + invocation)
+        super().__init__(config, deadline)
+
+    def tick(self, **kwargs):
+        with self.heartbeat.open("rb") as stream:
+            raw = stream.read(65)
+        require(len(raw) <= 64 and 0 <= time.monotonic() - float(raw) < 6,
+                "CACHE_SUPERVISOR_MISSING")
+        super().tick(**kwargs)
 
 
 def safe_member(root, key):
@@ -318,6 +393,9 @@ class OnlineCapture:
             repository = json.loads(reply.data)
             require(repository.get("id") == self.config["repository_id"] and repository.get("version") == 2,
                     "REPOSITORY_IDENTITY")
+            if self.config.get("cost_model") in INTERNAL_PILOT_MODELS:
+                verify_pilot_window(self.config, self.approval, time.time(),
+                                    monotonic_remaining=pilot_monotonic_deadline(self.config["cost_model"]) - time.monotonic())
             self.stage("FREEZE_REQUESTED")
             frozen = self.mailbox.request("FREEZE", self.capture_id, request_id=self.capture_id,
                                           timeout_seconds=self.config["online"]["drain_seconds"])
@@ -326,83 +404,269 @@ class OnlineCapture:
             ref_sha = digest(raw)
             reference_copy = self.directory / "references.json"
             create_bytes(reference_copy, raw)
-            self.stage("DUMP_FROZEN", manifest_sha256=ref_sha)
+            # FROZEN is confirmed; the DB's consistent read starts inside dump().
+            # This earlier bound is safe for reporting how much history is protected.
+            captured_at = utc_now()
+            self.stage("DUMP_FROZEN", manifest_sha256=ref_sha, captured_at=captured_at)
             dump, dump_sha = self.dump()
             seal = self.mailbox.request("SEAL", self.capture_id, manifest_sha256=ref_sha, dump_sha256=dump_sha)
             require(seal.get("status") == "PINNED" and seal.get("manifest_sha256") == ref_sha and
                     seal.get("dump_sha256") == dump_sha, "SEAL_NOT_CONFIRMED")
             self.stage("PINNED", dump_sha256=dump_sha)
-            # Hash potentially large media only after mutations resume under durable pins.
-            members = self.files(references, dump, reference_copy)
-            manifest = {"version": 1, "protocol": PROTOCOL, "capture_id": self.capture_id,
-                        "manifest_sha256": ref_sha, "dump_sha256": dump_sha,
-                        "config_sha256": digest(encoded(self.config)), "members": members}
-            content = encoded(manifest)
-            require(len(content) <= self.config["limits"]["metadata_bytes"], "CONTENT_MANIFEST_LIMIT")
-            content_path = self.directory / "manifest.json"
-            create_bytes(content_path, content)
-            row = inventory([content_path], self.tick, 1, len(content), len(content) + 1024,
-                            {str(content_path): content_path.stat().st_dev})
-            expected = {**members, **row}
-            selected = [path for path, item in expected.items() if item["type"] == "file"]
-            require(sum(expected[path]["size"] for path in selected) <= self.config["limits"]["retrieval_bytes"],
-                    "FULL_RETRIEVAL_BUDGET")
-            source_list = self.directory / "files.txt"
-            require(all(not any(c in path for c in "\r\n\x00") for path in selected), "FILE_LIST_PATH")
-            create_bytes(source_list, ("\n".join(sorted(selected)) + "\n").encode())
-            self.stage("TRANSFER")
-            reply = self.restic(["backup", "--json", "--read-concurrency", "1", "--host",
-                                 self.config["logical_host"], "--tag", "ats-prod,online-v1," + self.config["class"] +
-                                 ",capture:" + self.capture_id + ",run:" + self.approval["run_id"],
-                                 "--force", "--files-from-verbatim", str(source_list)],
-                                min(self.config["limits"]["metadata_bytes"], 8 * 1024**2))
-            self.snapshot = backup_snapshot(reply.data, reply.code)
-            require(not old_good or self.snapshot != old_good.get("snapshot_id"), "SNAPSHOT_NOT_NEW")
-            self.stage("VERIFY", snapshot_id=self.snapshot)
-            reply = self.restic(["ls", "--json", self.snapshot], self.config["limits"]["metadata_bytes"])
-            require(reply.code == 0, "SNAPSHOT_INVENTORY_EXIT")
-            # Empty directories are not capture members when an exact file list is used.
-            verify_nodes({p: expected[p] for p in selected}, snapshot_nodes(reply.data, self.snapshot))
-            for path in selected:
-                row = expected[path]
-                reply = self.restic(["dump", self.snapshot, path], row["size"], hash_only=True)
-                require(reply.code == 0 and (reply.size, reply.sha256) == (row["size"], row["sha256"]),
-                        "SNAPSHOT_CONTENT_HASH")
-            require(not self.runner.active, "READERS_NOT_ENDED")
-            require(self.files(references, dump, reference_copy) == members, "PINNED_SOURCE_CHANGED")
-            require(Path(self.config["release_link"]).resolve(strict=True) == Path(self.config["release_root"]),
-                    "RELEASE_CHANGED")
-            verified = {"version": 1, "protocol": PROTOCOL, "status": "VERIFIED",
-                        "run_id": self.approval["run_id"], "capture_id": self.capture_id,
-                        "manifest_sha256": ref_sha, "dump_sha256": dump_sha,
-                        "content_manifest_sha256": digest(content), "snapshot_id": self.snapshot,
-                        "repository_id": self.config["repository_id"], "verified_at": utc_now(),
-                        "helpers_ended": True, "inventory_verified": True,
-                        "content_verified": True, "restore_verified": False}
-            create_bytes(self.directory / "verified-receipt.json", encoded(verified))
-            create_bytes(self.directory / "restore-preparation.json", encoded({
-                "version": 1, "snapshot_id": self.snapshot, "repository_id": self.config["repository_id"],
-                "capture_id": self.capture_id, "dump_sha256": dump_sha,
-                "content_manifest_sha256": digest(content), "execution_authorized": False,
-                "restore_verified": False, "required_controls": ["new_isolated_target", "fresh_database",
-                    "new_roots", "egress_denied", "services_disabled", "timers_disabled",
-                    "scheduler_suppression_proved", "no_effective_live_credentials", "exact_target_approved"]}))
-            receipt_sha = self.mailbox.publish_receipt(self.capture_id, verified)
-            self.stage("RELEASE_REQUESTED", receipt_sha256=receipt_sha)
-            released = self.mailbox.request("RELEASE", self.capture_id, manifest_sha256=ref_sha,
-                                            dump_sha256=dump_sha, receipt_sha256=receipt_sha)
-            require(released.get("status") == "RELEASED", "RELEASE_NOT_CONFIRMED")
-            self.state["last_good"] = verified
-            self.stage("COMPLETE")
-            return {"status": "COMPLETE", "restore": "NOT_RUN", "capture_id": self.capture_id}
+            return self.transfer_verify_release(references, dump, reference_copy, ref_sha, dump_sha, captured_at, old_good)
         except BaseException as error:
             code = str(error) if isinstance(error, GateError) else "ONLINE_CAPTURE_FAILURE"
             try: self.runner.stop_owned()
             except BaseException: code = "READERS_NOT_ENDED"
             self.state["last_good"] = old_good
-            self.stage("HOLD", failure_code=code, failed_stage=self.state.get("stage"))
+            diagnostics = {"memory_pressure": error.evidence} if isinstance(error, GroupMemoryPressure) else {}
+            self.stage("HOLD", failure_code=code, failed_stage=self.state.get("stage"), **diagnostics)
             # Never release on timeout, unknown transfer result, interrupted reader or failed receipt.
             raise GateError(code) from None
+
+
+    def transfer_verify_release(self, references, dump, reference_copy, ref_sha, dump_sha, captured_at, old_good):
+        # Hash potentially large media only after mutations resume under durable pins.
+        members = self.files(references, dump, reference_copy)
+        manifest = {"version": 1, "protocol": PROTOCOL, "capture_id": self.capture_id,
+                    "captured_at": captured_at,
+                    "manifest_sha256": ref_sha, "dump_sha256": dump_sha,
+                    "config_sha256": digest(encoded(self.config)), "members": members}
+        content = encoded(manifest)
+        require(len(content) <= self.config["limits"]["metadata_bytes"], "CONTENT_MANIFEST_LIMIT")
+        content_path = self.directory / "manifest.json"
+        create_bytes(content_path, content)
+        row = inventory([content_path], self.tick, 1, len(content), len(content) + 1024,
+                        {str(content_path): content_path.stat().st_dev})
+        expected = {**members, **row}
+        selected = [path for path, item in expected.items() if item["type"] == "file"]
+        require(sum(expected[path]["size"] for path in selected) <= self.config["limits"]["retrieval_bytes"],
+                "FULL_RETRIEVAL_BUDGET")
+        source_list = self.directory / "files.txt"
+        require(all(not any(c in path for c in "\r\n\x00") for path in selected), "FILE_LIST_PATH")
+        create_bytes(source_list, ("\n".join(sorted(selected)) + "\n").encode())
+        self.stage("TRANSFER")
+        reply = self.restic(["backup", "--json", "--read-concurrency", "1", "--host",
+                             self.config["logical_host"], "--tag", "ats-prod,online-v1," + self.config["class"] +
+                             ",capture:" + self.capture_id + ",run:" + self.approval["run_id"],
+                             "--force", "--files-from-verbatim", str(source_list)],
+                            min(self.config["limits"]["metadata_bytes"], 8 * 1024**2))
+        self.snapshot = backup_snapshot(reply.data, reply.code)
+        require(not old_good or self.snapshot != old_good.get("snapshot_id"), "SNAPSHOT_NOT_NEW")
+        self.stage("VERIFY", snapshot_id=self.snapshot)
+        reply = self.restic(["ls", "--json", self.snapshot], self.config["limits"]["metadata_bytes"])
+        require(reply.code == 0, "SNAPSHOT_INVENTORY_EXIT")
+        # Empty directories are not capture members when an exact file list is used.
+        verify_nodes({p: expected[p] for p in selected}, snapshot_nodes(reply.data, self.snapshot))
+        for path in selected:
+            row = expected[path]
+            reply = self.restic(["dump", self.snapshot, path], row["size"], hash_only=True)
+            require(reply.code == 0 and (reply.size, reply.sha256) == (row["size"], row["sha256"]),
+                    "SNAPSHOT_CONTENT_HASH")
+        require(not self.runner.active, "READERS_NOT_ENDED")
+        require(self.files(references, dump, reference_copy) == members, "PINNED_SOURCE_CHANGED")
+        require(Path(self.config["release_link"]).resolve(strict=True) == Path(self.config["release_root"]),
+                "RELEASE_CHANGED")
+        verified_at = utc_now()
+        require(timestamp(captured_at) <= timestamp(verified_at), "CAPTURE_CLOCK_ROLLBACK")
+        verified = {"version": 1, "protocol": PROTOCOL, "status": "VERIFIED",
+                    "run_id": self.approval["run_id"], "capture_id": self.capture_id,
+                    "manifest_sha256": ref_sha, "dump_sha256": dump_sha,
+                    "content_manifest_sha256": digest(content), "snapshot_id": self.snapshot,
+                    "repository_id": self.config["repository_id"], "captured_at": captured_at,
+                    "verified_at": verified_at,
+                    "helpers_ended": True, "inventory_verified": True,
+                    "content_verified": True, "restore_verified": False}
+        create_bytes(self.directory / "verified-receipt.json", encoded(verified))
+        create_bytes(self.directory / "restore-preparation.json", encoded({
+            "version": 1, "snapshot_id": self.snapshot, "repository_id": self.config["repository_id"],
+            "capture_id": self.capture_id, "dump_sha256": dump_sha,
+            "content_manifest_sha256": digest(content), "execution_authorized": False,
+            "restore_verified": False, "required_controls": ["new_isolated_target", "fresh_database",
+                "new_roots", "egress_denied", "services_disabled", "timers_disabled",
+                "scheduler_suppression_proved", "no_effective_live_credentials", "exact_target_approved"]}))
+        receipt_sha = self.mailbox.publish_receipt(self.capture_id, verified)
+        self.stage("RELEASE_REQUESTED", receipt_sha256=receipt_sha)
+        released = self.release(ref_sha, dump_sha, receipt_sha)
+        require(released.get("status") == "RELEASED", "RELEASE_NOT_CONFIRMED")
+        self.state["last_good"] = verified
+        self.stage("COMPLETE")
+        return {"status": "COMPLETE", "restore": "NOT_RUN", "capture_id": self.capture_id}
+
+    def release(self, ref_sha, dump_sha, receipt_sha):
+        return self.mailbox.request("RELEASE", self.capture_id, manifest_sha256=ref_sha,
+                                    dump_sha256=dump_sha, receipt_sha256=receipt_sha)
+
+
+class RetainedCapture(OnlineCapture):
+    """The original HOLD stays intact throughout the single transfer and all read-back checks."""
+
+    def __init__(self, config, approval, runner, mailbox, tick, directory, original_raw):
+        self.config, self.approval, self.runner, self.mailbox, self.tick = config, approval, runner, mailbox, tick
+        self.directory, self.original_raw = directory, original_raw
+        self.state_path = directory / "completion-state.json"
+        self.capture_id, self.snapshot = approval["capture_id"], None
+        original = json.loads(original_raw)
+        self.state = {k: original[k] for k in ("version", "run_id", "capture_id", "config_sha256",
+                                                 "manifest_sha256", "dump_sha256", "captured_at", "last_good")}
+        self.state["recovery_id"] = approval["recovery_id"]
+
+    def stage(self, name, **fields):
+        self.tick()
+        require(time.time() < timestamp(self.approval["not_after"]), "RETAINED_WINDOW")
+        if name in ("TRANSFER", "RELEASE_REQUESTED"):
+            require(outer.raw_state(self.config) == self.original_raw, "RETAINED_STATE_CAS")
+        super().stage(name, **fields)
+
+    def files(self, references, dump, reference_copy):
+        members = super().files(references, dump, reference_copy)
+        require(members[str(dump)].get("sha256") == self.approval["dump_sha256"] and
+                members[str(reference_copy)].get("sha256") == self.approval["manifest_sha256"], "RETAINED_COPY_DRIFT")
+        release = Path(self.config["release_root"])
+        settings = [Path(p) for p in self.config["settings"]]
+        captured = timestamp(self.approval["captured_at"])
+        release_files = {}
+        for name, data in members.items():
+            p = Path(name)
+            if p in (dump, reference_copy):
+                continue
+            meta = p.stat()
+            require(max(meta.st_mtime, meta.st_ctime) <= captured, "RETAINED_SOURCE_CHANGED")
+            if data["type"] == "file":
+                if p.is_relative_to(release):
+                    release_files[p.relative_to(release).as_posix()] = data["sha256"]
+                require(not any(p.is_relative_to(s) for s in settings), "RETAINED_SETTING_FILE_ADDED")
+        require(release_files and digest(encoded(release_files)) == self.approval["release_files_sha256"],
+                "RETAINED_RELEASE_CHANGED")
+        for ref in references["refs"]:
+            if not ref["present"]:
+                p = safe_member(Path(self.config[ref["root"].lower()+"_root"]), ref["key"])
+                require(not os.path.lexists(p), "RETAINED_ABSENCE_CHANGED")
+        return members
+
+    def release(self, ref_sha, dump_sha, receipt_sha, *, issue=True):
+        rid = str(uuid.uuid5(uuid.UUID(self.approval["recovery_id"]), "verified-release"))
+        name = rid + ".json"
+        args = dict(manifest_sha256=ref_sha, dump_sha256=dump_sha, receipt_sha256=receipt_sha)
+        base = self.mailbox.directory
+        request = base / "requests" / name
+        if not os.path.lexists(request):
+            require(issue and outer.raw_state(self.config) == self.original_raw, "RETAINED_RELEASE_MISSING")
+            self.mailbox.request("RELEASE", self.capture_id, request_id=rid, **args)
+        row = dict(version=1, protocol=PROTOCOL, action="RELEASE", request_id=rid, capture_id=self.capture_id, **args)
+        raw = encoded(row)
+        require(outer.read(request) == raw and outer.read(base/"claims"/name) == raw, "RETAINED_RELEASE_CLAIM")
+        reply = read_json(base/"responses"/name)
+        require(reply.get("protocol") == PROTOCOL and reply.get("request_id") == rid and
+                reply.get("request_sha256") == digest(raw) and reply.get("capture_id") == self.capture_id and
+                reply.get("status") == "RELEASED" and reply.get("receipt_sha256") == receipt_sha,
+                "RETAINED_RELEASE_REPLY")
+        marker = read_json(base/"captures"/self.capture_id/"release.json")
+        require(marker == {"capture_id":self.capture_id, "receipt_sha256":receipt_sha}, "RETAINED_RELEASE_MARKER")
+        return reply
+
+    def finish(self):
+        state = read_json(self.state_path)
+        receipt_bytes = outer.read(self.directory/"verified-receipt.json", 65536)
+        verified = json.loads(receipt_bytes)
+        require(state.get("recovery_id") == self.approval["recovery_id"] and
+                state.get("receipt_sha256") == digest(receipt_bytes) and
+                verified.get("run_id") == self.approval["run_id"] and verified.get("capture_id") == self.capture_id and
+                verified.get("snapshot_id") == exact_id(state.get("snapshot_id")) and
+                verified.get("captured_at") == self.approval["captured_at"] and
+                verified.get("manifest_sha256") == self.approval["manifest_sha256"] and
+                verified.get("dump_sha256") == self.approval["dump_sha256"] and
+                verified.get("status") == "VERIFIED" and verified.get("helpers_ended") is True and
+                verified.get("content_verified") is True and verified.get("inventory_verified") is True, "RETAINED_RECEIPT")
+        require(outer.read(self.mailbox.directory/"captures"/self.capture_id/"verified-receipt.json",65536)==receipt_bytes,
+                "RETAINED_RECEIPT_CUSTODY")
+        if state.get("stage") == "RELEASE_REQUESTED":
+            self.release(verified["manifest_sha256"],verified["dump_sha256"],digest(receipt_bytes))
+            self.state = state
+            self.state["last_good"] = verified
+            self.stage("COMPLETE")
+            state = self.state
+        require(state.get("stage") == "COMPLETE" and state.get("last_good") == verified, "RETAINED_INCOMPLETE")
+        # A lost reply here can replay only this exact completion; no backup is restarted.
+        self.release(verified["manifest_sha256"],verified["dump_sha256"],digest(receipt_bytes),issue=False)
+        require(outer.raw_state(self.config) in (self.original_raw, encoded(state)), "RETAINED_STATE_CAS")
+        if outer.raw_state(self.config) == self.original_raw:
+            atomic_json(outer.state_path(self.config),state)
+        return {"status":"COMPLETE","restore":"NOT_RUN","capture_id":self.capture_id}
+
+
+def complete_retained(config, original_approval, approval, runner, mailbox, tick, completion_dir, *, owner):
+    outer.require_owner(owner, config)
+    require(approval["operation"] == "complete-retained-online" and approval["resolution"] == "COMPLETE_RETAINED_PRETRANSFER"
+            and approval["original_approval_sha256"] == digest(encoded(original_approval))
+            and approval["config_sha256"] == original_approval["config_sha256"] == digest(encoded(config))
+            and approval["run_id"] == original_approval["run_id"] and str(uuid.UUID(approval["run_id"])) == uuid_id(approval["capture_id"])
+            and approval["repository_id"] == config["repository_id"] and approval["settings_files_empty"] is True,
+            "RETAINED_APPROVAL")
+    for key in ("release_files_sha256", "source_attestation_sha256", "repository_attestation_sha256", "termination_evidence_sha256"):
+        exact_id(approval[key])
+    uuid_id(approval["recovery_id"])
+    begin,end = timestamp(approval["not_before"]),timestamp(approval["not_after"])
+    require(begin <= time.time() < end and end-begin <= 1800, "RETAINED_WINDOW")
+    directory = Path(completion_dir)
+    require(str(directory) == approval["completion_dir"] and directory.name == approval["run_id"], "RETAINED_WORK_DIR")
+    original = Path(config["work_dir"]) / approval["run_id"]
+    unrelated = ("work_dir","cache_dir","temp_dir","state_dir","release_root","public_root","private_root")
+    require(not any(overlap(str(directory),str(p)) for p in
+                    (mailbox.directory,*(config[k] for k in unrelated),*config["settings"])), "RETAINED_WORK_OVERLAP")
+    checked_path(directory.parent,private=True)
+    previous = directory/"original-hold.json"
+    existing = os.path.lexists(directory)
+    if existing:
+        checked_path(directory,private=True)
+        require(outer.read(directory/"authority.json") == encoded(approval), "RETAINED_AUTHORITY_CHANGED")
+    raw = outer.read(previous,65536) if existing else outer.raw_state(config)
+    state = json.loads(raw)
+    require(digest(raw) == approval["state_sha256"] and state.get("stage") == "HOLD" and
+            state.get("failed_stage") == "PINNED" and state.get("failure_code") == "GROUP_MEMORY_PRESSURE" and
+            not state.get("snapshot_id") and all(state.get(k) == approval[k] for k in
+            ("run_id","capture_id","captured_at","manifest_sha256","dump_sha256","config_sha256")), "RETAINED_HOLD")
+    capture = RetainedCapture(config,approval,runner,mailbox,tick,directory,raw)
+    if existing:
+        return capture.finish()
+    directory.mkdir(mode=0o700)
+    create_bytes(directory/"authority.json",encoded(approval))
+    create_bytes(previous,raw)
+    require(not any(os.path.lexists(original/n) for n in ("manifest.json","files.txt","verified-receipt.json","restore-preparation.json")),
+            "RETAINED_TRANSFER_UNCERTAIN")
+    cid = approval["capture_id"]
+    control = safe_member(mailbox.directory,"captures/"+cid)
+    require(not any(os.path.lexists(control/n) for n in ("release.json","verified-receipt.json","abort.json","abandon-receipt.json")),
+            "RETAINED_TERMINAL_MARKER")
+    require(mailbox.request("STATUS",cid)["status"] == "PINNED", "RETAINED_PINS_REQUIRED")
+    ref_sha,dump_sha = exact_id(state["manifest_sha256"]),exact_id(state["dump_sha256"])
+    require(read_json(control/"seal.json") == dict(capture_id=cid,manifest_sha256=ref_sha,dump_sha256=dump_sha),
+            "RETAINED_SEAL")
+    ref = outer.read(original/"references.json",MAX_JSON)
+    require(digest(ref)==ref_sha and outer.read(control/"manifest.json",MAX_JSON)==ref, "RETAINED_REFERENCE_HASH")
+    refs = json.loads(ref)
+    require(refs.get("version")==1 and refs.get("protocol")==PROTOCOL and refs.get("capture_id")==cid, "RETAINED_REFERENCES")
+    dump = outer.read(original/"database.sql",config["limits"]["dump_bytes"])
+    require(digest(dump)==dump_sha and 0 < timestamp(state["captured_at"]) <= begin, "RETAINED_DUMP")
+    create_bytes(directory/"database.sql",dump)
+    del dump
+    create_bytes(directory/"references.json",ref)
+    try:
+        reply = capture.restic(["cat", "config"], 65536)
+        repository = json.loads(reply.data)
+        require(reply.code == 0 and repository.get("id") == config["repository_id"]
+                and repository.get("version") == 2, "REPOSITORY_IDENTITY")
+        capture.transfer_verify_release(refs,directory/"database.sql",directory/"references.json",ref_sha,dump_sha,
+                                        state["captured_at"],state["last_good"])
+        return capture.finish()
+    except BaseException as error:
+        diagnostics = {"memory_pressure":error.evidence} if isinstance(error,GroupMemoryPressure) else {}
+        create_bytes(directory/"failure.json", encoded({"status":"HOLD","run_id":approval["run_id"],
+                     "recovery_id":approval["recovery_id"],"failed_stage":capture.state.get("stage","INVENTORY"),
+                     "failure_code":str(error) if isinstance(error, GateError) else "RETAINED_FAILURE", **diagnostics}))
+        raise
+    finally:
+        runner.stop_owned()
 
 
 def reconcile(config, approval, mailbox):
@@ -610,6 +874,9 @@ def execute(config, config_path, approval_path, *, expected_approval_sha256=None
         if outer.enabled(config):
             outer.pins(config)
             context = outer.require_owner(owned, config)
+            if config.get("cost_model") == DAILY_COST_MODEL:
+                require(owner is not None and context["attempt"] is not None
+                        and context.get("daily_run") == approval["run_id"], "DAILY_ATTACHMENT_REQUIRED")
             if context["attempt"] is None:
                 entry, claim = outer.begin_capture(config, approval, owned)
                 direct = True
@@ -625,7 +892,10 @@ def execute(config, config_path, approval_path, *, expected_approval_sha256=None
             prior_raw, prior = b"", {}
         # Capture-specific cumulative cost/capacity proof, bound under the same shared lock.
         verify_proofs(config, time.time(), approval["run_id"], digest(prior_raw), prior.get("updated_at"))
-        monitor = LinuxMonitor(config, timestamp(approval["not_after"]))
+        monitor_class = DailyMonitor if config.get("cost_model") == DAILY_COST_MODEL else LinuxMonitor
+        monitor = monitor_class(config, timestamp(approval["not_after"]))
+        if config.get("cost_model") in INTERNAL_PILOT_MODELS:
+            monitor.monotonic_end = min(monitor.monotonic_end, pilot_monotonic_deadline(config["cost_model"]))
         runner = LinuxRunner(monitor, restic_environment(config))
         mailbox = Mailbox(bridge, monitor.tick, online["bridge_seconds"], owner=(online["app_uid"], online["app_gid"]))
         previous = {}

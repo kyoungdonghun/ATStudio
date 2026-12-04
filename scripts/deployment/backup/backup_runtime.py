@@ -215,6 +215,12 @@ def footprint(path: Path, cap: int) -> int:
     return total
 
 
+class GroupMemoryPressure(GateError):
+    def __init__(self, evidence):
+        super().__init__("GROUP_MEMORY_PRESSURE")
+        self.evidence = evidence
+
+
 class LinuxMonitor:
     """Observe reserve and cgroup v2 ceilings for the whole inherited helper group."""
 
@@ -242,6 +248,28 @@ class LinuxMonitor:
         return {key: int(value) for key, value in
                 (line.split() for line in (self.group / "memory.events").read_text().splitlines())}
 
+    def check_memory_events(self):
+        events = self.memory_events()
+        keys = ("high", "max", "oom", "oom_kill")
+        delta = {key: events.get(key, 0) - self.events.get(key, 0) for key in keys}
+        if not any(n > 0 for n in delta.values()):
+            return
+        evidence = {"delta": delta, "sampled_at_unix": int(time.time())}
+        for filename in ("memory.current", "memory.peak", "memory.high", "memory.max"):
+            try:
+                evidence[filename] = int((self.group / filename).read_text())
+            except (OSError, ValueError):
+                continue
+        try:
+            evidence["memory.stat"] = {
+                key: int(value) for key, value in
+                (line.split() for line in (self.group / "memory.stat").read_text().splitlines())
+                if key in {"anon", "file", "inactive_file", "active_file", "kernel"}
+            }
+        except (OSError, ValueError):
+            pass
+        raise GroupMemoryPressure(evidence)
+
     def tick(self, *, force: bool = False, projected: bool = False) -> None:
         require(time.time() < self.deadline and time.monotonic() < self.monotonic_end,
                 "WINDOW_EXPIRED")
@@ -267,9 +295,7 @@ class LinuxMonitor:
                   for line in Path("/proc/meminfo").read_text().splitlines()
                   if line.startswith("MemAvailable:")}
         require(memory.get("MemAvailable", 0) >= GIB, "MEMORY_RESERVE")
-        events = self.memory_events()
-        require(all(events.get(key, 0) <= self.events.get(key, 0)
-                    for key in ("high", "max", "oom", "oom_kill")), "GROUP_MEMORY_PRESSURE")
+        self.check_memory_events()
         require(int((self.group / "memory.swap.current").read_text()) <= self.swap,
                 "GROUP_SWAP_GROWTH")
 

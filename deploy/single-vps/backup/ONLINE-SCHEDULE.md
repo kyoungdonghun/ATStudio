@@ -1,12 +1,20 @@
 ---
-version: 1.1
-last_updated: 2026-10-30
+version: 1.2
+last_updated: 2026-12-04
 project: ATS
 owner: SE
 category: guide
 status: draft
 ---
-# Finite online scheduling connection — locally reviewed, native pending
+# Finite online scheduling connection
+
+## December pilot
+
+The December 4 [daily pilot](../../../deliverables/agent/WI-20261204-ATS-001-evidence-pack.md) binds exactly seven nightly 03:00 Asia/Seoul opportunities. Each day requires fresh native evidence, separately persisted scheduler and attachment claims, and the normal verified backup release. The expected recovery set includes the seven points already present at commissioning and at most seven new points. Retained data stays billable. Compare actual provider storage, object sizes and dated estimates when reviewing its growth.
+
+The stable scheduled ledger accepts one attempt for each date in order. Arming and successful commissioning are preparation; qualification requires seven date-matched outcomes. A failed or missing day requires an operator decision. Keep the evidence and inspect the exact run before any retry or release. The timer, functioning Windows observer and full restore exercise each have their own verification records.
+
+## October adapter history
 
 WI012 adds `scripts/deployment/backup/online_scheduled_dispatch.py`; WI013 independently reviewed the WI014 corrections. It is a separate adapter; the cold dispatcher and disabled systemd templates remain unchanged. No service/timer is installed or enabled. Local independent review is complete; native acceptance remains pending.
 

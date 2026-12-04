@@ -59,14 +59,15 @@ class Peer:
                                  manifest_sha256=self.ref_sha)
                 elif action == "SEAL":
                     self.phase = "PINNED"
-                    runtime.create_bytes(directory / "seal.json", protocol.encoded({"capture_id": capture}))
+                    runtime.create_bytes(directory / "seal.json", protocol.encoded({"capture_id": capture,
+                        "manifest_sha256":self.ref_sha, "dump_sha256":request["dump_sha256"]}))
                     reply.update(status="PINNED", manifest_sha256=self.ref_sha, dump_sha256=request["dump_sha256"])
                 elif action == "RELEASE":
                     receipt = (directory / "verified-receipt.json").read_bytes()
                     if protocol.digest(receipt) != request["receipt_sha256"]: raise AssertionError("receipt hash mismatch")
                     self.phase = "RELEASED"
                     runtime.create_bytes(directory / "release.json", protocol.encoded({"capture_id": capture, "receipt_sha256": request["receipt_sha256"]}))
-                    reply.update(status="RELEASED")
+                    reply.update(status="RELEASED",receipt_sha256=request["receipt_sha256"])
                 elif action == "STATUS":
                     reply.update(status="EMPTY" if self.phase in {"RELEASED", "ABORTED"} else self.phase)
                 elif action == "ABORT":
@@ -170,6 +171,43 @@ class OnlineCaptureTests(unittest.TestCase):
         self.assertTrue(receipt["content_verified"])
         self.assertFalse(runtime.read_json(capture.directory / "restore-preparation.json")["execution_authorized"])
 
+    def test_monitor_timestamp_is_taken_while_frozen_before_db_dump(self):
+        capture, peer, _ = self.capture()
+        before_dump = "2026-12-03T01:00:00+00:00"
+        after_dump = "2026-12-03T01:09:00+00:00"
+        clock = [before_dump]
+        native_dump = capture.dump
+
+        def delayed_dump():
+            self.assertEqual(peer.phase, "FROZEN")
+            self.assertEqual(runtime.read_json(capture.state_path)["captured_at"], before_dump)
+            clock[0] = after_dump
+            return native_dump()
+
+        with patch.object(capture, "dump", side_effect=delayed_dump), patch.object(online, "utc_now", side_effect=lambda: clock[0]):
+            capture.run()
+        good = runtime.read_json(capture.state_path)["last_good"]
+        self.assertEqual(good["captured_at"], before_dump)
+        self.assertEqual(good["verified_at"], after_dump)
+        self.assertEqual(runtime.read_json(capture.directory / "manifest.json")["captured_at"], before_dump)
+        self.assertEqual(runtime.read_json(capture.directory / "verified-receipt.json"), good)
+
+    def test_clock_rollback_after_dump_cannot_release_or_publish_fresh_receipt(self):
+        capture, peer, _ = self.capture()
+        clock = ["2026-12-03T01:09:00+00:00"]
+        native_dump = capture.dump
+
+        def reversed_clock_dump():
+            clock[0] = "2026-12-03T01:00:00+00:00"
+            return native_dump()
+
+        with patch.object(capture, "dump", side_effect=reversed_clock_dump), patch.object(online, "utc_now", side_effect=lambda: clock[0]):
+            with self.assertRaisesRegex(protocol.GateError, "CAPTURE_CLOCK_ROLLBACK"):
+                capture.run()
+        self.assertNotIn("RELEASE", peer.actions)
+        self.assertFalse((capture.directory / "verified-receipt.json").exists())
+        self.assertIsNone(runtime.read_json(capture.state_path)["last_good"])
+
     def test_lost_freeze_response_keeps_exact_request_without_new_capture(self):
         capture, peer, runner = self.capture("lost-freeze")
         with self.assertRaisesRegex(protocol.GateError, "BRIDGE_REPLY_UNKNOWN"): capture.run()
@@ -191,6 +229,36 @@ class OnlineCaptureTests(unittest.TestCase):
         with self.assertRaisesRegex(protocol.GateError, "BACKUP_EXIT"): capture.run()
         self.assertNotIn("RELEASE", peer.actions)
         self.assertEqual(peer.phase, "PINNED")
+
+    def test_memory_high_during_inventory_retains_counter_without_releasing(self):
+        capture, peer, runner = self.capture()
+        monitor = runtime.LinuxMonitor.__new__(runtime.LinuxMonitor)
+        monitor.group = self.root
+        monitor.events = {"high": 8, "oom_kill": 0}
+        (self.root/"memory.events").write_text("high 8\nmax 0\noom 0\noom_kill 0\n")
+        monitor.check_memory_events()
+        (self.root/"memory.events").write_text("high 9\nmax 0\noom 0\noom_kill 0\n")
+        (self.root/"memory.stat").write_text("file 10000\nanon 200\nunrelated 2000000\n")
+        with patch.object(capture, "files", side_effect=lambda *args: monitor.check_memory_events()):
+            with self.assertRaisesRegex(protocol.GateError, "GROUP_MEMORY_PRESSURE"):
+                capture.run()
+        state = runtime.read_json(capture.state_path)
+        self.assertEqual(state["failed_stage"], "PINNED")
+        self.assertEqual(state["memory_pressure"]["delta"], {"high":1,"max":0,"oom":0,"oom_kill":0})
+        self.assertEqual(state["memory_pressure"]["memory.stat"], {"file":10000,"anon":200})
+        self.assertIsNone(state["last_good"])
+        self.assertEqual(peer.actions, ["FREEZE", "SEAL"])
+        self.assertNotIn("backup", runner.calls)
+
+    def test_each_watched_counter_still_stops_if_kernel_details_are_unavailable(self):
+        monitor = runtime.LinuxMonitor.__new__(runtime.LinuxMonitor)
+        monitor.group, monitor.events = self.root, {}
+        for key in ("high", "max", "oom", "oom_kill"):
+            with self.subTest(key=key), patch.object(monitor,"memory_events",return_value={key:1}):
+                with self.assertRaises(runtime.GroupMemoryPressure) as raised:
+                    monitor.check_memory_events()
+                self.assertEqual(raised.exception.evidence["delta"][key],1)
+                self.assertNotIn("memory.stat",raised.exception.evidence)
 
     def test_dump_failure_keeps_freeze_and_never_seals(self):
         capture, peer, runner = self.capture("dump")
@@ -220,6 +288,30 @@ class OnlineCaptureTests(unittest.TestCase):
 
 
 class OnlineAuthorityTests(unittest.TestCase):
+    def test_december_pilot_accepts_only_one_internal_estimate(self):
+        config = config_fixture()
+        config.update(repository="s3:https://kridc.object.iwinv.kr/bucket/prefix", s3_bucket_lookup="path")
+        config["limits"].update(cost_limit_krw=264, projected_cost_krw=264)
+        scenario = dict(approval_ref="REQ-20261203-ATS-002/WI-20261203-ATS-009",
+                        new_storage_bytes=12_000_000_000, reference_days=30, estimate_krw=264,
+                        retained_until_review=True, internal_api_and_transfer_free=True,
+                        one_capture_only=True, no_automatic_prune=True, not_a_hard_cap=True,
+                        route_evidence_sha256="2"*64, terms_evidence_sha256="3"*64)
+        cost = dict(observed_at="2026-12-03T12:00:00Z", scenario=scenario)
+        online.verify_pilot_cost(config, cost)
+        for delta in (dict(not_a_hard_cap=False), dict(estimate_krw=5000), dict(one_capture_only=1)):
+            with self.subTest(delta=delta), self.assertRaisesRegex(protocol.GateError, "PILOT_COST_SCENARIO"):
+                online.verify_pilot_cost(config, dict(cost, scenario={**scenario, **delta}))
+        with self.assertRaisesRegex(protocol.GateError, "PILOT_FALSE_CAP"):
+            online.verify_pilot_cost(config, dict(cost, upper_bound_krw=264))
+        with self.assertRaisesRegex(protocol.GateError, "PILOT_COST_MONTH"):
+            online.verify_pilot_cost(config, dict(cost, observed_at="2026-12-31T15:00:00Z"))
+        with self.assertRaisesRegex(protocol.GateError, "PILOT_INTERNAL_ROUTE"):
+            online.verify_pilot_cost(dict(config,repository="s3:https://external.invalid/bucket"),cost)
+        config["limits"]["source_bytes"] = 12_000_000_000
+        with self.assertRaisesRegex(protocol.GateError, "PILOT_COST_LIMITS"):
+            online.verify_pilot_cost(config,cost)
+
     def test_pinned_fresh_online_proofs_accept_only_known_cost_and_exact_target(self):
         with tempfile.TemporaryDirectory() as temporary:
             config = config_fixture()

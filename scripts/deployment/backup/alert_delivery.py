@@ -84,7 +84,7 @@ def reserve(directory: str, event: str) -> bool:
             os.close(fd)
 
 
-def deliver(report, event, directory, config, credential_resolver, *, smtp_factory=None):
+def deliver(report, event, directory, config, credential_resolver, *, smtp_factory=None, reserve_fn=None):
     """Call only from an approved independent host; SMTP acceptance is not receipt."""
     require(type(event) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", event), "EVENT_ID")
     codes = report.get("alerts")
@@ -105,7 +105,7 @@ def deliver(report, event, directory, config, credential_resolver, *, smtp_facto
     require(type(config.get("credential_ref")) is str and config["credential_ref"], "CREDENTIAL_REF")
     test_id = config.get("test_id")
     require(test_id is None or (type(test_id) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", test_id)), "TEST_ID")
-    if not reserve(directory, event):
+    if not (reserve_fn or reserve)(directory, event):
         return {"delivery": "RESERVED_HOLD", "recipient_received": "UNVERIFIED"}
     context = ssl.create_default_context()
     require(context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED, "TLS_VERIFICATION_REQUIRED")
@@ -139,7 +139,7 @@ def deliver(report, event, directory, config, credential_resolver, *, smtp_facto
             "recipient_received": "UNVERIFIED"}
 
 
-def notify(report, window_id, directory, config, credential_resolver, *, smtp_factory=None):
+def notify(report, window_id, directory, config, credential_resolver, *, smtp_factory=None, reserve_fn=None):
     """Stable schedule-window/config/code event; polling time is deliberately excluded."""
     require(type(window_id) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", window_id), "WINDOW_ID")
     codes = report.get("alerts")
@@ -149,7 +149,8 @@ def notify(report, window_id, directory, config, credential_resolver, *, smtp_fa
     if config.get("test_id") is not None:
         identity["test_id"] = config["test_id"]
     event = hashlib.sha256(encoded(identity)).hexdigest()
-    return deliver(report, event, directory, config, credential_resolver, smtp_factory=smtp_factory)
+    return deliver(report, event, directory, config, credential_resolver, smtp_factory=smtp_factory,
+                   reserve_fn=reserve_fn)
 
 
 if __name__ == "__main__":

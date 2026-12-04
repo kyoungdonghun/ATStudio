@@ -23,13 +23,14 @@ if __name__ == "__main__":
     sys.modules["outer_recovery"] = sys.modules[__name__]
 
 from backup_protocol import GateError, digest, encoded, exact_id, overlap, require, timestamp
-from backup_runtime import checked_path, create_bytes, operations_lock
+from backup_runtime import checked_path, create_bytes, hash_file, operations_lock
 from scheduled_dispatch import load, read, safe_path, sync_dir
 
 MODULES = {"backup_protocol.py", "backup_runtime.py", "online_capture.py",
            "outer_recovery.py", "scheduled_dispatch.py", "live_service_capture.py",
            "online_restore.py", "online_scheduled_dispatch.py"}
-RESOLUTIONS = {"NO_CAPTURE", "INNER_COMPLETE", "INNER_RECONCILED", "ORIGINAL_COMPLETE_RECORDED"}
+RETAINED = "COMPLETE_RETAINED_PRETRANSFER"
+RESOLUTIONS = {"NO_CAPTURE", "INNER_COMPLETE", "INNER_RECONCILED", "ORIGINAL_COMPLETE_RECORDED", RETAINED}
 INNER_RESOLUTIONS = {"CONFIRM_NO_CAPTURE", "ABANDON_BEFORE_SEAL", "CONFIRM_VERIFIED_RELEASE"}
 _owners = {}  # Identity, PID and thread bound capabilities, never serialized.
 
@@ -251,44 +252,92 @@ def host(config):
 OWNER_PROPERTIES = ("InvocationID", "ControlGroup", "MainPID", "ControlPID", "ActiveState", "SubState",
                     "Restart", "TriggeredBy", "Delegate", "ProtectControlGroups", "NoNewPrivileges",
                     "CapabilityBoundingSet", "KillMode")
+PILOT_OWNER_UNIT = "atstudio-backup-wi009.service"
+PILOT_OWNER_PROPERTIES = OWNER_PROPERTIES + ("SystemCallFilter", "SystemCallErrorNumber",
+                                            "InaccessiblePaths", "RuntimeMaxUSec")
 
 
-def show_owner(unit):
-    reply = subprocess.run(["/usr/bin/systemctl", "show", "--no-pager", "--property=" + ",".join(OWNER_PROPERTIES),
+def show_owner(unit, extra=()):
+    properties = PILOT_OWNER_PROPERTIES if unit == PILOT_OWNER_UNIT else OWNER_PROPERTIES
+    properties += extra
+    reply = subprocess.run(["/usr/bin/systemctl", "show", "--no-pager", "--property=" + ",".join(properties),
                             "--", unit], capture_output=True, timeout=10, check=False,
                            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
     require(reply.returncode == 0 and len(reply.stdout) <= 32768 and len(reply.stderr) <= 32768, "OWNER_SHOW")
     rows = {}
     for line in reply.stdout.decode().splitlines():
         key, sep, value = line.partition("=")
-        require(sep and key in OWNER_PROPERTIES and key not in rows, "OWNER_SHOW")
+        require(sep and key in properties and key not in rows, "OWNER_SHOW")
         rows[key] = value
-    require(set(rows) == set(OWNER_PROPERTIES), "OWNER_SHOW")
+    require(set(rows) == set(properties), "OWNER_SHOW")
     return rows
 
 
-def confinement(row):
-    require(row["Restart"] == "no" and row["TriggeredBy"] == "" and row["Delegate"] == "no"
+def pilot_inspection(config):
+    return (config.get("cost_model") == "WI009_INTERNAL_STORAGE_SCENARIO_V1" and
+            config["recovery_gate"]["owner_unit"] == PILOT_OWNER_UNIT and
+            config["recovery_gate"]["source_units"] == {"app":"atstudio.service", "db":"atstudio-db.service"})
+
+
+def confinement(row, pilot=False, *, daily=False):
+    caps = set(row["CapabilityBoundingSet"].lower().split())
+    base = {"cap_chown", "cap_dac_override", "cap_dac_read_search", "cap_fowner"}
+    triggers = {"", "atstudio-daily-backup.timer"} if daily else {""}
+    require(row["Restart"] == "no" and row["TriggeredBy"] in triggers and row["Delegate"] == "no"
             and row["ProtectControlGroups"] == "yes" and row["NoNewPrivileges"] == "yes"
-            and set(row["CapabilityBoundingSet"].split()) <= {"cap_chown", "cap_dac_override", "cap_dac_read_search", "cap_fowner"}
             and row["KillMode"] == "control-group", "OWNER_CONFINEMENT")
+    if not pilot:
+        require(caps <= base, "OWNER_CONFINEMENT")
+        return
+    require(caps == base | {"cap_sys_ptrace"} and row.get("RuntimeMaxUSec") in {"30min","1800s"},
+            "PILOT_HELPER_LIMITS")
+    calls = row.get("SystemCallFilter", "")
+    require(calls.startswith("~") and set(calls[1:].split()) == {"ptrace","process_vm_readv","process_vm_writev"}
+            and row.get("SystemCallErrorNumber") in {"1", "EPERM"}, "PILOT_SYSCALL_DENIAL")
 
 
-def proc_identity(pid):
+def pilot_memory_masks(row, sources):
+    pids = [sources[role]["process"]["pid"] for role in ("app","db")]
+    require(all(type(pid) is int and pid > 1 for pid in pids) and len(set(pids)) == 2, "PILOT_MEMORY_TARGETS")
+    expected = {name for pid in pids for name in (f"/proc/{pid}/mem",f"/proc/{pid}/task")}
+    require(set(row.get("InaccessiblePaths", "").split()) == expected, "PILOT_MEMORY_MASKS")
+
+
+def proc_identity(pid, byte_limit=32*1024**2):
     root = Path("/proc") / str(pid)
     fields = (root / "stat").read_text().rpartition(")")[2].split()
-    return {"pid": pid, "start_ticks": int(fields[19]), "exe": str((root / "exe").resolve(strict=True)),
-            "exe_sha256": digest(read((root / "exe").resolve(strict=True), 32 * 1024**2))}
+    link = root / "exe"
+    exe = checked_path(link.resolve(strict=True), trusted=True)
+    before = link.stat()
+    require(before.st_nlink == 1 and before.st_size <= byte_limit, "PROCESS_EXECUTABLE_BOUND")
+    _, checksum = hash_file(exe, lambda:None, byte_limit)
+    after = link.stat()
+    require((before.st_dev,before.st_ino,before.st_size,before.st_ctime_ns) ==
+            (after.st_dev,after.st_ino,after.st_size,after.st_ctime_ns)
+            and link.resolve(strict=True) == exe and (root / "stat").read_text().rpartition(")")[2].split()[19] == fields[19],
+            "PROCESS_IDENTITY_DRIFT")
+    return {"pid": pid, "start_ticks": int(fields[19]), "exe": str(exe), "exe_sha256": checksum}
 
 
 def source_observation(config):
-    from live_service_capture import NativeBackend
+    import online_capture as online
+    from live_service_capture import NativeBackend, daily_services
     result = {}
+    if config.get("cost_model") == online.DAILY_COST_MODEL:
+        sources = daily_services(config, config["daily_app_jar"])
+        for role, process in sources.items():
+            properties = NativeBackend.show(process["unit"])
+            require(properties["InvocationID"] == process["invocation_id"] and
+                    properties["MainPID"] == str(process["pid"]) and
+                    properties["ControlGroup"] == process["cgroup"], "DAILY_SOURCE_CHANGED")
+            result[role] = {"unit": process["unit"], "properties": properties,
+                            "process": process, "unit_sha256": process["unit_sha256"]}
+        return result
     for role, unit in config["recovery_gate"]["source_units"].items():
         row = NativeBackend.show(unit)
         pid = int(row["MainPID"])
         result[role] = {"unit": unit, "properties": row,
-                        "process": proc_identity(pid) if pid else None,
+                        "process": proc_identity(pid, 256*1024**2 if pilot_inspection(config) else 32*1024**2) if pid else None,
                         "unit_sha256": digest(read(checked_path(row["FragmentPath"], trusted=True), 1024**2))}
     return result
 
@@ -298,7 +347,12 @@ def native_owner(config):
     host(config)
     unit = config["recovery_gate"]["owner_unit"]
     row = show_owner(unit)
-    confinement(row)
+    pilot = pilot_inspection(config)
+    import online_capture as online
+    daily = config.get("cost_model") == online.DAILY_COST_MODEL
+    if daily:
+        require(unit == "atstudio-daily-backup.service", "DAILY_OWNER_UNIT")
+    confinement(row, pilot, daily=daily)
     require(re.fullmatch(r"[a-f0-9]{32}", row["InvocationID"] or ""), "OWNER_INVOCATION")
     groups = [x[3:] for x in Path("/proc/self/cgroup").read_text().splitlines() if x.startswith("0::")]
     require(groups == [row["ControlGroup"]] and groups[0] != "/" and int(row["MainPID"]) == os.getpid()
@@ -307,6 +361,11 @@ def native_owner(config):
     process = proc_identity(os.getpid())
     require(process["exe_sha256"] == config["recovery_gate"]["python_sha256"], "OWNER_EXECUTABLE")
     sources = source_observation(config)
+    if pilot:
+        pilot_memory_masks(row, sources)
+        status = dict(line.split(":",1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
+        require(int(status["CapEff"],16) == int(status["CapBnd"],16) == 0x8000f
+                and status["NoNewPrivs"].strip() == "1" and status["Seccomp"].strip() == "2", "PILOT_PROCESS_LIMITS")
     require(all(source["process"] is not None and source["properties"]["ControlGroup"]
                 and not overlap(groups[0], source["properties"]["ControlGroup"]) for source in sources.values()), "HELPER_SOURCE_CGROUP_OVERLAP")
     return {"version": 2, "machine_sha256": config["online"]["machine_sha256"],
@@ -325,11 +384,21 @@ def terminated(config, launch):
     require(launch["version"] == 2 and all(launch[k] == config["online"][k]
             for k in ("machine_sha256", "boot_sha256")), "OWNER_BOOT")
     old = launch["properties"]
-    confinement(old)
+    pilot = pilot_inspection(config)
+    import online_capture as online
+    daily = config.get("cost_model") == online.DAILY_COST_MODEL
+    if daily:
+        require(launch["unit"] == config["recovery_gate"]["owner_unit"] == "atstudio-daily-backup.service",
+                "DAILY_OWNER_UNIT")
+    confinement(old, pilot, daily=daily)
+    if pilot:
+        pilot_memory_masks(old, launch["source"])
     require(re.fullmatch(r"[a-f0-9]{32}", old["InvocationID"] or ""), "OWNER_INVOCATION")
     require(launch["process"]["exe_sha256"] == config["recovery_gate"]["python_sha256"], "OWNER_EXECUTABLE")
     current = show_owner(launch["unit"])
-    confinement(current)
+    confinement(current, pilot, daily=daily)
+    if pilot:
+        pilot_memory_masks(current, launch["source"])
     require(current["InvocationID"] == old["InvocationID"] and current["ControlGroup"] == old["ControlGroup"]
             and current["MainPID"] == "0" and current["ControlPID"] == "0"
             and current["ActiveState"] in {"inactive", "failed"}, "OWNER_NOT_ENDED")
@@ -342,6 +411,66 @@ def terminated(config, launch):
         require(proc_identity(launch["process"]["pid"])["start_ticks"] != launch["process"]["start_ticks"], "OWNER_PROCESS_REMAINS")
     return {"owner_sha256": digest(encoded(launch)), "properties": current,
             "cgroup_identity": identity(group), "events": events, "source": source_observation(config)}
+
+
+def ended_pilot_unit(launch, current):
+    old = launch["properties"]
+    require(launch["unit"] == PILOT_OWNER_UNIT and old["ControlGroup"] == "/system.slice/" + PILOT_OWNER_UNIT
+            and old["ActiveState"] == "active" and old["MainPID"] == str(launch["process"]["pid"])
+            and old["ControlPID"] == "0", "ORIGINAL_OWNER_IDENTITY")
+    confinement(old, True)
+    confinement(current, True)
+    pilot_memory_masks(old, launch["source"])
+    pilot_memory_masks(current, launch["source"])
+    require(re.fullmatch(r"[0-9a-f]{32}", old["InvocationID"]) and
+            current["InvocationID"] == old["InvocationID"] and current["ActiveState"] == "failed"
+            and current["SubState"] == "failed" and current["MainPID"] == current["ControlPID"] == "0"
+            and current["ControlGroup"] == "" and current["LoadState"] == "loaded"
+            and current["FragmentPath"] == "/run/systemd/transient/" + PILOT_OWNER_UNIT
+            and current["Result"] == "exit-code" and current["ExecMainPID"] == old["MainPID"]
+            and 0 < int(current["ExecMainStartTimestampMonotonic"]) <= int(current["ExecMainExitTimestampMonotonic"]),
+            "OWNER_NOT_ENDED")
+
+
+def terminated_retained(config, launch):
+    """Recheck the retained failed transient unit and its vanished non-delegated cgroup."""
+    from live_service_capture import NativeBackend
+    host(config)
+    require(pilot_inspection(config) and launch["version"] == 2 and
+            all(launch[k] == config["online"][k] for k in ("machine_sha256","boot_sha256"))
+            and launch["process"]["exe_sha256"] == config["recovery_gate"]["python_sha256"], "OWNER_BOOT")
+    current = show_owner(PILOT_OWNER_UNIT, ("LoadState","FragmentPath","Result","ExecMainPID",
+                         "ExecMainStartTimestampMonotonic","ExecMainExitTimestampMonotonic"))
+    ended_pilot_unit(launch, current)
+    group = Path("/sys/fs/cgroup/system.slice")
+    require((group / "cgroup.events").is_file() and not (group / PILOT_OWNER_UNIT).is_symlink(),
+            "OWNER_CGROUP_UNPROVEN")
+    try:
+        (group / PILOT_OWNER_UNIT).lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise GateError("OWNER_CGROUP_REMAINS")
+    def start_ticks(pid):
+        return int((Path("/proc") / str(pid) / "stat").read_text().rpartition(")")[2].split()[19])
+    try:
+        start = start_ticks(launch["process"]["pid"])
+    except FileNotFoundError:
+        pass
+    else:
+        require(start != launch["process"]["start_ticks"], "OWNER_PROCESS_REMAINS")
+    sources = {}
+    for role, name in config["recovery_gate"]["source_units"].items():
+        before = launch["source"][role]
+        row = NativeBackend.show(name)
+        pid = int(row["MainPID"])
+        require(before["unit"] == name and row == before["properties"] and pid == before["process"]["pid"]
+                and row["ActiveState"] == "active" and start_ticks(pid) == before["process"]["start_ticks"]
+                and digest(read(checked_path(row["FragmentPath"], trusted=True), 1024**2)) == before["unit_sha256"],
+                "SOURCE_IDENTITY_CHANGED")
+        sources[role] = row["InvocationID"]
+    return {"owner_sha256":digest(encoded(launch)), "properties":current, "source_invocations":sources,
+            "original_cgroup":"ABSENT"}
 
 
 def validate_authority(config, approval, now):
@@ -357,7 +486,8 @@ def validate_authority(config, approval, now):
             and 0 < approval["max_bytes"] <= 1024**3 and type(approval["max_entries"]) is int
             and 0 < approval["max_entries"] <= 10000, "RECOVERY_BOUNDS")
     begin, end = timestamp(approval["not_before"]), timestamp(approval["not_after"])
-    require(begin <= now < end and 0 < end - begin <= 600, "RECOVERY_WINDOW")
+    max_seconds = 1800 if approval["resolution"] == RETAINED else 600
+    require(begin <= now < end and 0 < end - begin <= max_seconds, "RECOVERY_WINDOW")
     if approval["inner_approval"] is not None:
         inner = approval["inner_approval"]
         require(type(inner) is dict and begin <= timestamp(inner["not_before"]) < timestamp(inner["not_after"]) <= end,
@@ -393,6 +523,27 @@ def terminal(config, approval, manifest, raw):
     state = json.loads(raw)
     require(state.get("run_id") == run and state.get("capture_id") == capture
             and state.get("config_sha256") == digest(encoded(config)), "TERMINAL_STATE_BINDING")
+    if resolution == RETAINED:
+        inner = approval["inner_approval"]
+        completion = Path(inner["completion_dir"])
+        receipt_raw = read(completion / "verified-receipt.json")
+        receipt = json.loads(receipt_raw)
+        marker = load(bridge / "captures" / capture / "release.json")
+        require(state.get("stage") == "COMPLETE" and state.get("recovery_id") == approval["recovery_id"]
+                and state.get("last_good") == receipt and receipt.get("status") == "VERIFIED"
+                and receipt.get("version") == 1 and receipt.get("protocol") == "ats-online-v1"
+                and timestamp(receipt["captured_at"]) <= timestamp(receipt["verified_at"])
+                and receipt.get("run_id") == run and receipt.get("capture_id") == capture
+                and receipt.get("repository_id") == config["repository_id"] and receipt.get("restore_verified") is False
+                and all(receipt.get(k) is True for k in ("content_verified", "inventory_verified", "helpers_ended"))
+                and exact_id(receipt.get("snapshot_id")) == state.get("snapshot_id")
+                and all(receipt.get(k) == state.get(k) for k in ("manifest_sha256","dump_sha256","captured_at"))
+                and receipt.get("content_manifest_sha256") == digest(read(completion / "manifest.json",config["limits"]["metadata_bytes"]))
+                and digest(receipt_raw) == state.get("receipt_sha256") == marker.get("receipt_sha256")
+                and marker.get("capture_id") == capture
+                and read(bridge / "captures" / capture / "verified-receipt.json") == receipt_raw,
+                "RETAINED_RELEASE_BINDING")
+        return
     if resolution in {"INNER_COMPLETE", "ORIGINAL_COMPLETE_RECORDED"}:
         require(state.get("stage") == "COMPLETE", "INNER_NOT_COMPLETE")
         receipt_raw = read(work / "verified-receipt.json")
@@ -493,7 +644,8 @@ def scan(config, owner):
                     and intent.get("approval_raw_sha256") == digest(approval_raw)
                     and intent.get("manifest_sha256") == digest(encoded(before)) == approval.get("manifest_sha256")
                     and value["intent_sha256"] == digest(encoded(intent)) and value["before_sha256"] == digest(encoded(before))
-                    and value["after_sha256"] == digest(encoded(after)) and value["capture_success_asserted"] is False
+                    and value["after_sha256"] == digest(encoded(after))
+                    and value["capture_success_asserted"] is (value["resolution"] == RETAINED)
                     and value["restore_verified"] is False and value["run_id"] not in dispositions, "DISPOSITION_BINDING")
             additions(original_config, approval, before["immutable"], after["immutable"])
             terminal(original_config, approval, after, read(recovery / "after" / "online-state.raw", 65536))
@@ -596,7 +748,7 @@ def additions(config, approval, before, after):
             require(req.get("capture_id") == capture and req.get("action") in {"STATUS", "ABORT", "RELEASE"}
                     and req.get("request_id") + ".json" == path.name, "MAILBOX_ADDITION")
             permitted = {"STATUS"} | ({"ABORT"} if inner["resolution"] == "ABANDON_BEFORE_SEAL" else
-                                     {"RELEASE"} if inner["resolution"] == "CONFIRM_VERIFIED_RELEASE" else set())
+                                     {"RELEASE"} if inner["resolution"] in ("CONFIRM_VERIFIED_RELEASE",RETAINED) else set())
             require(req["action"] in permitted, "MAILBOX_ACTION_NOT_APPROVED")
             if path.parent.name == "claims": require(read(path) == read(request_path), "MAILBOX_CLAIM")
             if path.parent.name == "responses":
@@ -604,7 +756,10 @@ def additions(config, approval, before, after):
                 require(reply.get("request_sha256") == digest(read(request_path)) and reply.get("capture_id") == capture
                         and reply.get("request_id") == req["request_id"], "MAILBOX_RESPONSE")
         elif path.parent == bridge / "captures" / capture:
-            allowed = {"abandon-receipt.json", "abort.json"} if inner["resolution"] == "ABANDON_BEFORE_SEAL" else {"release.json"}
+            if inner["resolution"] == RETAINED:
+                allowed = {"verified-receipt.json", "release.json"}
+            else:
+                allowed = {"abandon-receipt.json", "abort.json"} if inner["resolution"] == "ABANDON_BEFORE_SEAL" else {"release.json"}
             require(path.name in allowed and load(path).get("capture_id") == capture, "MAILBOX_MARKER")
         else: raise GateError("UNAUTHORIZED_ADDITION")
 
@@ -643,12 +798,52 @@ def mailbox_quiescent(config, approval):
                 require(request.get("action") in {"FREEZE", "RELEASE"}, "PENDING_MAILBOX_WORK")
 
 
+def retained_prior(config, approval, state, manifest, attempt):
+    """Bind specifically the WI009 service attachment, before its first restic transfer."""
+    run = approval["run_id"]
+    inner = approval["inner_approval"]
+    require(pilot_inspection(config) and run == "d00f37964a464153aa98007f067dc009"
+            and inner["resolution"] == RETAINED and inner["recovery_id"] == approval["recovery_id"]
+            and state.get("stage") == "HOLD" and state.get("failed_stage") == "PINNED"
+            and state.get("failure_code") == "GROUP_MEMORY_PRESSURE"
+            and state.get("snapshot_id") is None and state.get("receipt_sha256") is None
+            and state["run_id"] == run and state["capture_id"] == approval["capture_id"]
+            and state["config_sha256"] == approval["config_sha256"] and "last_good" in state
+            and inner.get("operation") == "complete-retained-online"
+            and inner.get("repository_id") == config["repository_id"]
+            and all(inner.get(k) == state.get(k) for k in ("captured_at","manifest_sha256","dump_sha256")),
+            "RETAINED_PRIOR_STATE")
+    timestamp(state["captured_at"])
+    work = Path(config["work_dir"]) / run
+    previous = load(work / "previous-state.json")
+    require(previous.get("last_good") == state["last_good"], "RETAINED_LAST_GOOD")
+    claim = load(attempt / "claim.json")
+    hold = load(attempt / "hold.json")
+    require(set(("attachment_sha256","authority_sha256","proof_sha256","pins_sha256")) <= claim.keys()
+            and inner.get("original_approval_sha256") == exact_id(claim["online_approval_sha256"])
+            and hold.get("status") == "HOLD" and hold.get("failed_stage") == "CAPTURE" and not (attempt / "result.json").exists()
+            and (attempt / "capture-call.json").is_file(), "RETAINED_LIVE_CLAIM")
+    rows = manifest["immutable"]
+    bridge = Path(config["online"]["bridge_dir"]) / "captures" / state["capture_id"]
+    for p in (work / "database.sql", work / "references.json", bridge / "manifest.json"):
+        k = "dump_sha256" if p.name == "database.sql" else "manifest_sha256"
+        require(rows.get(str(p), {}).get("sha256") == exact_id(state[k]), "RETAINED_INPUT_MISMATCH")
+    sealed = load(bridge / "seal.json")
+    require(all(sealed.get(k) == state[k] for k in ("manifest_sha256","dump_sha256","capture_id")),
+            "RETAINED_SEAL_BINDING")
+    for directory, names in [(work, ("manifest.json","files.txt","verified-receipt.json","restore-preparation.json")),
+                             (bridge, ("release.json","verified-receipt.json","abort.json","abandon-receipt.json"))]:
+        require(all(str(directory / n) not in rows for n in names), "RETAINED_TRANSFER_UNCERTAIN")
+
+
 def dispose(config, approval, owner, reconcile_call, *, clock=time.time, observe_ended=terminated,
-            recheck=lambda: None, input_raw=None):
+            recheck=lambda: None, input_raw=None, allow_retained=False):
     """One disposition. Dependencies are injected only by synthetic tests; CLI fixes native implementations."""
     require_owner(owner, config)
     recheck()
     validate_authority(config, approval, clock())
+    require(approval["resolution"] != RETAINED or (allow_retained and approval["inner_approval"] is not None),
+            "RETAINED_RUNNER_REQUIRED")
     root = ledger(config)
     recovery_root = root / "recovery"
     rid = approval["recovery_id"]
@@ -659,8 +854,25 @@ def dispose(config, approval, owner, reconcile_call, *, clock=time.time, observe
             if other != recovery:
                 require(load(other / "disposition.json")["run_id"] != approval["run_id"], "RECOVERY_CONFLICT")
     attempt = root / ("attempt-" + approval["run_id"])
+    if approval["resolution"] == RETAINED:
+        disposed = {load(other / "disposition.json")["run_id"] for other in entries(recovery_root)
+                    if (other / "disposition.json").is_file()} if recovery_root.exists() else set()
+        for entry in entries(root):
+            if entry == attempt or entry.name in {"operation.guard", "attachment.lock", "recovery"}:
+                continue
+            require(re.fullmatch(r"attempt-[a-f0-9]{32}", entry.name) and entry.is_dir()
+                    and not entry.is_symlink(), "UNEXPECTED_LEDGER_ENTRY")
+            if entry.name[8:] not in disposed:
+                require((entry / "result.json").is_file(), "OTHER_ATTEMPT_UNRESOLVED")
+                validate_complete(entry)
     launch = attempt_custody(config, approval["run_id"])
-    ended = observe_ended(config, launch)
+    def checked_termination():
+        result = observe_ended(config, launch)
+        if approval["resolution"] == RETAINED:
+            require(approval["inner_approval"].get("termination_evidence_sha256") == digest(encoded(result)),
+                    "RETAINED_TERMINATION_CHANGED")
+        return result
+    ended = checked_termination()
     mailbox_quiescent(config, approval)
     current, raws, raw = evidence(config, approval["run_id"], approval["max_bytes"], approval["max_entries"])
     if (recovery / "disposition.json").exists():
@@ -696,21 +908,31 @@ def dispose(config, approval, owner, reconcile_call, *, clock=time.time, observe
     inner = approval["inner_approval"]
     state = json.loads(raw) if raw else {}
     if inner is not None:
-        require(enabled(config) and inner["resolution"] in INNER_RESOLUTIONS and approval["resolution"] == "INNER_RECONCILED"
+        retained = approval["resolution"] == RETAINED and inner["resolution"] == RETAINED
+        require(enabled(config) and (retained or (inner["resolution"] in INNER_RESOLUTIONS and approval["resolution"] == "INNER_RECONCILED"))
                 and inner["run_id"] == approval["run_id"] and inner["capture_id"] == approval["capture_id"]
                 and inner["config_sha256"] == digest(encoded(config)) and inner["state_sha256"] == before["state_sha256"], "V2_INNER_BINDING")
         require(load(attempt / "claim.json").get("version") == 2, "LEGACY_HOLD_UNSUPPORTED")
-        if state.get("stage") != "RECONCILED":
+        if retained:
+            retained_prior(config, approval, json.loads(read(recovery / "before" / "online-state.raw", 65536)), before, attempt)
+        terminal_stage = "COMPLETE" if retained else "RECONCILED"
+        if state.get("stage") != terminal_stage:
             require(digest(raw) == before["state_sha256"], "SHARED_STATE_CAS")
             recheck()
             require_owner(owner, config)
             validate_authority(config, approval, clock())
-            observe_ended(config, launch)
+            checked_termination()
             reconcile_call(inner, owner)
         else: require(state.get("recovery_id") == inner["recovery_id"], "INNER_RECOVERY_CHANGED")
     after, after_raws, after_state = evidence(config, approval["run_id"], approval["max_bytes"], approval["max_entries"])
     additions(config, approval, before["immutable"], after["immutable"])
     if inner is None: require(after["state_sha256"] == before["state_sha256"], "SHARED_STATE_CAS")
+    elif approval["resolution"] == RETAINED:
+        prior = json.loads(read(recovery / "before" / "online-state.raw", 65536))
+        changed = json.loads(after_state)
+        require(all(changed.get(k) == prior[k] for k in ("run_id","capture_id","config_sha256","captured_at",
+                                                        "manifest_sha256","dump_sha256"))
+                and changed.get("recovery_id") == approval["recovery_id"], "RETAINED_STATE_TRANSITION")
     else:
         prior = json.loads(read(recovery / "before" / "online-state.raw", 65536))
         changed = json.loads(after_state)
@@ -721,7 +943,7 @@ def dispose(config, approval, owner, reconcile_call, *, clock=time.time, observe
         if inner["resolution"] != "CONFIRM_VERIFIED_RELEASE": require(changed.get("last_good") == prior.get("last_good"), "INNER_LAST_GOOD")
     terminal(config, approval, after, after_state)
     mailbox_quiescent(config, approval)
-    ended = observe_ended(config, launch)
+    ended = checked_termination()
     recheck()
     validate_authority(config, approval, clock())
     final, _, final_raw = evidence(config, approval["run_id"], approval["max_bytes"], approval["max_entries"])
@@ -729,7 +951,7 @@ def dispose(config, approval, owner, reconcile_call, *, clock=time.time, observe
     preserve(recovery / "after", after, after_raws, after_state)
     # Archival can consume the remaining approval window; no effect follows an old check.
     recheck()
-    ended = observe_ended(config, launch)
+    ended = checked_termination()
     final, _, final_raw = evidence(config, approval["run_id"], approval["max_bytes"], approval["max_entries"])
     require(final == after and final_raw == after_state, "COMMIT_CAS")
     require_owner(owner, config)
@@ -739,7 +961,8 @@ def dispose(config, approval, owner, reconcile_call, *, clock=time.time, observe
              "intent_sha256": digest(encoded(intent)), "before_sha256": digest(encoded(before)),
              "after_sha256": digest(encoded(after)), "termination": ended,
              "lock_identity": identity(root / "attachment.lock"), "source_evidence": approval["source_evidence"],
-             "source_continuity": "UNPROVEN", "capture_success_asserted": False, "restore_verified": False}
+             "source_continuity": "UNPROVEN", "capture_success_asserted": approval["resolution"] == RETAINED,
+             "restore_verified": False}
     durable(recovery / "disposition.json", encoded(value))
     return value
 

@@ -18,6 +18,41 @@ import test_online_capture as fixtures
 from test_online_reconcile import approval_for
 
 
+class PilotConfinementTests(unittest.TestCase):
+    def setUp(self):
+        self.row = dict(Restart="no", TriggeredBy="", Delegate="no", ProtectControlGroups="yes",
+                        NoNewPrivileges="yes", KillMode="control-group", RuntimeMaxUSec="30min",
+                        CapabilityBoundingSet="cap_chown cap_dac_override cap_dac_read_search cap_fowner cap_sys_ptrace",
+                        SystemCallFilter="~ptrace process_vm_readv process_vm_writev", SystemCallErrorNumber="EPERM")
+        self.sources = {"app":{"process":{"pid":101}}, "db":{"process":{"pid":102}}}
+        self.row["InaccessiblePaths"] = "/proc/101/mem /proc/101/task /proc/102/mem /proc/102/task"
+
+    def test_pilot_is_scoped_and_never_authorizes_normal_helper(self):
+        outer.confinement(self.row, True)
+        outer.pilot_memory_masks(self.row,self.sources)
+        with self.assertRaises(outer.GateError):
+            outer.confinement(self.row)
+        for key, value in (("SystemCallFilter","~ptrace process_vm_readv"), ("RuntimeMaxUSec","infinity"),
+                           ("SystemCallErrorNumber","EACCES"),("CapabilityBoundingSet",self.row["CapabilityBoundingSet"]+" cap_sys_admin")):
+            with self.subTest(key=key), self.assertRaises(outer.GateError):
+                outer.confinement(dict(self.row, **{key:value}),True)
+        with self.assertRaises(outer.GateError):
+            outer.pilot_memory_masks(dict(self.row, InaccessiblePaths="/proc/101/mem"),self.sources)
+
+    def test_same_failed_transient_owner_and_no_residual_cgroup(self):
+        old=dict(self.row, MainPID="17", ControlPID="0", ActiveState="active", InvocationID="a"*32,
+                 ControlGroup="/system.slice/"+outer.PILOT_OWNER_UNIT)
+        launch=dict(properties=old, unit=outer.PILOT_OWNER_UNIT,process={"pid":17},source=self.sources)
+        ended=dict(old,MainPID="0",ControlGroup="",LoadState="loaded",ActiveState="failed",SubState="failed",
+                   Result="exit-code",FragmentPath="/run/systemd/transient/"+outer.PILOT_OWNER_UNIT,
+                   ExecMainPID="17",ExecMainStartTimestampMonotonic="100",ExecMainExitTimestampMonotonic="200")
+        outer.ended_pilot_unit(launch,ended)
+        for key,value in (("InvocationID","b"*32),("ControlGroup",old["ControlGroup"]),("ExecMainPID","31"),
+                          ("ControlPID","19"),("MainPID","17"),("LoadState","not-found"),("Result","timeout"),
+                          ("ExecMainExitTimestampMonotonic","99"),("Delegate","yes"),("FragmentPath","/tmp/fake")):
+            with self.subTest(key=key),self.assertRaises(GateError):
+                outer.ended_pilot_unit(launch,dict(ended,**{key:value}))
+
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
         fixtures.OnlineCaptureTests.setUp(self)
@@ -83,6 +118,63 @@ class RecoveryTests(unittest.TestCase):
         with outer.gate(self.config) as owner:
             return outer.dispose(self.config, approval, owner, self.reconcile,
                 observe_ended=lambda c, launch: {"owner_sha256": digest(encoded(launch)), "synthetic": "empty"}, **kwargs)
+
+    def test_retained_first_transfer_disposition_preserves_historical_hold(self):
+        self.config["cost_model"]="WI009_INTERNAL_STORAGE_SCENARIO_V1"
+        self.config["recovery_gate"].update(owner_unit=outer.PILOT_OWNER_UNIT,
+                source_units={"app":"atstudio.service","db":"atstudio-db.service"})
+        settings = Path(self.config["settings"][0])
+        settings.unlink()
+        settings.mkdir()
+        self.approval={"run_id":"d00f37964a464153aa98007f067dc009","config_sha256":digest(encoded(self.config))}
+        with outer.gate(self.config) as owner:
+            self.entry,self.claim=outer.begin_capture(self.config,self.approval,owner,
+                    {key:"c"*64 for key in ("attachment_sha256","authority_sha256","proof_sha256","pins_sha256")})
+            outer.call_capture(self.config,owner)
+            self.capture_instance,self.peer,runner=self.capture()
+            with patch.object(online,"verify_pilot_window"), patch.object(online,"pilot_monotonic_deadline",return_value=time.monotonic()+1800), patch.object(self.capture_instance,"files",side_effect=GateError("GROUP_MEMORY_PRESSURE")),self.assertRaisesRegex(GateError,"GROUP_MEMORY_PRESSURE"):
+                self.capture_instance.run()
+            outer.durable(self.entry/"hold.json",encoded({"status":"HOLD","failed_stage":"CAPTURE"}))
+        prior=outer.raw_state(self.config)
+        state=json.loads(prior)
+        directory=self.peer.path/"captures"/state["capture_id"]
+        (directory/"seal.json").write_bytes(encoded({k:state[k] for k in ("manifest_sha256","dump_sha256","capture_id")}))
+        approval=self.make_approval(outer.RETAINED,outer.RETAINED)
+        cdir=self.root/"completion"/self.approval["run_id"]
+        cdir.parent.mkdir()
+        inner=approval["inner_approval"]
+        inner.update(operation="complete-retained-online",recovery_id=approval["recovery_id"],
+                     completion_dir=str(cdir),termination_evidence_sha256=digest(encoded({"synthetic":True})),original_approval_sha256=digest(encoded(self.approval)),
+                     repository_id=self.config["repository_id"],**{k:state[k] for k in ("captured_at","manifest_sha256","dump_sha256")})
+        inner.update(settings_files_empty=True,release_files_sha256=digest(encoded({"app.jar":digest(b"synthetic jar")})),
+                     source_attestation_sha256="a"*64,repository_attestation_sha256="b"*64)
+        inner["not_before"]=approval["not_before"]=datetime.now(timezone.utc).isoformat()
+        def complete(authorized,owner):
+            self.calls+=1
+            with patch.object(online,"checked_path",side_effect=lambda p,**kw: Path(p)):
+                online.complete_retained(self.config,self.approval,authorized,runner,self.capture_instance.mailbox,
+                                         lambda:None,cdir,owner=owner)
+        with outer.gate(self.config) as owner:
+            with self.assertRaisesRegex(GateError,"RETAINED_RUNNER_REQUIRED"):
+                outer.dispose(self.config,approval,owner,complete)
+            stale = self.ledger / ("attempt-" + "2" * 32)
+            stale.mkdir()
+            with self.assertRaisesRegex(GateError,"OTHER_ATTEMPT_UNRESOLVED"):
+                outer.dispose(self.config,approval,owner,complete,allow_retained=True,observe_ended=lambda *_: {})
+            stale.rmdir()
+            with self.assertRaisesRegex(GateError,"RETAINED_TERMINATION_CHANGED"):
+                outer.dispose(self.config,approval,owner,complete,allow_retained=True,observe_ended=lambda *_: {})
+            for _ in range(2):
+                result=outer.dispose(self.config,approval,owner,complete,allow_retained=True,
+                                     observe_ended=lambda *_: {"synthetic":True})
+                self.assertTrue(result["capture_success_asserted"])
+                self.assertFalse(result["restore_verified"])
+                self.assertIsNotNone(outer.scan(self.config,owner))
+        self.assertEqual(self.calls,1)
+        self.assertEqual(runner.calls.count("backup"),1)
+        self.assertEqual(self.peer.actions.count("RELEASE"),1)
+        self.assertEqual((self.ledger/"recovery"/approval["recovery_id"]/"before"/"online-state.raw").read_bytes(),prior)
+        self.assertEqual(json.loads((self.entry/"hold.json").read_bytes())["status"],"HOLD")
 
     def test_reconcile_dispose_fresh_capture_later_scan(self):
         approval = self.prepare()

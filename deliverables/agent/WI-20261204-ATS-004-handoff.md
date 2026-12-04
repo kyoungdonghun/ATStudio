@@ -1,0 +1,13 @@
+# WI-20261204-ATS-004 · Full December 3 snapshot restore on the running pilot VPS
+
+Parent REQ-20261203-ATS-002. Following WI001–003 and WI-20261203-ATS-010, the user explicitly authorizes one actual isolated same-VPS recovery of the pinned December 3 snapshot, verification in a restored MySQL and application, and bounded cleanup. Use the approved internal repository only. Preserve the live services and the timer.
+
+## Assignments and acceptance
+
+Ops is the single remote executor and owner of private SSH input, host admission/lock, capped workspace, resource monitoring, private internal reader route, integrity-bound deployment, baseline/final live checks and two-set evidence. SE owns read-only historical intake, exact archive/receipt/manifest selection, full file verification, safe mount/path mapping into the serving clone, and focused tests. RE owns restored-only SQL classification/import/comparison, startup with fresh clone credentials and real catalog/track/range verification without retaining personal data, plus isolated unit integration and tests. Coordinate interfaces. Run source/package reviews before the corresponding real stages.
+
+Check capacity including filesystem overhead at the measured site, 3 GiB aggregate RAM, production reserves and protected 03:00 schedule. Read historical configuration only under pinned private custody on the VPS. No actual data or credentials leave the VPS. No repository writes, snapshot pruning, restoration to original paths, live DB mutation, external mail/payment, public clone endpoints or changes to production units/timer/firewall. Bind the full ID, stored SHA values and release proof to all 667 files/11,037,382,803 bytes. Check isolated SQL against verified original, then use a SELECT-only app user and compare HTTP catalog and range bytes with restored data. Release only the owned units/image/credentials and retain sanitized aggregate evidence. If partial, reconcile before retry and distinguish stages. Never retrieve a second full archive blindly.
+
+## Inputs and outputs
+
+Tier 0: docs/standards/{core-principles,documentation-standards,development-standards,glossary}.md. Tier 1: docs/policies/security-policy.md and quality-gates.md. Tier 2: approved REQ, dated WI010, WI001, WI002 and WI003 packs, scripts/deployment/backup/full_restore_prep/{README.md,plan.py,native_ops.py,native_stage.py,native_driver.py,native_worker.py}, online_restore.py, daily_native/observe.py, retained_native and historical disposition source. Ops writes deliverables/agent/WI-20261204-ATS-004-evidence-pack.md and deliverables/user/WI-20261204-ATS-004-summary.md, updating parent REQ with observed outcome and reproducible pointers. Commit or push is outside this operation.

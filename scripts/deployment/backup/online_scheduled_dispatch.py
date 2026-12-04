@@ -6,7 +6,8 @@ It does not issue proofs, extend authority, send mail or reconcile HOLD records.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+import json
 import os
 from pathlib import Path
 import re
@@ -73,6 +74,20 @@ def window(policy, now):
     return run_id, start.timestamp(), end.timestamp()
 
 
+def make_daily_policy(policy_id, first_day, config, pins):
+    """Seven actual KST dates; pricing is reported separately from byte/cadence limits."""
+    require(config.get("cost_model") == online.DAILY_COST_MODEL, "DAILY_MODEL_REQUIRED")
+    day = date.fromisoformat(first_day)
+    require(day.isoformat() == first_day and policy_id == "ats-pilot-" + day.strftime("%Y%m%d"),
+            "DAILY_POLICY_ID")
+    start = datetime.combine(day, datetime.min.time(), tzinfo=timezone(timedelta(hours=9))).replace(hour=3)
+    return dict(version=1, enabled=True, operation="daily-online-dispatch", policy_id=policy_id,
+                timezone="Asia/Seoul", start_hhmm="03:00", start_grace_seconds=60, window_seconds=1740,
+                not_before=start.isoformat(), expires_at=(start + timedelta(days=6, seconds=1740)).isoformat(),
+                config_subject_sha256=online.config_subject(config), pins_sha256=digest(encoded(pins)),
+                budget={"max_attempts":7, "per_attempt_bytes":12_000_000_000})
+
+
 def validate_inputs(config, approval, policy, pins, now):
     online.validate_online(config)
     online.validate_authority(config, approval, now)
@@ -82,6 +97,10 @@ def validate_inputs(config, approval, policy, pins, now):
     require(approval["run_id"] == run_id and timestamp(approval["not_before"]) == start and
             timestamp(approval["not_after"]) == end, "EXACT_RUN_WINDOW")
     require(policy["window_seconds"] <= config["limits"]["seconds"], "WINDOW_LIMIT")
+    if config.get("cost_model") == online.DAILY_COST_MODEL:
+        first = datetime.fromtimestamp(timestamp(policy["not_before"]), timezone(timedelta(hours=9))).date()
+        require(policy == make_daily_policy(policy["policy_id"], first.isoformat(), config, pins),
+                "FINITE_DAILY_POLICY")
     return run_id
 
 
@@ -105,6 +124,7 @@ def validate_previous(entry, claim, result, identity):
 
 
 def dispatch(root, config, approval, policy, pins, execute, now):
+    require(config.get("cost_model") != online.DAILY_COST_MODEL, "DAILY_ATTACHMENT_REQUIRED")
     if outer.enabled(config):
         with outer.gate(config) as owner:
             outer.pins(config)
@@ -112,6 +132,43 @@ def dispatch(root, config, approval, policy, pins, execute, now):
             return _dispatch(root, config, approval, policy, pins, lambda: execute(owner), now)
     require(not (outer.ledger(config) / "operation.guard").exists(), "LEGACY_GATE_INCOMPATIBLE")
     return _dispatch(root, config, approval, policy, pins, execute, now)
+
+
+def dispatch_attached(root, config, inner, policy, pins, attachment, authority, proof, backend, now,
+                      *, clock=time.time):
+    """One owner across scheduler claim, existing-service observation and native result."""
+    import live_service_capture as live
+    require(config.get("cost_model") == online.DAILY_COST_MODEL and outer.enabled(config)
+            and Path(root) == Path(config["state_dir"]) / "online-scheduled-ledger", "DAILY_STABLE_LEDGER")
+    validate_inputs(config, inner, policy, pins, now)
+    live.validate_inputs(config, inner, attachment, authority, proof, pins, now)
+    with outer.gate(config) as owner:
+        outer.pins(config)
+        outer.scan(config, owner)
+        def execute():
+            validate_inputs(config, inner, policy, pins, clock())
+            context = outer.require_owner(owner, config)
+            context["daily_run"] = inner["run_id"]
+            try:
+                result = live.attach_v2(config, inner, attachment, authority, proof, pins, backend, clock, owner)
+                raw = outer.raw_state(config)
+                require(result.get("status") == "COMPLETE" and result.get("service_identity_unchanged") is True
+                        and result.get("restore_verified") is False and result.get("run_id") == inner["run_id"]
+                        and result.get("state_sha256") == digest(raw), "DAILY_ATTACHMENT_RESULT")
+                state = json.loads(raw)
+                good = state.get("last_good")
+                require(state.get("stage") == "COMPLETE" and state.get("run_id") == inner["run_id"] and
+                        state.get("capture_id") == result["capture_id"] and isinstance(good, dict) and
+                        state.get("receipt_sha256") == digest(encoded(good)) and
+                        all(good.get(k) == state.get(k) for k in ("run_id", "capture_id", "snapshot_id")) and
+                        good.get("status") == "VERIFIED" and good.get("restore_verified") is False and
+                        all(good.get(k) is True for k in ("helpers_ended","inventory_verified","content_verified")),
+                        "DAILY_VERIFIED_RELEASE_REQUIRED")
+                require(clock() < timestamp(inner["not_after"]), "DAILY_RESULT_WINDOW")
+                return dict(status="COMPLETE", restore="NOT_RUN", capture_id=result["capture_id"])
+            finally:
+                context.pop("daily_run", None)
+        return _dispatch(root, config, inner, policy, pins, execute, clock())
 
 
 def _dispatch(root, config, approval, policy, pins, execute, now):
@@ -124,14 +181,16 @@ def _dispatch(root, config, approval, policy, pins, execute, now):
     budget = policy["budget"]
     maximum = number(budget, "max_attempts", 1)
     growth = number(budget, "per_attempt_bytes", 1)
-    cost = number(budget, "per_attempt_cost_krw")
-    retained = number(budget, "existing_bytes") + number(budget, "reserve_bytes")
-    capacity = number(budget, "capacity_bytes", 1)
-    cap = number(budget, "cost_cap_krw")
+    daily = config.get("cost_model") == online.DAILY_COST_MODEL
     require(growth >= sum(config["limits"][k] for k in
                           ("source_bytes", "dump_bytes", "metadata_bytes")), "GROWTH_BOUND")
-    require(cost >= config["limits"]["projected_cost_krw"] and
-            cap <= config["limits"]["cost_limit_krw"], "COST_AUTHORITY")
+    if not daily:
+        cost = number(budget, "per_attempt_cost_krw")
+        retained = number(budget, "existing_bytes") + number(budget, "reserve_bytes")
+        capacity = number(budget, "capacity_bytes", 1)
+        cap = number(budget, "cost_cap_krw")
+        require(cost >= config["limits"]["projected_cost_krw"] and
+                cap <= config["limits"]["cost_limit_krw"], "COST_AUTHORITY")
     verify_files(pins)
     root = safe_path(root)
     require(root.is_dir(), "STATE_ROOT_REQUIRED")
@@ -162,10 +221,15 @@ def _dispatch(root, config, approval, policy, pins, execute, now):
             result = load(entry / "result.json")
             validate_previous(entry, claim, result, identity)
         require(len(attempts) < maximum, "ATTEMPT_BUDGET_EXHAUSTED")
-        require(retained + (len(attempts) + 1) * growth <= capacity, "CUMULATIVE_STORAGE_EXCEEDED")
-        require((len(attempts) + 1) * cost <= cap, "CUMULATIVE_COST_EXCEEDED")
         entry = root / ("attempt-" + run_id)
         require(not entry.exists(), "DUPLICATE_ATTEMPT")
+        if daily:
+            start = timestamp(policy["not_before"])
+            prior_runs = {window(policy, start + i * 86400)[0] for i in range(int((now-start)//86400))}
+            require({p.name.removeprefix("attempt-") for p in attempts} == prior_runs, "MISSING_DAILY_PREDECESSOR")
+        else:
+            require(retained + (len(attempts) + 1) * growth <= capacity, "CUMULATIVE_STORAGE_EXCEEDED")
+            require((len(attempts) + 1) * cost <= cap, "CUMULATIVE_COST_EXCEEDED")
         entry.mkdir(mode=0o700)
         claimed = True
         write_new(entry / "claim.json", {"identity": identity, "run_id": run_id,
