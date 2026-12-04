@@ -596,9 +596,7 @@ public class PaymentCommandTransactionService {
         }
 
         LocalDate startedAt = LocalDate.now();
-        LocalDate expiresAt = order.getBillingCycle() == com.atstudio.atstudio.entity.enums.BillingCycle.MONTHLY
-                ? startedAt.plusMonths(1)
-                : startedAt.plusYears(1);
+        LocalDate expiresAt = order.getBillingCycle().nextBillingDate(startedAt);
         UserSubscription userSubscription = lockedSubscription;
         if (userSubscription == null) {
             userSubscription = userSubscriptionRepository.save(UserSubscription.builder()
@@ -753,7 +751,7 @@ public class PaymentCommandTransactionService {
         boolean recovered = order.getProviderAttempt() > 1;
         boolean changed = current.hasPending();
         LocalDate periodStart = order.getBillingPeriodStart();
-        LocalDate newExpiresAt = expiresAt(periodStart, order.getBillingCycle());
+        LocalDate newExpiresAt = order.getBillingCycle().nextBillingDate(periodStart);
         current.startNewSubscription(
                 order.getSubscription(),
                 order.getBillingCycle(),
@@ -1120,12 +1118,6 @@ public class PaymentCommandTransactionService {
         return difference.multiply(BigDecimal.valueOf(remainingDays))
                 .divide(BigDecimal.valueOf(totalDays), 2, RoundingMode.HALF_UP)
                 .setScale(0, RoundingMode.HALF_UP);
-    }
-
-    private LocalDate expiresAt(LocalDate startedAt, BillingCycle billingCycle) {
-        return billingCycle == BillingCycle.MONTHLY
-                ? startedAt.plusMonths(1)
-                : startedAt.plusYears(1);
     }
 
     private LocalDate renewalGraceEndsAt(PaymentOrder order) {

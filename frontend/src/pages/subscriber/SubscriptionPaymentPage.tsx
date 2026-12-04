@@ -30,6 +30,14 @@ type BillingPurpose = 'SUBSCRIBE' | 'BILLING_AGREEMENT';
 type PreparedCheckout = BillingAgreementPrepareResponse & { mode: 'test' | 'live' };
 type RecoveryState = 'CHECKING' | 'RELOAD_FAILED' | 'UNKNOWN' | 'FAILED';
 
+const purchaseConfirmations = [
+  '나는 음원의 소유권이 아니라 선택한 범위의 비독점 이용권을 구매합니다.',
+  '라이선스 기간 중 적법하게 게시한 기존 콘텐츠는 종료 후에도 유지할 수 있으나, 종료 후 신규 콘텐츠에는 사용할 수 없습니다.',
+  '음원 원본 재판매·재배포, 제3자 재허락, Content ID 재등록 및 AI 학습·데이터셋 이용은 금지됩니다.',
+  '음원 미리듣기와 상품조건을 확인했으며, 음원 파일 다운로드 등 디지털콘텐츠의 제공이 개시된 이후에는 관련 법령에 따라 청약철회가 제한될 수 있음을 확인합니다.',
+  '정기구독 상품의 결제금액, 결제주기, 다음 결제일과 해지방법을 확인했습니다.',
+];
+
 interface BillingCallbackContext {
   orderId: string | null;
   authKey: string | null;
@@ -62,6 +70,7 @@ export default function SubscriptionPaymentPage() {
   const location = useLocation();
   const showToast = useToastStore((s) => s.show);
   const authenticatedUserType = useAuthStore((s) => s.user?.userType);
+  const authenticatedUserId = useAuthStore((s) => s.user?.id);
   const [searchParams] = useSearchParams();
   const purposeParam = getSingleSearchParam(searchParams, 'purpose');
   const isSuccessRedirect = location.pathname === '/subscriptions/checkout/success';
@@ -122,6 +131,7 @@ export default function SubscriptionPaymentPage() {
   const [plan, setPlan] = useState<SubscriptionPlan | null>(null);
   const [returnPlan, setReturnPlan] = useState<SubscriptionPlan | null>(null);
   const [paymentOrder, setPaymentOrder] = useState<PreparedCheckout | null>(null);
+  const [checkedConfirmations, setCheckedConfirmations] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -322,6 +332,7 @@ export default function SubscriptionPaymentPage() {
       setRequiresCompanyCertification(false);
       setCanStartNewAttempt(false);
       setPaymentOrder(null);
+      setCheckedConfirmations([]);
       setPlan(null);
       setReturnPlan(null);
 
@@ -425,6 +436,7 @@ export default function SubscriptionPaymentPage() {
     };
   }, [
     authenticatedUserType,
+    authenticatedUserId,
     hasAnyReturnContext,
     hasReturnAmountParam,
     isRedirect,
@@ -463,8 +475,14 @@ export default function SubscriptionPaymentPage() {
     }
   };
 
+  const canConfirm =
+    paymentOrder !== null &&
+    !submitting &&
+    (paymentOrder.purpose === 'BILLING_AGREEMENT' ||
+      purchaseConfirmations.every((item) => checkedConfirmations.includes(item)));
+
   const handleConfirm = async () => {
-    if (!paymentOrder || submitting) return;
+    if (!canConfirm || !paymentOrder) return;
     setSubmitting(true);
     try {
       const { clientKey, customerKey, successUrl, failUrl, method } = paymentOrder.checkout;
@@ -573,7 +591,6 @@ export default function SubscriptionPaymentPage() {
     paymentOrder?.purpose === 'SUBSCRIBE' && paymentOrder.billingCycle === 'YEARLY'
       ? formatPrice(Math.floor(plan.priceYearly / 12))
       : null;
-  const canConfirm = Boolean(paymentOrder) && !submitting;
   const returnCycleLabel = returnCycle ? getBillingCycleLabel(returnCycle) : '';
   const hasReturnContext =
     isBillingAgreementOnly && Boolean(returnPlan && returnUserType && returnCycle);
@@ -625,6 +642,27 @@ export default function SubscriptionPaymentPage() {
             {paymentOrder && !isBillingAgreementOnly && monthlyEquiv && ` (${monthlyEquiv}/월)`}
           </span>
         </div>
+        {paymentOrder?.purpose === 'SUBSCRIBE' && (
+          <>
+            <div className={styles.row}>
+              <span className={styles.label}>다음 결제 예정일</span>
+              <time
+                className={styles.value}
+                dateTime={paymentOrder.expectedNextBillingDate ?? undefined}
+              >
+                {paymentOrder.expectedNextBillingDate}
+              </time>
+            </div>
+            <p className={styles.dateNote}>
+              결제 준비 시점에 계산한 예정일입니다. 실제 다음 결제일은 첫 결제가 완료되어 구독이
+              시작된 날짜를 기준으로 정해집니다.
+            </p>
+            <div className={styles.row}>
+              <span className={styles.label}>해지 방법</span>
+              <span className={styles.value}>내 구독 → 구독 취소 → 취소 확정</span>
+            </div>
+          </>
+        )}
       </div>
 
       {hasReturnContext && (
@@ -651,6 +689,28 @@ export default function SubscriptionPaymentPage() {
         <div className={styles.pgNotice}>
           <div className={styles.pgText}>{getCheckoutNotice(paymentOrder)}</div>
         </div>
+      )}
+
+      {paymentOrder?.purpose === 'SUBSCRIBE' && (
+        <fieldset className={styles.confirmations} disabled={submitting}>
+          <legend className={styles.cardTitle}>결제 전 필수 확인</legend>
+          {purchaseConfirmations.map((item) => (
+            <label key={item} className={styles.confirmation}>
+              <input
+                type="checkbox"
+                required
+                checked={checkedConfirmations.includes(item)}
+                onChange={(event) => {
+                  const checked = event.currentTarget.checked;
+                  setCheckedConfirmations((items) =>
+                    checked ? [...items, item] : items.filter((entry) => entry !== item),
+                  );
+                }}
+              />
+              <span>{item}</span>
+            </label>
+          ))}
+        </fieldset>
       )}
 
       <div className={styles.providerPanel}>
@@ -819,6 +879,7 @@ function isValidPreparedOrder(
     Number.isSafeInteger(response.amount) &&
     response.amount === expectedAmount &&
     response.currency === 'KRW' &&
+    (purpose !== 'SUBSCRIBE' || isCalendarDate(response.expectedNextBillingDate)) &&
     isUsableExpiry(response.expiresAt) &&
     checkout?.type === 'TOSS_BILLING_AUTH' &&
     checkout.method === 'CARD' &&
@@ -826,6 +887,12 @@ function isValidPreparedOrder(
     isUsableCheckoutUrl(checkout.successUrl) &&
     isUsableCheckoutUrl(checkout.failUrl)
   );
+}
+
+function isCalendarDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 function isNonBlank(value: unknown): value is string {

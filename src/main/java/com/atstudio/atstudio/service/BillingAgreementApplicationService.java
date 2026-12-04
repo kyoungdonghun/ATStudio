@@ -118,9 +118,10 @@ public class BillingAgreementApplicationService {
         if (providerResult == null || providerResult.provider() != claim.provider()) {
             throw new BusinessException(BUSINESS_ERROR.PAYMENT_PROVIDER_NOT_CONFIGURED);
         }
+        LocalDateTime preparedAt = LocalDateTime.now();
         BillingAgreementPrepareTransactionService.PrepareClaim finalized =
                 billingAgreementPrepareTransactionService.finalizeDescriptor(
-                        claim, providerResult.providerPayload(), LocalDateTime.now());
+                        claim, providerResult.providerPayload(), preparedAt);
 
         return new BillingAgreementPrepareResponse(
                 finalized.orderID(),
@@ -132,6 +133,9 @@ public class BillingAgreementApplicationService {
                 finalized.amount(),
                 finalized.currency(),
                 finalized.expiresAt(),
+                finalized.purpose() == PaymentPurpose.SUBSCRIBE
+                        ? finalized.billingCycle().nextBillingDate(preparedAt.toLocalDate())
+                        : null,
                 toCheckoutResponse(providerResult)
         );
     }

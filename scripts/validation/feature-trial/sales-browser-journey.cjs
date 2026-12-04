@@ -192,6 +192,14 @@ async function main() {
           url.pathname === "/subscriptions/checkout" &&
           url.searchParams.get("planId") === String(ready.planId),
       );
+      const acknowledgments = page.getByRole("checkbox");
+      await acknowledgments.first().waitFor();
+      assert.equal(await acknowledgments.count(), 5);
+      assert.equal(await button("결제수단 등록 및 첫 결제하기").isEnabled(), false);
+      for (const acknowledgment of await acknowledgments.all()) {
+        assert.equal(await acknowledgment.isChecked(), false);
+        await acknowledgment.check();
+      }
       const [r] = await Promise.all([
         page.waitForResponse(
           (r) =>

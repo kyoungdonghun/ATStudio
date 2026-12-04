@@ -6,6 +6,7 @@ import com.atstudio.atstudio.entity.enums.PaymentProviderType;
 import com.atstudio.atstudio.entity.enums.PaymentPurpose;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 public record BillingAgreementPrepareResponse(
@@ -18,6 +19,7 @@ public record BillingAgreementPrepareResponse(
         BigDecimal amount,
         String currency,
         LocalDateTime expiresAt,
+        LocalDate expectedNextBillingDate,
         BillingAgreementCheckoutResponse checkout
 ) {
 }

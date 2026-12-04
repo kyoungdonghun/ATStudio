@@ -78,6 +78,7 @@ class PaymentControllerTest {
                         BigDecimal.valueOf(9900),
                         "KRW",
                         LocalDateTime.now().plusMinutes(15),
+                        LocalDate.of(2027, 2, 28),
                         new BillingAgreementCheckoutResponse(
                                 "TOSS_BILLING_AUTH",
                                 "test_ck",
@@ -93,6 +94,7 @@ class PaymentControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.provider").value("TOSS"))
                 .andExpect(jsonPath("$.data.purpose").value("SUBSCRIBE"))
+                .andExpect(jsonPath("$.data.expectedNextBillingDate").value("2027-02-28"))
                 .andExpect(jsonPath("$.data.checkout.customerKey").value("ats_billing_customer_1"));
     }
 

@@ -79,6 +79,7 @@ function preparedResponse(
     amount: 9900,
     currency: 'KRW',
     expiresAt: '2026-05-16T23:10:00',
+    expectedNextBillingDate: '2026-06-16',
     checkout: {
       type: 'TOSS_BILLING_AUTH',
       clientKey: 'test_ck_billing',
@@ -186,7 +187,7 @@ describe('SubscriptionPaymentPage', () => {
     });
 
     expect(screen.getByText('ATS-BILL-1')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' })).toBeDisabled();
   });
 
   it('reuses one session-scoped attempt key across StrictMode remount and reload', async () => {
@@ -208,6 +209,8 @@ describe('SubscriptionPaymentPage', () => {
       true,
     );
     const callsBeforeReload = prepareBillingAgreementMock.mock.calls.length;
+    screen.getAllByRole('checkbox').forEach((item) => fireEvent.click(item));
+    expect(screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' })).toBeEnabled();
 
     view.unmount();
     renderPage();
@@ -220,6 +223,8 @@ describe('SubscriptionPaymentPage', () => {
         prepareBillingAgreementMock.mock.calls.length - 1
       ]?.[1];
     expect(reloadedAttemptKey).toBe(attemptKey);
+    expect(screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' })).toBeDisabled();
+    screen.getAllByRole('checkbox').forEach((item) => expect(item).not.toBeChecked());
   });
 
   it('reuses the same attempt key for a network retry', async () => {
@@ -350,7 +355,7 @@ describe('SubscriptionPaymentPage', () => {
       expect(notice).toHaveTextContent(String(price));
       expect(notice).toHaveTextContent(String(period));
       expect(screen.queryByText(/테스트 환경/)).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' })).toBeDisabled();
       expect(window.TossPayments).not.toHaveBeenCalled();
       expect(screen.queryByText(/live_ck_fixture/)).not.toBeInTheDocument();
     },
@@ -371,6 +376,8 @@ describe('SubscriptionPaymentPage', () => {
     );
     expect(screen.queryByText(/테스트 환경|실제 첫 결제가 진행됩니다/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '카드 등록하기' })).toBeEnabled();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByText('다음 결제 예정일')).not.toBeInTheDocument();
     expect(window.TossPayments).not.toHaveBeenCalled();
   });
 
@@ -379,7 +386,25 @@ describe('SubscriptionPaymentPage', () => {
 
     await screen.findByText('ATS-BILL-1');
     expect(screen.getByText(/테스트 환경에서 첫 결제/)).toHaveTextContent('실제 청구는 없습니다');
-    fireEvent.click(screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' }));
+    const submit = screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' });
+    const checks = screen.getAllByRole('checkbox');
+    expect(checks).toHaveLength(5);
+    expect(screen.getByText('2026-06-16')).toHaveAttribute('datetime', '2026-06-16');
+    expect(screen.getByText('내 구독 → 구독 취소 → 취소 확정')).toBeInTheDocument();
+    for (const item of checks) {
+      expect(submit).toBeDisabled();
+      expect(item).not.toBeChecked();
+      fireEvent.click(item);
+    }
+    for (const item of checks) {
+      fireEvent.click(item);
+      expect(submit).toBeDisabled();
+      fireEvent.click(submit);
+      expect(window.TossPayments).not.toHaveBeenCalled();
+      fireEvent.click(item);
+    }
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
 
     await waitFor(() => {
       expect(requestBillingAuthMock).toHaveBeenCalledWith({
@@ -759,6 +784,8 @@ describe('SubscriptionPaymentPage', () => {
       },
     ],
     ['blank expiry', () => preparedResponse({ expiresAt: ' ' })],
+    ['missing renewal date', () => preparedResponse({ expectedNextBillingDate: null })],
+    ['impossible renewal date', () => preparedResponse({ expectedNextBillingDate: '2027-02-29' })],
     ['malformed expiry', () => preparedResponse({ expiresAt: 'not-a-timestamp' })],
     ['checkout type', () => preparedResponse({}, { type: 'OTHER' })],
     ['checkout method', () => preparedResponse({}, { method: 'TRANSFER' })],

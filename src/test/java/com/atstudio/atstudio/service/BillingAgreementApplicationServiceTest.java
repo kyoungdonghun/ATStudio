@@ -180,8 +180,10 @@ class BillingAgreementApplicationServiceTest {
         ordering.verify(billingAgreementPrepareTransactionService)
                 .claim(eq(1L), any(), anyString(), any(LocalDateTime.class));
         ordering.verify(recurringPaymentProvider).prepareAgreement(any());
+        ArgumentCaptor<LocalDateTime> preparedAt = ArgumentCaptor.forClass(LocalDateTime.class);
         ordering.verify(billingAgreementPrepareTransactionService)
-                .finalizeDescriptor(any(), any(), any(LocalDateTime.class));
+                .finalizeDescriptor(any(), any(), preparedAt.capture());
+        assertThat(response.expectedNextBillingDate()).isEqualTo(preparedAt.getValue().toLocalDate().plusMonths(1));
         verify(userSubscriptionRepository, never()).save(any(UserSubscription.class));
     }
 
@@ -260,6 +262,7 @@ class BillingAgreementApplicationServiceTest {
                 PREPARE_KEY);
 
         assertThat(response.amount()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(response.expectedNextBillingDate()).isNull();
         assertThat(response.provider()).isEqualTo(PaymentProviderType.TOSS);
         assertThat(response.purpose()).isEqualTo(PaymentPurpose.BILLING_AGREEMENT);
         assertThat(response.subscriptionId()).isEqualTo(10L);

@@ -44,6 +44,7 @@ export interface BillingAgreementPrepareResponse {
   amount: number;
   currency: 'KRW';
   expiresAt: string;
+  expectedNextBillingDate: string | null;
   checkout: PaymentCheckout;
 }
 
