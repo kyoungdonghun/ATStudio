@@ -4,6 +4,7 @@ import com.atstudio.atstudio.common.dto.PageInfo;
 import com.atstudio.atstudio.common.dto.ResponseDTO;
 import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
 import com.atstudio.atstudio.common.exception.BusinessException;
+import com.atstudio.atstudio.config.B2TestRelease;
 import com.atstudio.atstudio.config.PaymentProperties;
 import com.atstudio.atstudio.dto.subscription.AdminSubscriptionCorrectionApproveRequest;
 import com.atstudio.atstudio.dto.subscription.AdminSubscriptionCorrectionExecuteRequest;
@@ -30,6 +31,7 @@ import com.atstudio.atstudio.repository.UserRepository;
 import com.atstudio.atstudio.repository.UserSubscriptionRepository;
 import com.atstudio.atstudio.security.CustomUserDetails;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -78,6 +80,8 @@ public class AdminSubscriptionCorrectionService {
     @Value("${app.mail.billing.enabled:false}")
     private boolean billingMailEnabled;
     private final Clock businessClock;
+    @Autowired
+    private ObjectProvider<B2TrialService> trial;
 
     @Autowired
     public AdminSubscriptionCorrectionService(
@@ -256,6 +260,9 @@ public class AdminSubscriptionCorrectionService {
             if (correction.getStatus() != AdminSubscriptionCorrectionStatus.REQUESTED) {
                 throw new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION);
             }
+            ValidationFailure pilotFailure = validatePilotCorrection(
+                    correction.getUserSubscription(), correction.getTargetStatus());
+            if (pilotFailure != null) throw pilotFailure.asException();
             String approvalNote = normalizeOptionalNote(request.note());
             User actor = lockAdminActor(actorID);
             correction.approve(actor, approvalNote, LocalDateTime.now(businessClock));
@@ -369,6 +376,9 @@ public class AdminSubscriptionCorrectionService {
             Subscription target,
             SubscriptionStatus targetStatus,
             LocalDate targetExpiresAt) {
+        // Shared by preview, request and execution, including requests approved before B2.
+        ValidationFailure pilotFailure = validatePilotCorrection(current, targetStatus);
+        if (pilotFailure != null) return pilotFailure;
         if (!target.isActive()) {
             return invalid("The target subscription plan is inactive.");
         }
@@ -383,6 +393,14 @@ public class AdminSubscriptionCorrectionService {
             return invalid("An active or cancelled subscription must expire today or later.");
         }
         return null;
+    }
+
+    private ValidationFailure validatePilotCorrection(UserSubscription current, SubscriptionStatus targetStatus) {
+        if (!B2TestRelease.packaged()) return null;
+        return trial.getObject().correctionRestriction(current.getId(), targetStatus)
+                .map(error -> new ValidationFailure(error, error == BUSINESS_ERROR.TRIAL_GRANT_PROTECTED
+                        ? "기존 시험 이용권은 원래 만료일까지 보정할 수 없습니다." : error.getClientMessage()))
+                .orElse(null);
     }
 
     private void assertTargetStillValid(

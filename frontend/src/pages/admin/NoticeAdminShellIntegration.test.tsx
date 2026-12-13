@@ -128,14 +128,7 @@ function renderProtectedAdminEdit(keepDestinationsInAdminShell = false) {
 }
 
 function setAdminSession(): void {
-  localStorage.setItem('accessToken', 'token-a');
-  localStorage.setItem('refreshToken', 'refresh-a');
-  localStorage.setItem('user', JSON.stringify(ADMIN_USER));
-  useAuthStore.setState({
-    accessToken: 'token-a',
-    user: ADMIN_USER,
-    role: 'ADMIN',
-  });
+  useAuthStore.getState().login('token-a', ADMIN_USER, 'refresh-a');
 }
 
 describe('Notice ADMIN shell and auth replay integration', () => {

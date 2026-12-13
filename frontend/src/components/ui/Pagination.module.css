@@ -1,5 +1,7 @@
 .pagination {
   display: flex;
+  container-type: inline-size;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: center;
   gap: 4px;
@@ -57,4 +59,11 @@
   text-align: center;
   color: var(--text2);
   font-size: 13px;
+}
+
+@container (max-width: 420px) {
+  .distant,
+  .ellipsis {
+    display: none;
+  }
 }

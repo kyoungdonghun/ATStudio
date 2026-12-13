@@ -95,7 +95,7 @@ function SidebarContent({
               isActive(currentPath, item.path) ? styles.navItemActive : ''
             }`}
           >
-            {item.label}
+            {item.path === '/admin/mail-campaigns' && isB2TestMode() ? '정책 메일' : item.label}
           </Link>
         ))}
       </nav>

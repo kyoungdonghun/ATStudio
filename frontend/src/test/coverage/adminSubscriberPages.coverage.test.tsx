@@ -386,7 +386,7 @@ describe('admin page behavior coverage', () => {
     expect(await screen.findByDisplayValue('Reloaded guide')).toBeInTheDocument();
   });
 
-  it('preserves all eight mobile plan columns through horizontal scroll', async () => {
+  it('preserves the plan numbers and all eight existing mobile plan columns through horizontal scroll', async () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 767 });
     mocks.fetchAdminSubscriptionPlans.mockResolvedValue([
       {
@@ -420,11 +420,14 @@ describe('admin page behavior coverage', () => {
     expect(subscriptionStylesSource).toMatch(/\.tableWrap\s*{[^}]*overflow-x:\s*auto;/s);
     expect(subscriptionStylesSource).toMatch(/\.table\s*{[^}]*min-width:\s*\d+px;/s);
     expect(subscriptionStylesSource).not.toMatch(/nth-child\s*\(/);
-    expect((await screen.findByRole('table')).querySelectorAll('th')).toHaveLength(8);
+    expect((await screen.findByRole('table')).querySelectorAll('th')).toHaveLength(9);
+    expect(screen.getByRole('columnheader', { name: '상품 번호' })).toBeVisible();
     const planRows = (await screen.findAllByText('STANDARD')).map((name) => name.closest('tr')!);
     expect(planRows).toHaveLength(2);
-    expect(planRows[0].querySelectorAll('td')).toHaveLength(8);
-    expect(planRows[1].querySelectorAll('td')).toHaveLength(8);
+    expect(planRows[0].querySelectorAll('td')).toHaveLength(9);
+    expect(planRows[0].querySelector('td')).toHaveTextContent('1');
+    expect(planRows[1].querySelectorAll('td')).toHaveLength(9);
+    expect(planRows[1].querySelector('td')).toHaveTextContent('2');
     expect(within(planRows[0]).getByText('개인')).toBeInTheDocument();
     expect(within(planRows[1]).getByText('기업')).toBeInTheDocument();
     expect(within(planRows[0]).getByText('3')).toBeInTheDocument();
@@ -1119,7 +1122,7 @@ describe('admin page behavior coverage', () => {
       createdAt: '2026-07-01T00:00:00Z',
     };
     mocks.fetchAdminTracks.mockResolvedValue({ dataList: [track], pageInfo: firstPage });
-    mocks.deleteTrack.mockRejectedValueOnce(new Error('delete denied'));
+    mocks.deleteTrack.mockRejectedValueOnce({ response: { status: 403 } });
     renderRoute(<TrackManagePage />, '/admin/tracks');
     expect(await screen.findByText('Searchable Track')).toBeInTheDocument();
 
@@ -1288,7 +1291,12 @@ describe('subscriber page behavior coverage', () => {
     });
 
     renderRoute(<LicenseDetailPage />, '/licenses/:licenseId', '/licenses/31');
-    expect(await screen.findByRole('heading', { name: '라이선스 상세' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', {
+        name:
+          import.meta.env.VITE_APP_MODE === 'b2-test' ? '시험용 라이선스 상세' : '라이선스 상세',
+      }),
+    ).toBeInTheDocument();
     expect(screen.getByText('License Track')).toBeInTheDocument();
     expect(screen.getByText('120')).toBeInTheDocument();
     expect(screen.getByText('Member')).toBeInTheDocument();

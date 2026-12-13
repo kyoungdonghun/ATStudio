@@ -16,6 +16,7 @@ import {
   validateCompanyCertFileSelection,
 } from '@/utils/validation';
 import Button from '@/components/ui/Button';
+import { TRIAL_DOCUMENT_GUIDE, useTrialDocuments } from './useTrialDocuments';
 import styles from './CompanyCertApplyPage.module.css';
 
 /** Screen I-1: Company certification application */
@@ -27,6 +28,7 @@ export default function CompanyCertApplyPage() {
   const [files, setFiles] = useState<File[]>([]);
   const [checking, setChecking] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const { trial, blocked, confirmation } = useTrialDocuments(files, submitting);
   const [error, setError] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
   const [existingRejected, setExistingRejected] = useState(false);
@@ -37,6 +39,7 @@ export default function CompanyCertApplyPage() {
 
   /* ── Load guide text ── */
   useEffect(() => {
+    if (trial) return;
     let cancelled = false;
 
     async function loadGuide() {
@@ -55,7 +58,7 @@ export default function CompanyCertApplyPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [trial]);
 
   /* ── Check existing certification ── */
   const checkExisting = useCallback(async () => {
@@ -134,6 +137,7 @@ export default function CompanyCertApplyPage() {
       return;
     }
 
+    if (submitting || blocked) return;
     setSubmitting(true);
     try {
       await applyCompanyCert(files);
@@ -184,12 +188,16 @@ export default function CompanyCertApplyPage() {
       <p className={styles.description}>
         {existingRejected
           ? '이전 신청은 반려되었습니다. 보완한 서류로 새 인증 신청을 제출해주세요.'
-          : '사업자등록증 등 기업 서류를 제출하면 관리자 심사 후 승인됩니다.'}
+          : trial
+            ? '모의 서류로 기업 인증 신청과 심사 과정을 시험할 수 있습니다.'
+            : '사업자등록증 등 기업 서류를 제출하면 관리자 심사 후 승인됩니다.'}
       </p>
 
       {/* Guide text from settings */}
       <div className={styles.guideBox}>
-        {guideLoading ? (
+        {trial ? (
+          <p className={styles.guideItem}>{TRIAL_DOCUMENT_GUIDE}</p>
+        ) : guideLoading ? (
           <p className={styles.guideLoading}>{'가이드를 불러오는 중...'}</p>
         ) : guideText ? (
           <ul className={styles.guideList}>
@@ -226,6 +234,7 @@ export default function CompanyCertApplyPage() {
             <input
               ref={fileInputRef}
               type="file"
+              disabled={submitting}
               multiple
               accept={CERT_DOC_ACCEPT}
               aria-label="기업 인증 서류 선택"
@@ -245,6 +254,7 @@ export default function CompanyCertApplyPage() {
                   <span className={styles.fileItemName}>{file.name}</span>
                   <button
                     type="button"
+                    disabled={submitting}
                     className={styles.fileRemoveBtn}
                     onClick={() => removeFile(idx)}
                     aria-label={`${file.name} 제거`}
@@ -257,12 +267,14 @@ export default function CompanyCertApplyPage() {
           )}
         </div>
 
+        {confirmation}
+
         {/* Actions */}
         <div className={styles.actions}>
           <Button variant="ghost" type="button" onClick={() => navigate(-1)} disabled={submitting}>
             {'취소'}
           </Button>
-          <Button type="submit" loading={submitting}>
+          <Button type="submit" disabled={blocked} loading={submitting}>
             {'신청하기'}
           </Button>
         </div>

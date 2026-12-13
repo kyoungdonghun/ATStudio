@@ -252,10 +252,10 @@ export function loadPlayHistory(): LocalPlayEntry[] {
 let historyHydrated = false;
 let historyHydrationPromise: Promise<LocalPlayEntry[]> | null = null;
 
-export function hydratePlayHistory(): Promise<LocalPlayEntry[]> {
+export function hydratePlayHistory({ refresh = false } = {}): Promise<LocalPlayEntry[]> {
   if (pilotLibraryPlayback) return Promise.resolve(loadPlayHistory());
-  if (historyHydrated) return Promise.resolve(loadPlayHistory());
   if (historyHydrationPromise) return historyHydrationPromise;
+  if (historyHydrated && !refresh) return Promise.resolve(loadPlayHistory());
 
   const pendingEntries = loadPendingPlayHistory();
   const ids = Array.from(new Set(pendingEntries.map((entry) => entry.trackId))).slice(
@@ -267,14 +267,25 @@ export function hydratePlayHistory(): Promise<LocalPlayEntry[]> {
     return Promise.resolve([]);
   }
 
+  const requested = new Map(pendingEntries.map(({ trackId, playedAt }) => [trackId, playedAt]));
   historyHydrationPromise = fetchPlayableTracks(ids)
     .then((tracks) => {
-      const tracksById = new Map(tracks.map((track) => [track.id, track]));
+      const tracksById = new Map<number, PlayableTrack>();
+      for (const track of tracks) {
+        if (!isPlayableTrack(track) || !requested.has(track.id) || tracksById.has(track.id)) {
+          throw new Error('Invalid playable track list');
+        }
+        tracksById.set(track.id, track);
+      }
       const latestEntries = loadPendingPlayHistory();
       const historyWasCleared =
         latestEntries.length === 0 && safeStorage.getItem(HISTORY_KEY) === null;
       const hydrated = latestEntries.flatMap((entry): LocalPlayEntry[] => {
-        const hydratedTrack = entry.track ?? tracksById.get(entry.trackId);
+        // A successful batch owns its snapshot only. A replay during the request is newer.
+        const hydratedTrack =
+          requested.get(entry.trackId) === entry.playedAt
+            ? tracksById.get(entry.trackId)
+            : entry.track;
         return hydratedTrack ? [{ track: hydratedTrack, playedAt: entry.playedAt }] : [];
       });
       if (!historyWasCleared) {
@@ -283,7 +294,6 @@ export function hydratePlayHistory(): Promise<LocalPlayEntry[]> {
       historyHydrated = true;
       return hydrated;
     })
-    .catch(() => loadPlayHistory())
     .finally(() => {
       historyHydrationPromise = null;
     });

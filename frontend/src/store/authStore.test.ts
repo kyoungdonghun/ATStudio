@@ -318,10 +318,7 @@ describe('authStore', () => {
           resolveLogout = resolve;
         }),
     );
-    localStorage.setItem('accessToken', 'access-token');
-    localStorage.setItem('refreshToken', 'refresh-token');
-    localStorage.setItem('user', JSON.stringify(user));
-    useAuthStore.setState({ user, accessToken: 'access-token', role: 'USER' });
+    useAuthStore.getState().login('access-token', user, 'refresh-token');
     useLikeStore.setState({ likedIds: new Set([1, 2]), loaded: true });
     useAlbumLikeStore.setState({ likedAlbumIds: new Set([3]), loaded: true });
     usePlayerStore.setState({
@@ -360,10 +357,7 @@ describe('authStore', () => {
   });
 
   it('keeps public playback when an expired session is cleared', () => {
-    localStorage.setItem('accessToken', 'expired-access-token');
-    localStorage.setItem('refreshToken', 'refresh-token');
-    localStorage.setItem('user', JSON.stringify(user));
-    useAuthStore.setState({ user, accessToken: 'expired-access-token', role: 'USER' });
+    useAuthStore.getState().login('expired-access-token', user, 'refresh-token');
     useLikeStore.setState({ likedIds: new Set([1]), loaded: true });
     useAlbumLikeStore.setState({ likedAlbumIds: new Set([2]), loaded: true });
     usePlayerStore.setState({
@@ -390,10 +384,7 @@ describe('authStore', () => {
 
   it('clears local auth but reports an unconfirmed server logout', async () => {
     logoutSessionMock.mockResolvedValue('unconfirmed');
-    localStorage.setItem('accessToken', 'access-token');
-    localStorage.setItem('refreshToken', 'refresh-token');
-    localStorage.setItem('user', JSON.stringify(user));
-    useAuthStore.setState({ user, accessToken: 'access-token', role: 'USER' });
+    useAuthStore.getState().login('access-token', user, 'refresh-token');
 
     await expect(useAuthStore.getState().logout()).resolves.toEqual({ serverConfirmed: false });
 
@@ -411,10 +402,7 @@ describe('authStore', () => {
           resolveLogout = resolve;
         }),
     );
-    localStorage.setItem('accessToken', 'access-token');
-    localStorage.setItem('refreshToken', 'refresh-token');
-    localStorage.setItem('user', JSON.stringify(user));
-    useAuthStore.setState({ user, accessToken: 'access-token', role: 'USER' });
+    useAuthStore.getState().login('access-token', user, 'refresh-token');
 
     const firstLogout = useAuthStore.getState().logout();
     const secondLogout = useAuthStore.getState().logout();

@@ -21,7 +21,7 @@ import {
   type BillingAgreementResponse,
 } from '@/api/payments';
 import { getApiErrorCode } from '@/api/client';
-import { isB2TestMode } from '@/config/appMode';
+import { isB2TestMode, PILOT_GRANT_NOTICE } from '@/config/appMode';
 import { formatDate } from '@/utils/format';
 import type { UserType } from '@/types';
 import Button from '@/components/ui/Button';
@@ -324,6 +324,11 @@ function recoveredOperationMessage(kind: ManageOperationKind): string {
 }
 
 export default function SubscriptionManagePage() {
+  const owner = useAuthStore((s) => s.user?.id);
+  return <AccountSubscription key={owner} />;
+}
+
+function AccountSubscription() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const role = useAuthStore((s) => s.role);
@@ -380,7 +385,8 @@ export default function SubscriptionManagePage() {
   const mutationBusy = changingPlan || cancelling || reactivating;
   const ambiguousRecovery =
     recovery?.outcome === 'UNKNOWN' || recovery?.outcome === 'RELOAD_FAILED';
-  const mutationBlocked = mutationBusy || ambiguousRecovery;
+  const protectedGrant = isB2TestMode() && sub?.pilotGrantProtected === true;
+  const mutationBlocked = mutationBusy || ambiguousRecovery || protectedGrant;
   const hasPendingChange = Boolean(sub?.pendingSubscriptionId || sub?.pendingBillingCycle);
   const hasKnownBillingAgreementState =
     billingAgreementReadState === 'ready' || billingAgreementReadState === 'absent';
@@ -454,7 +460,7 @@ export default function SubscriptionManagePage() {
       if (version !== loadVersionRef.current || controller.signal.aborted) return;
       setPlans(plansRes);
       setSub(subRes);
-      if (subRes) {
+      if (subRes && !(isB2TestMode() && subRes.pilotGrantProtected)) {
         await loadBillingAgreement();
       }
     } catch {
@@ -601,6 +607,7 @@ export default function SubscriptionManagePage() {
 
   /* ── Pre-select plan from URL params (from SubscriptionPlanPage) ── */
   useEffect(() => {
+    if (protectedGrant) return;
     const urlPlanId = toPositiveInteger(searchParams.get('planId'));
     const urlUserType = searchParams.get('userType');
     const urlCycle = searchParams.get('billingCycle');
@@ -622,7 +629,15 @@ export default function SubscriptionManagePage() {
         setSelectedCycle(targetCycle);
       }
     }
-  }, [authenticatedUserType, plans, sub, searchParams, selectedPlan, hasPendingChange]);
+  }, [
+    authenticatedUserType,
+    plans,
+    sub,
+    searchParams,
+    selectedPlan,
+    hasPendingChange,
+    protectedGrant,
+  ]);
 
   useEffect(() => {
     if (sub && !selectedPlan && !searchParams.get('planId')) {
@@ -637,7 +652,7 @@ export default function SubscriptionManagePage() {
     const version = ++previewVersionRef.current;
     setUpgradeConfirmation(null);
 
-    if (!selectedPlan || !sub) {
+    if (protectedGrant || !selectedPlan || !sub) {
       setPreview(null);
       setPreviewError(null);
       setLoadingPreview(false);
@@ -676,7 +691,7 @@ export default function SubscriptionManagePage() {
       controller.abort();
       if (previewAbortRef.current === controller) previewAbortRef.current = null;
     };
-  }, [previewRetryVersion, selectedPlan, selectedCycle, sub]);
+  }, [previewRetryVersion, selectedPlan, selectedCycle, sub, protectedGrant]);
 
   /* ── Change subscription ── */
   function handleSelectPlan(plan: SubscriptionPlan) {
@@ -960,6 +975,24 @@ export default function SubscriptionManagePage() {
           {'현재 활성 구독이 없습니다. '}
           <Link to="/subscriptions" className={styles.noSubLink}>
             {'구독 플랜 보기'}
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (protectedGrant) {
+    return (
+      <div className={styles.page}>
+        <h1 className={styles.pageTitle}>내 구독</h1>
+        <div className={styles.planCard}>
+          <div className={styles.planName}>
+            {getDisplayName(sub.subscription.name)} · 지인 시험 이용권
+          </div>
+          <p className={styles.actionDesc}>만료일 {formatDate(sub.expiresAt)}</p>
+          <p>{PILOT_GRANT_NOTICE}</p>
+          <Link className={styles.noSubLink} to="/subscriptions">
+            플랜 둘러보기
           </Link>
         </div>
       </div>

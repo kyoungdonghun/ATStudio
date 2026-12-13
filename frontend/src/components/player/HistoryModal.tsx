@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
+import { usePlayHistory } from '@/hooks/usePlayHistory';
+import HistoryNotice from './HistoryNotice';
 import {
   usePlayerStore,
-  loadPlayHistory,
-  hydratePlayHistory,
   removePlayHistoryEntry,
   clearPlayHistory,
   type LocalPlayEntry,
@@ -20,19 +19,7 @@ export default function HistoryModal({ open, onClose }: HistoryModalProps) {
   const play = usePlayerStore((s) => s.play);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
 
-  const [history, setHistory] = useState<LocalPlayEntry[]>([]);
-
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    setHistory(loadPlayHistory());
-    void hydratePlayHistory().then((entries) => {
-      if (active) setHistory(entries);
-    });
-    return () => {
-      active = false;
-    };
-  }, [open]);
+  const { entries: history, setEntries: setHistory, status, retry } = usePlayHistory(open);
 
   function handlePlay(entry: LocalPlayEntry) {
     play(entry.track);
@@ -40,7 +27,7 @@ export default function HistoryModal({ open, onClose }: HistoryModalProps) {
 
   function handleDelete(trackId: number) {
     removePlayHistoryEntry(trackId);
-    setHistory((prev) => prev.filter((entry) => entry.track.id !== trackId));
+    setHistory(history.filter((entry) => entry.track.id !== trackId));
   }
 
   function handleClearAll() {
@@ -50,7 +37,8 @@ export default function HistoryModal({ open, onClose }: HistoryModalProps) {
 
   return (
     <Modal open={open} onClose={onClose} title="재생기록">
-      {history.length === 0 ? (
+      <HistoryNotice status={status} retry={retry} />
+      {status !== 'ready' ? null : history.length === 0 ? (
         <div className={styles.empty}>재생기록이 없습니다.</div>
       ) : (
         <>

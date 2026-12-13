@@ -71,6 +71,34 @@ describe('CompanyCertStatusPage', () => {
     fetchMyCompanyCert.mockResolvedValue(revisionRequested);
   });
 
+  it('requires a fresh B2 confirmation before submitting revision documents', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    resubmitCompanyCert.mockResolvedValue({ ...revisionRequested, status: 'PENDING' });
+    renderPage();
+    const input = await screen.findByLabelText('보완 서류 선택');
+    const submit = screen.getByRole('button', { name: '보완 서류 제출' });
+    const check = screen.getByRole('checkbox', { name: /모의 서류임을/ });
+    expect(screen.getByText(/시험용 모의 서류만/)).toBeVisible();
+    const file = sizedFile('sample.pdf', MB);
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.submit(submit.closest('form')!);
+    expect(resubmitCompanyCert).not.toHaveBeenCalled();
+    fireEvent.click(check);
+    fireEvent.click(screen.getByRole('button', { name: 'sample.pdf 제거' }));
+    expect(check).not.toBeChecked();
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(submit).toBeDisabled();
+    fireEvent.click(check);
+    fireEvent.click(submit);
+    expect(await screen.findByText('심사중')).toBeVisible();
+    expect(resubmitCompanyCert).toHaveBeenCalledExactlyOnceWith([file]);
+  });
+
   it('enforces the aggregate limit when revision files are selected in batches', async () => {
     renderPage();
     const input = await screen.findByLabelText('보완 서류 선택');

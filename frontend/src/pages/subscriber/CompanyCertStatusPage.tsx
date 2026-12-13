@@ -17,6 +17,7 @@ import {
 } from '@/utils/validation';
 import { formatDateTime } from '@/utils/format';
 import Button from '@/components/ui/Button';
+import { TRIAL_DOCUMENT_GUIDE, useTrialDocuments } from './useTrialDocuments';
 import styles from './CompanyCertStatusPage.module.css';
 
 /** Map status code to label + CSS class */
@@ -44,6 +45,7 @@ export default function CompanyCertStatusPage() {
   const [error, setError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const { trial, blocked, confirmation } = useTrialDocuments(files, submitting);
   const loadRequestId = useRef(0);
 
   const loadCert = useCallback(async () => {
@@ -106,6 +108,7 @@ export default function CompanyCertStatusPage() {
       return;
     }
 
+    if (submitting || blocked) return;
     setSubmitting(true);
     try {
       const updated = await resubmitCompanyCert(files);
@@ -215,9 +218,9 @@ export default function CompanyCertStatusPage() {
         <form className={styles.resubmitPanel} onSubmit={handleResubmit}>
           <h2 className={styles.panelTitle}>{'보완 서류 제출'}</h2>
           <p className={styles.panelDesc}>
-            {
-              '관리자 메모를 확인한 뒤 수정된 서류를 다시 제출해주세요. 제출 후 상태는 심사중으로 돌아갑니다.'
-            }
+            {trial
+              ? TRIAL_DOCUMENT_GUIDE
+              : '관리자 메모를 확인한 뒤 수정된 서류를 다시 제출해주세요. 제출 후 상태는 심사중으로 돌아갑니다.'}
           </p>
           {formError && (
             <div className={styles.error} role="alert">
@@ -227,6 +230,7 @@ export default function CompanyCertStatusPage() {
           <label className={styles.dropZone}>
             <input
               type="file"
+              disabled={submitting}
               multiple
               accept={CERT_DOC_ACCEPT}
               aria-label="보완 서류 선택"
@@ -245,6 +249,7 @@ export default function CompanyCertStatusPage() {
                   <span className={styles.fileItemName}>{file.name}</span>
                   <button
                     type="button"
+                    disabled={submitting}
                     className={styles.fileRemoveBtn}
                     onClick={() => removeFile(idx)}
                     aria-label={`${file.name} 제거`}
@@ -255,8 +260,9 @@ export default function CompanyCertStatusPage() {
               ))}
             </div>
           )}
+          {confirmation}
           <div className={styles.actions}>
-            <Button type="submit" loading={submitting}>
+            <Button type="submit" disabled={blocked} loading={submitting}>
               {'보완 서류 제출'}
             </Button>
           </div>

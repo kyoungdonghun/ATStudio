@@ -71,6 +71,17 @@
   font-size: 13px;
 }
 
+.grantHint {
+  display: block;
+  max-width: 140px;
+  margin-top: 4px;
+  color: var(--text1);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+  word-break: keep-all;
+}
+
 .row {
   transition: background 0.12s;
 }
@@ -521,6 +532,24 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .table thead th,
+  .table tbody td {
+    padding: 10px 4px;
+  }
+
+  .table th:last-child {
+    width: 28%;
+  }
+
+  .table td:last-child button {
+    max-width: 100%;
+    min-height: 36px;
+    padding: 5px;
+    line-height: 1.35;
+    white-space: normal;
+    word-break: keep-all;
   }
 
   .workflowBody {

@@ -50,6 +50,11 @@ const CORRECTION_STATUS_LABELS: Record<AdminSubscriptionCorrection['status'], st
   CANCELLED: '취소됨',
 };
 
+const TRIAL_PREVIEW_REASONS = new Set([
+  '기존 시험 이용권은 원래 만료일까지 보정할 수 없습니다.',
+  '만료된 시험 이용권은 새 구독 결제 없이 다시 활성화하거나 연장할 수 없습니다.',
+]);
+
 const PREVIEW_REASON_LABELS: Record<string, string> = {
   'A nonblank operator reason is required.': '운영 사유를 입력해야 합니다.',
   'The operator reason must not exceed 500 characters.': '운영 사유는 500자 이하여야 합니다.',
@@ -222,6 +227,7 @@ function agreementLabel(status: BillingAgreementStatus | null): string {
 
 function previewReason(reason: string | null): string {
   if (!reason) return '서버 검증에서 실행할 수 없는 조정으로 판단했습니다.';
+  if (TRIAL_PREVIEW_REASONS.has(reason)) return reason;
   return PREVIEW_REASON_LABELS[reason] ?? '서버 검증에서 실행할 수 없는 조정으로 판단했습니다.';
 }
 

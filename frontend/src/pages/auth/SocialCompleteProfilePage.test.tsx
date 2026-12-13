@@ -150,7 +150,13 @@ describe('SocialCompleteProfilePage', () => {
     );
   });
 
-  it('submits the business complete-profile payload with companyName and no job', async () => {
+  it('submits the business complete-profile payload with companyName and no job outside B2', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'full');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
     fetchMeMock.mockResolvedValueOnce(buildIncompleteProfile()).mockResolvedValueOnce(
       buildProfile({
         nickname: 'bizcreator',

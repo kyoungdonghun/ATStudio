@@ -116,6 +116,7 @@ class UserSubscriptionServiceTest {
 
             assertThat(result.id()).isEqualTo(100L);
             assertThat(result.status()).isEqualTo("ACTIVE");
+            assertThat(result.pilotGrantProtected()).isFalse();
         }
 
         @Test
@@ -156,6 +157,7 @@ class UserSubscriptionServiceTest {
 
             assertThat(result.getDataList()).hasSize(1);
             assertThat(result.getDataList().get(0).id()).isEqualTo(100L);
+            assertThat(result.getDataList().get(0).pilotGrantProtected()).isNull();
         }
     }
 
@@ -786,6 +788,7 @@ class UserSubscriptionServiceTest {
 
             assertThat(result.id()).isEqualTo(100L);
             assertThat(result.status()).isEqualTo("CANCELLED");
+            assertThat(result.pilotGrantProtected()).isFalse();
         }
 
         @Test

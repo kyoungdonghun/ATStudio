@@ -258,6 +258,29 @@ describe('UserSubscriptionManagePage request fencing', () => {
     ]);
   });
 
+  it('only locks the protected grant and leaves a cancelled unprotected row adjustable', async () => {
+    mocks.fetchSubscriptions.mockResolvedValue(
+      pageOf([
+        subscription(1, 'Protected', { status: 'CANCELLED', pilotGrantProtected: true }),
+        subscription(2, 'Unprotected', { status: 'CANCELLED', pilotGrantProtected: false }),
+        subscription(3, 'Regular'),
+      ]),
+    );
+    render(<UserSubscriptionManagePage />);
+    const [protectedButton, unprotected, regular] = await screen.findAllByRole('button', {
+      name: '구독 이용권 조정',
+    });
+    expect(protectedButton).toBeDisabled();
+    expect(protectedButton).toHaveAccessibleDescription('기존 이용권 만료일까지 조정 불가');
+    fireEvent.click(protectedButton);
+    expect(mocks.fetchOpenCorrection).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(regular).toBeEnabled();
+    expect(unprotected).toBeEnabled();
+    const dialog = await openWorkflow('Unprotected');
+    expect(within(dialog).getByText('Unprotected')).toBeVisible();
+  });
+
   it('ignores the aborted StrictMode success after the current response', async () => {
     const first = deferred<PagedResponse<MySubscription>>();
     const second = deferred<PagedResponse<MySubscription>>();
@@ -591,6 +614,22 @@ describe('UserSubscriptionManagePage request fencing', () => {
       expect(within(workflowDialog).queryByText('Target B')).not.toBeInTheDocument();
     },
   );
+
+  it.each([
+    '기존 시험 이용권은 원래 만료일까지 보정할 수 없습니다.',
+    '만료된 시험 이용권은 새 구독 결제 없이 다시 활성화하거나 연장할 수 없습니다.',
+  ])('explains the pilot grant refusal and blocks the request for %s', async (reason) => {
+    mocks.fetchSubscriptions.mockResolvedValue(page(subscription(1, 'CurrentSubscriber')));
+    mocks.previewCorrection.mockResolvedValue(correctionPreview({ executable: false, reason }));
+    render(<UserSubscriptionManagePage />);
+    expect(await screen.findByText('CurrentSubscriber')).toBeInTheDocument();
+    const dialog = await openWorkflow();
+    enterValidDraft(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: '미리보기' }));
+    expect(await within(dialog).findByText(reason)).toBeVisible();
+    expect(within(dialog).getByRole('button', { name: '요청 생성' })).toBeDisabled();
+    expect(mocks.createCorrection).not.toHaveBeenCalled();
+  });
 
   it('blocks request creation when the preview is not executable', async () => {
     mocks.fetchSubscriptions.mockResolvedValue(page(subscription(1, 'CurrentSubscriber')));

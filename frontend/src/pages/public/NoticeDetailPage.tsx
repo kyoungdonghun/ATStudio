@@ -5,6 +5,7 @@ import { downloadNoticeAttachment, fetchNotice } from '@/api/notices';
 import { createDownloadFallbackFileName, triggerBlobDownload } from '@/api/downloads';
 import { classifyLoadError, getLoadErrorMessageForKind, type LoadErrorKind } from '@/api/loadError';
 import type { Notice, NoticeAttachmentInfo } from '@/types';
+import { useAuthStore } from '@/store/authStore';
 import { formatDate } from '@/utils/format';
 import { parsePositiveDecimalRouteID } from '@/utils/routeId';
 import styles from './NoticeDetailPage.module.css';
@@ -24,6 +25,7 @@ interface DownloadOperation {
 }
 
 export default function NoticeDetailPage() {
+  const canManage = useAuthStore((state) => state.role === 'ADMIN' && !!state.accessToken);
   const { noticeId } = useParams<{ noticeId: string }>();
   const parsedNoticeID = parsePositiveDecimalRouteID(noticeId);
   const currentTargetRef = useRef(parsedNoticeID);
@@ -72,6 +74,10 @@ export default function NoticeDetailPage() {
           !controller.signal.aborted &&
           currentTargetRef.current === parsedNoticeID
         ) {
+          if (result.id !== parsedNoticeID) {
+            setLoadError('unknown');
+            return;
+          }
           setNotice(result);
         }
       })
@@ -222,6 +228,11 @@ export default function NoticeDetailPage() {
           <span>{formatDate(notice.createdAt)}</span>
           <span className={styles.metaDivider}>{'|'}</span>
           <span>{`조회 ${notice.viewCount.toLocaleString()}`}</span>
+          {canManage && notice.id === parsedNoticeID && (
+            <Link className={styles.manageLink} to={`/admin/notices/${notice.id}/edit`}>
+              공지 수정·삭제
+            </Link>
+          )}
         </div>
       </header>
 

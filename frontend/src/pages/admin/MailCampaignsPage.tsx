@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { isB2TestMode } from '@/config/appMode';
 import {
@@ -7,12 +7,12 @@ import {
   previewCampaign,
   publishCampaign,
   readCampaignAudit,
-  type RecipientAudit,
   type Audience,
   type Campaign,
   type Draft,
   type Kind,
 } from '@/api/mailCampaigns';
+import { fetchAdminSubscriptionPlans, type SubscriptionPlan } from '@/api/subscriptions';
 import styles from './NoticeCreatePage.module.css';
 
 const kinds: Record<Kind, string> = {
@@ -42,38 +42,80 @@ const labels = {
   options: '회원 선택·해지·문의 방법',
 };
 
-function DeliveryAudit({ id }: { id: number }) {
-  const [status, setStatus] = useState('');
-  const [page, setPage] = useState(0);
-  const [rows, setRows] = useState<RecipientAudit[]>([]);
-  const [message, setMessage] = useState('');
+function useMailPage<T>(load: (page: number, signal: AbortSignal) => Promise<T[]>) {
+  const [query, setQuery] = useState({ page: 0 });
+  const [result, setResult] = useState<{ query: typeof query; rows: T[] | null }>();
+
   useEffect(() => {
-    if (!status) return;
     const request = new AbortController();
-    readCampaignAudit(id, status, page, request.signal)
-      .then((items) => {
-        if (request.signal.aborted) return;
-        setRows(items);
-        setMessage(items.length ? '' : '해당 발송 기록이 없습니다.');
+    load(query.page, request.signal)
+      .then((rows) => {
+        if (!request.signal.aborted) setResult({ query, rows });
       })
       .catch(() => {
-        if (!request.signal.aborted) setMessage('발송 기록을 불러오지 못했습니다.');
+        if (!request.signal.aborted) setResult({ query, rows: null });
       });
     return () => request.abort();
-  }, [id, status, page]);
+  }, [load, query]);
+
+  // A retry for the same page also gets a fresh owner. Never display the prior result.
+  return {
+    rows: result?.query === query ? result.rows : undefined,
+    page: query.page,
+    go: (page: number) => setQuery({ page }),
+  };
+}
+
+function DeliveryRows({ id, status }: { id: number; status: string }) {
+  const load = useCallback(
+    (page: number, signal: AbortSignal) => readCampaignAudit(id, status, page, signal),
+    [id, status],
+  );
+  const { page, rows, go } = useMailPage(load);
+  if (rows === undefined) return <p role="status">발송 기록을 불러오는 중입니다.</p>;
+  if (rows === null) {
+    return (
+      <div role="alert">
+        <p>발송 기록을 불러오지 못했습니다.</p>
+        <button type="button" onClick={() => go(page)}>
+          {page + 1}쪽 다시 조회
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <p role="status">{rows.length ? `${page + 1}쪽` : '해당 발송 기록이 없습니다.'}</p>
+      <ul>
+        {rows.map((r) => (
+          <li key={r.attemptId}>
+            발송 #{r.attemptId} · 회원 #{r.memberId} · {outcomes[r.status]} ·{' '}
+            {r.updatedAt.replace('T', ' ')} (한국시간)
+          </li>
+        ))}
+      </ul>
+      {page > 0 && (
+        <button type="button" onClick={() => go(page - 1)}>
+          이전 기록
+        </button>
+      )}
+      {rows.length === 30 && (
+        <button type="button" onClick={() => go(page + 1)}>
+          다음 기록
+        </button>
+      )}
+    </>
+  );
+}
+
+function DeliveryAudit({ id }: { id: number }) {
+  const [status, setStatus] = useState('');
   return (
     <section aria-label="개별 발송 기록">
       <label>
         개별 발송 기록{' '}
-        <select
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value);
-            setPage(0);
-            setRows([]);
-            setMessage('');
-          }}
-        >
+        <select value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">상태 선택</option>
           {Object.entries(outcomes).map(([key, name]) => (
             <option key={key} value={key}>
@@ -82,63 +124,98 @@ function DeliveryAudit({ id }: { id: number }) {
           ))}
         </select>
       </label>
-      {status && (
-        <>
-          <ul>
-            {rows.map((r) => (
-              <li key={r.attemptId}>
-                발송 #{r.attemptId} · 회원 #{r.memberId} · {outcomes[r.status]} ·{' '}
-                {r.updatedAt.replace('T', ' ')} (한국시간)
-              </li>
-            ))}
-          </ul>
-          {page > 0 && (
-            <button type="button" onClick={() => setPage(page - 1)}>
-              이전 기록
-            </button>
-          )}
-          {rows.length === 30 && (
-            <button type="button" onClick={() => setPage(page + 1)}>
-              다음 기록
-            </button>
-          )}
-          {message && <p role="status">{message}</p>}
-        </>
-      )}
+      {status && <DeliveryRows key={status} id={id} status={status} />}
     </section>
   );
+}
+
+function planLabel(plan: SubscriptionPlan) {
+  const audience = plan.userType === 'BUSINESS' ? '기업' : '개인';
+  return `${plan.name} · ${audience} · #${plan.id}${plan.isActive ? '' : ' (비활성)'}`;
+}
+
+type CampaignAction =
+  | { type: 'create'; target: Draft }
+  | { type: 'preview' | 'publish'; target: Campaign };
+
+function matchesRequest({ type, target }: CampaignAction, result: Campaign) {
+  if (
+    !Number.isSafeInteger(result.id) ||
+    result.id <= 0 ||
+    typeof result.details !== 'string' ||
+    !result.details.trim() ||
+    target.kind !== result.kind ||
+    target.revision !== result.revision ||
+    target.title !== result.title ||
+    target.audience !== result.audience ||
+    target.planId !== result.planId ||
+    target.sendOn !== result.sendOn ||
+    target.effectiveOn !== result.effectiveOn
+  ) {
+    return false;
+  }
+  if (type === 'create') return result.state === 'DRAFT';
+  if (target.id !== result.id || target.details !== result.details) return false;
+  // Another operator can publish a draft between the list and the preview.
+  if (type === 'publish' || target.state === 'PUBLISHED') return result.state === 'PUBLISHED';
+  return result.state === 'DRAFT' || result.state === 'PUBLISHED';
 }
 
 export default function MailCampaignsPage() {
   const trial = isB2TestMode();
   const [kind, setKind] = useState<Kind>('TERMS');
   const [audience, setAudience] = useState<Audience>('MEMBERS');
-  const [list, setList] = useState<Campaign[]>([]);
+  const { rows: list, page, go } = useMailPage(listCampaigns);
   const [selected, setSelected] = useState<Campaign | null>(null);
-  const [page, setPage] = useState(0);
-  const [refresh, setRefresh] = useState(0);
+  const [plans, setPlans] = useState<SubscriptionPlan[] | null>(null);
+  const [planError, setPlanError] = useState(false);
+  const [planRetry, setPlanRetry] = useState(0);
+  const needsPlans = audience === 'PLAN' || selected?.audience === 'PLAN';
+  const selectedPlan = plans?.find((plan) => plan.id === selected?.planId);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const pending = useRef(false);
 
   useEffect(() => {
+    if (!needsPlans || plans) return;
     const controller = new AbortController();
-    listCampaigns(page, controller.signal)
-      .then(setList)
+    setPlanError(false);
+    fetchAdminSubscriptionPlans(controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setPlans(result);
+      })
       .catch(() => {
-        if (!controller.signal.aborted) setMessage('목록을 불러오지 못했습니다.');
+        if (!controller.signal.aborted) setPlanError(true);
       });
     return () => controller.abort();
-  }, [page, refresh]);
+  }, [needsPlans, plans, planRetry]);
 
-  async function action(work: () => Promise<Campaign>) {
+  function showPage(next: number) {
+    if (pending.current) return;
+    setSelected(null);
+    setMessage('');
+    go(next);
+  }
+
+  async function action(request: CampaignAction) {
     if (pending.current) return;
     pending.current = true;
+    setSelected(null);
     setBusy(true);
     setMessage('');
     try {
-      setSelected(await work());
-      setRefresh((value) => value + 1);
+      const { type, target } = request;
+      const result = await (type === 'create'
+        ? createCampaign(target)
+        : type === 'preview'
+          ? previewCampaign(target.id)
+          : publishCampaign(target.id));
+      if (!matchesRequest(request, result)) {
+        setMessage('선택한 캠페인과 조회 결과가 달라 작업을 중단했습니다.');
+        return;
+      }
+      setSelected(result);
+      if (type === 'preview' && target.state !== result.state) go(page);
     } catch (error) {
       const failure = error as { response?: { data?: { message?: string } } };
       setMessage(
@@ -146,6 +223,8 @@ export default function MailCampaignsPage() {
           '처리 결과를 확인하지 못했습니다. 목록에서 현재 상태를 확인해 주세요.',
       );
     } finally {
+      // Reconcile uncertain writes by reading the list, never by replaying the action.
+      if (request.type !== 'preview') go(page);
       pending.current = false;
       setBusy(false);
     }
@@ -155,10 +234,16 @@ export default function MailCampaignsPage() {
     if (trial && kind === 'MARKETING') return;
     const values = new FormData(event.currentTarget);
     const field = (name: string) => String(values.get(name) ?? '').trim();
+    const planId = audience === 'PLAN' ? Number(field('planId')) : null;
+    if (audience === 'PLAN' && !plans?.some((plan) => plan.id === planId)) {
+      setSelected(null);
+      setMessage('대상 상품을 선택해 주세요.');
+      return;
+    }
     const draft: Draft = {
       kind,
       audience,
-      planId: audience === 'PLAN' ? Number(field('planId')) : null,
+      planId,
       title: field('title'),
       revision: field('revision'),
       reason: field('reason'),
@@ -168,7 +253,7 @@ export default function MailCampaignsPage() {
       sendOn: field('sendOn'),
       effectiveOn: field('effectiveOn'),
     };
-    void action(() => createCampaign(draft));
+    void action({ type: 'create', target: draft });
   }
 
   return (
@@ -210,8 +295,18 @@ export default function MailCampaignsPage() {
           </select>
         </label>
         {audience === 'PLAN' && (
-          <label>
-            상품 번호 <input type="number" min="1" name="planId" required />
+          <label className={styles.formGroup}>
+            대상 상품
+            <select className={styles.formInput} name="planId" required disabled={!plans?.length}>
+              <option value="">
+                {plans ? (plans.length ? '상품 선택' : '등록된 상품 없음') : '상품 확인 필요'}
+              </option>
+              {plans?.map((plan) => (
+                <option key={plan.id} value={plan.id}>
+                  {planLabel(plan)}
+                </option>
+              ))}
+            </select>
           </label>
         )}
         {Object.entries(labels)
@@ -243,44 +338,54 @@ export default function MailCampaignsPage() {
         {kind === 'MARKETING' && (
           <p>발송 직전 유효한 광고 이메일 수신 동의가 있는 회원에게만 발송합니다.</p>
         )}
-        <button type="submit" disabled={busy}>
+        <button type="submit" disabled={busy || (audience === 'PLAN' && !plans?.length)}>
           초안 저장 및 대상 확인
         </button>
       </form>
 
       <h2>캠페인 목록</h2>
-      <button type="button" onClick={() => setRefresh((value) => value + 1)}>
+      <button type="button" disabled={busy} onClick={() => showPage(page)}>
         목록 새로고침
       </button>
+      {list === null && <p role="alert">목록을 불러오지 못했습니다. 목록을 새로고침해 주세요.</p>}
       <ul>
-        {list.map((item) => (
+        {list?.map((item) => (
           <li key={item.id}>
             <button
               type="button"
               disabled={busy}
-              onClick={() => action(() => previewCampaign(item.id))}
+              onClick={() => action({ type: 'preview', target: item })}
             >
               {item.title} · {item.revision} · {item.state === 'DRAFT' ? '초안' : '승인됨'}
             </button>
           </li>
         ))}
       </ul>
-      {page > 0 && (
-        <button type="button" onClick={() => setPage(page - 1)}>
+      {list && page > 0 && (
+        <button type="button" disabled={busy} onClick={() => showPage(page - 1)}>
           이전
         </button>
       )}
-      {list.length === 20 && (
-        <button type="button" onClick={() => setPage(page + 1)}>
+      {list?.length === 20 && (
+        <button type="button" disabled={busy} onClick={() => showPage(page + 1)}>
           다음
         </button>
+      )}
+      {needsPlans && planError && (
+        <div role="alert">
+          상품 목록을 불러오지 못했습니다.
+          <button type="button" onClick={() => setPlanRetry((current) => current + 1)}>
+            상품 다시 조회
+          </button>
+        </div>
       )}
       {selected && (
         <section aria-label="캠페인 검토">
           <h2>{selected.title}</h2>
           <p>
             {kinds[selected.kind]} · {selected.revision} · {audiences[selected.audience]}{' '}
-            {selected.planId ?? ''}
+            {selected.audience === 'PLAN' &&
+              (selectedPlan ? planLabel(selectedPlan) : '상품을 확인할 수 없습니다.')}
           </p>
           <p>발송 시작일 {selected.sendOn}</p>
           <p style={{ whiteSpace: 'pre-wrap' }}>{selected.details}</p>
@@ -291,8 +396,8 @@ export default function MailCampaignsPage() {
               <p>현재 예상 수신자 {selected.eligibleNow}명</p>
               <button
                 type="button"
-                disabled={busy}
-                onClick={() => action(() => publishCampaign(selected.id))}
+                disabled={busy || (selected.audience === 'PLAN' && !selectedPlan)}
+                onClick={() => action({ type: 'publish', target: selected })}
               >
                 {selected.kind === 'MARKETING'
                   ? '광고 내용 승인 및 발송 예약'

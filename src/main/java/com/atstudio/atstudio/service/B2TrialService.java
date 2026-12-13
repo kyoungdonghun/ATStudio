@@ -7,6 +7,7 @@ import com.atstudio.atstudio.config.ConsentPolicyProperties;
 import com.atstudio.atstudio.dto.user.TrialConsentRequest;
 import com.atstudio.atstudio.entity.User;
 import com.atstudio.atstudio.entity.UserConsent;
+import com.atstudio.atstudio.entity.enums.SubscriptionStatus;
 import com.atstudio.atstudio.entity.enums.UserConsentType;
 import com.atstudio.atstudio.entity.enums.UserRole;
 import com.atstudio.atstudio.repository.UserConsentRepository;
@@ -14,6 +15,7 @@ import com.atstudio.atstudio.service.campaign.MarketingPreferenceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -22,6 +24,10 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /** Marker-only trial. No inference from email, ID ranges or ordinary subscription status. */
@@ -194,12 +200,45 @@ public class B2TrialService {
             throw new BusinessException(BUSINESS_ERROR.TRIAL_GRANT_PROTECTED);
     }
 
+    private static final String PILOT_GRANTS = """
+            from b2_trial_members m
+            join user_subscriptions s on s.id=m.pilot_grant_id and s.user_id=m.user_id
+            where m.source='PILOT'
+            """;
+
+    /** Match only the original owner's grant. Use its recorded end even if a correction changed the row. */
+    Set<Long> protectedPilotGrantIds(List<Long> grantIds) {
+        if (!B2TestRelease.packaged() || grantIds.isEmpty()) return Set.of();
+        return Set.copyOf(new NamedParameterJdbcTemplate(jdbc).queryForList(
+                "select m.pilot_grant_id " + PILOT_GRANTS + " and m.pilot_expires_at>=:today and m.pilot_grant_id in (:ids)",
+                Map.of("today", today(), "ids", grantIds), Long.class));
+    }
+
+    /** An expired grant may be marked EXPIRED. Both ACTIVE and CANCELLED can confer access. */
+    Optional<BUSINESS_ERROR> correctionRestriction(Long grantId, SubscriptionStatus targetStatus) {
+        if (!B2TestRelease.packaged()) return Optional.empty();
+        record PilotGrant(long owner, LocalDate end) {}
+        PilotGrant grant = jdbc.query("select m.user_id, m.pilot_expires_at " + PILOT_GRANTS + " and m.pilot_grant_id=?",
+                rs -> rs.next() ? new PilotGrant(rs.getLong(1), rs.getObject(2, LocalDate.class)) : null, grantId);
+        if (grant == null) return Optional.empty();
+        LocalDate today = today();
+        if (!today.isAfter(grant.end())) return Optional.of(BUSINESS_ERROR.TRIAL_GRANT_PROTECTED);
+        if (targetStatus != SubscriptionStatus.EXPIRED && !hasLaterSubscription(grant.owner(), grant.end(), today))
+            return Optional.of(BUSINESS_ERROR.TRIAL_SUBSCRIPTION_REQUIRED);
+        return Optional.empty();
+    }
+
     /** Check provenance before counting or issuing either download, including a UUID replay. */
     void requireDownload(Long id, LocalDate today) {
-        if (!B2TestRelease.packaged()) return;
+        requireDownloadAndCheckPilotProtection(id, today);
+    }
+
+    /** Reject invalid provenance. A true result identifies a protected original grant. */
+    boolean requireDownloadAndCheckPilotProtection(Long id, LocalDate today) {
+        if (!B2TestRelease.packaged()) return false;
         Member m = member(id);
         requireCurrent(access(m));
-        if (!"PILOT".equals(m.source)) return;
+        if (!"PILOT".equals(m.source)) return false;
         if (!today.isAfter(m.originalEnd)) {
             if (jdbc.queryForObject("""
                     select count(*) from b2_trial_members m
@@ -213,18 +252,23 @@ public class B2TrialService {
                     and not exists(select 1 from subscription_payments x where x.user_id=m.user_id)
                     and not exists(select 1 from billing_agreements a where a.user_id=m.user_id)
                     """, Long.class, id, today) != 1) throw new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION);
-        } else {
-            // The standard subscription engine reuses its single per-user row. A later
-            // subscription must have its own completed initial order and payment.
-            if (jdbc.queryForObject("""
-                    select count(*) from user_subscriptions s
-                    where s.user_id=? and s.started_at>? and s.started_at<=?
-                    and exists(select 1 from subscription_payments p
-                    join payment_orders o on o.id=p.payment_order_id and o.user_id=p.user_id
-                    where p.user_subscription_id=s.id and p.user_id=s.user_id
-                    and p.payment_status='DONE' and o.status='DONE' and o.purpose='SUBSCRIBE')
-                    """, Long.class, id, m.originalEnd, today) != 1)
-                throw new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION);
+            return true;
         }
+        if (!hasLaterSubscription(id, m.originalEnd, today))
+            throw new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION);
+        return false;
+    }
+
+    // The standard subscription engine reuses its single per-user row. A later
+    // subscription must have its own completed initial order and payment.
+    private boolean hasLaterSubscription(Long owner, LocalDate originalEnd, LocalDate today) {
+        return jdbc.queryForObject("""
+                select count(*) from user_subscriptions s
+                where s.user_id=? and s.started_at>? and s.started_at<=?
+                and exists(select 1 from subscription_payments p
+                join payment_orders o on o.id=p.payment_order_id and o.user_id=p.user_id
+                where p.user_subscription_id=s.id and p.user_id=s.user_id
+                and p.payment_status='DONE' and o.status='DONE' and o.purpose='SUBSCRIBE')
+                """, Long.class, owner, originalEnd, today) == 1;
     }
 }

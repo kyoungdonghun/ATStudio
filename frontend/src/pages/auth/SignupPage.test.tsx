@@ -1,3 +1,4 @@
+import { acceptRequiredSignupTerms, trialSignupPolicies } from '@/test/signupFixture';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -80,7 +81,9 @@ describe('SignupPage', () => {
     authState.isAuthenticated = () => false;
     usePublicCapabilitiesMock.mockReset();
     usePublicCapabilitiesMock.mockReturnValue({
-      capabilities: buildCapabilities(),
+      capabilities: buildCapabilities(
+        import.meta.env.VITE_APP_MODE === 'b2-test' ? { signupPolicies: trialSignupPolicies } : {},
+      ),
       loading: false,
       error: '',
     });
@@ -102,6 +105,11 @@ describe('SignupPage', () => {
     vi.stubEnv('VITE_APP_MODE', 'b2-test');
     onTestFinished(() => {
       vi.unstubAllEnvs();
+    });
+    usePublicCapabilitiesMock.mockReturnValue({
+      capabilities: buildCapabilities(),
+      loading: false,
+      error: '',
     });
     renderPage();
     expect(
@@ -249,7 +257,13 @@ describe('SignupPage', () => {
 
     renderPage();
 
-    expect(screen.getByText('AT.M에 가입하고 음악을 시작하세요')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        import.meta.env.VITE_APP_MODE === 'b2-test'
+          ? /탈퇴와 가오픈 종료 중/
+          : 'AT.M에 가입하고 음악을 시작하세요',
+      ),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(
         '현재 이 환경에서는 이메일 인증 메일이 비활성화되어 있습니다. 가입 전에 운영자에게 메일 설정을 요청해주세요.',
@@ -291,6 +305,9 @@ describe('SignupPage', () => {
   it('shows local mail guidance instead of the old auto-skip claim', () => {
     usePublicCapabilitiesMock.mockReturnValue({
       capabilities: buildCapabilities({
+        ...(import.meta.env.VITE_APP_MODE === 'b2-test'
+          ? { signupPolicies: trialSignupPolicies }
+          : {}),
         emailVerification: {
           enabled: true,
           deliveryMode: 'LOCAL_SMTP',
@@ -350,8 +367,7 @@ describe('SignupPage', () => {
       target: { value: '010-1234-5678' },
     });
     fireEvent.change(screen.getByLabelText('직업'), { target: { value: 'EDITOR' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: '이용약관 동의 (필수)' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: '개인정보 처리방침 동의 (필수)' }));
+    acceptRequiredSignupTerms();
     fireEvent.click(screen.getByRole('button', { name: '가입하기' }));
 
     await waitFor(() => {
@@ -374,11 +390,15 @@ describe('SignupPage', () => {
     });
 
     renderPage();
+    const trial = import.meta.env.VITE_APP_MODE === 'b2-test';
+    if (trial) fireEvent.click(screen.getByRole('checkbox', { name: '만 14세 이상입니다 (필수)' }));
     fireEvent.click(screen.getByText('이용약관 원문 (v1)'));
     expect(screen.getByText(policies.terms.text)).toBeVisible();
 
     const terms = screen.getByRole('checkbox', { name: '이용약관 동의 (필수)' });
-    const privacy = screen.getByRole('checkbox', { name: '개인정보 처리방침 동의 (필수)' });
+    const privacy = screen.getByRole('checkbox', {
+      name: trial ? '개인정보 수집·이용 동의 (필수)' : '개인정보 처리방침 동의 (필수)',
+    });
     const marketing = screen.getByRole('checkbox', { name: '마케팅 정보 수신 동의 (선택)' });
     expect(terms).toBeRequired();
     expect(privacy).toBeRequired();
@@ -401,7 +421,11 @@ describe('SignupPage', () => {
 
     fireEvent.click(terms);
     fireEvent.click(screen.getByRole('button', { name: '가입하기' }));
-    expect(screen.getByText('개인정보 처리방침에 동의해주세요.')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        trial ? '개인정보 수집·이용에 동의해 주세요.' : '개인정보 처리방침에 동의해주세요.',
+      ),
+    ).toBeInTheDocument();
     expect(register).not.toHaveBeenCalled();
 
     fireEvent.click(privacy);
@@ -418,6 +442,7 @@ describe('SignupPage', () => {
         job: 'EDITOR',
         companyName: undefined,
         userType: 'INDIVIDUAL',
+        ...(trial ? { ageConfirmed: true } : {}),
         termsVersion: policies.terms.version,
         privacyVersion: policies.privacy.version,
         marketingVersion: policies.marketing.version,
@@ -441,8 +466,7 @@ describe('SignupPage', () => {
       target: { value: '010-1234-5678' },
     });
     fireEvent.change(screen.getByLabelText('직업'), { target: { value: 'EDITOR' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: '이용약관 동의 (필수)' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: '개인정보 처리방침 동의 (필수)' }));
+    acceptRequiredSignupTerms();
     fireEvent.click(screen.getByRole('button', { name: '가입하기' }));
 
     await waitFor(() => {

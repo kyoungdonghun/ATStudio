@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, expect, it, vi } from 'vitest';
 import client from '@/api/client';
 import Header from '@/layouts/Header';
 import TrackDetailPage from '@/pages/public/TrackDetailPage';
@@ -12,7 +12,13 @@ import { useLikeStore } from '@/store/likeStore';
 import { loadPlayHistory, usePlayerStore } from '@/store/playerStore';
 import type { User } from '@/types';
 
-vi.mock('@/config/pilotMode', () => ({ isPilotMode: true }));
+// This fixture exercises the B1 pilot, including its private in-memory history.
+vi.hoisted(() => {
+  vi.stubEnv('VITE_APP_MODE', 'pilot');
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
 
 const adapter = client.defaults.adapter;
 afterEach(() => {

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { triggerBlobDownload } from '@/api/downloads';
 import CompanyCertManagePage from '@/pages/admin/CompanyCertManagePage';
 import type { CompanyCertification } from '@/types';
 
@@ -8,6 +9,11 @@ const fetchCompanyCerts = vi.fn();
 const fetchCompanyCert = vi.fn();
 const processCompanyCert = vi.fn();
 const downloadCompanyCertDocument = vi.fn();
+
+vi.mock('@/api/downloads', () => ({
+  createDownloadFallbackFileName: () => 'mock.pdf',
+  triggerBlobDownload: vi.fn(),
+}));
 
 vi.mock('@/api/admin', () => ({
   fetchCompanyCerts: (...args: unknown[]) => fetchCompanyCerts(...args),
@@ -67,6 +73,7 @@ describe('CompanyCertManagePage review validation', () => {
     fetchCompanyCert.mockReset();
     processCompanyCert.mockReset();
     downloadCompanyCertDocument.mockReset();
+    vi.mocked(triggerBlobDownload).mockReset();
     fetchCompanyCerts.mockResolvedValue({
       dataList: [
         {
@@ -89,6 +96,69 @@ describe('CompanyCertManagePage review validation', () => {
       approvedAt: null,
     });
   });
+
+  it('rejects a mismatched certification before showing documents or review actions', async () => {
+    fetchCompanyCert.mockResolvedValueOnce({ ...detail, id: 2, userNickname: '다른 신청자' });
+    render(<CompanyCertManagePage />);
+    fireEvent.click(await screen.findByRole('button', { name: '상세' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '기업 인증 상세' }));
+    expect(dialog.queryByText('다른 신청자')).toBeNull();
+    expect(dialog.queryByRole('button', { name: /승인|반려|보완 요청|다운로드/ })).toBeNull();
+    fireEvent.click(await dialog.findByRole('button', { name: '다시 시도' }));
+    expect(await dialog.findByText(detail.userNickname)).toBeVisible();
+    expect(fetchCompanyCert).toHaveBeenNthCalledWith(2, detail.id);
+    expect(processCompanyCert).not.toHaveBeenCalled();
+  });
+
+  it.each(['success', 'failure'])(
+    'retires a closed certification download on late %s while another review is open',
+    async (outcome) => {
+      const other = { ...detail, id: 2, userNickname: '다음 신청자' };
+      const document = {
+        id: 21,
+        originalFilename: 'mock.pdf',
+        contentType: 'application/pdf',
+        sizeBytes: 4,
+        createdAt: detail.createdAt,
+      };
+      const pending = deferred<unknown>();
+      const download = {
+        blob: new Blob(['mock']),
+        fileName: 'mock.pdf',
+        contentType: 'application/pdf',
+      };
+      fetchCompanyCerts.mockResolvedValue({ dataList: [detail, other], pageInfo });
+      fetchCompanyCert
+        .mockResolvedValueOnce({ ...detail, documents: [document] })
+        .mockResolvedValueOnce({ ...other, documents: [{ ...document, id: 22 }] });
+      downloadCompanyCertDocument
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValueOnce(download);
+      render(<CompanyCertManagePage />);
+      const buttons = await screen.findAllByRole('button', { name: '상세' });
+      fireEvent.click(buttons[0]);
+      fireEvent.click(await screen.findByRole('button', { name: '다운로드' }));
+      fireEvent.keyDown(window.document, { key: 'Escape' });
+      fireEvent.click(buttons[1]);
+      const dialog = within(await screen.findByRole('dialog', { name: '기업 인증 상세' }));
+      expect(await dialog.findByText(other.userNickname)).toBeVisible();
+      await act(async () => {
+        if (outcome === 'success') pending.resolve(download);
+        else pending.reject(new Error('late download failure'));
+      });
+      expect(triggerBlobDownload).not.toHaveBeenCalled();
+      expect(dialog.queryByRole('alert')).toBeNull();
+      expect(downloadCompanyCertDocument.mock.calls[0][3]?.aborted).toBe(true);
+      fireEvent.click(dialog.getByRole('button', { name: '다운로드' }));
+      await waitFor(() => expect(triggerBlobDownload).toHaveBeenCalledExactlyOnceWith(download));
+      expect(downloadCompanyCertDocument).toHaveBeenLastCalledWith(
+        2,
+        22,
+        'mock.pdf',
+        expect.any(AbortSignal),
+      );
+    },
+  );
 
   it('requires and trims a reason for REVISION_REQUESTED', async () => {
     const dialog = await openReview('보완 요청');
@@ -353,6 +423,12 @@ describe('CompanyCertManagePage review validation', () => {
         name: '닫기',
       });
       await waitFor(() => expect(settledCloseButton).toBeEnabled());
+      if (completion === 'failure') {
+        expect(within(settledDetailDialog).getByRole('alert')).toHaveTextContent(
+          '불러오지 못했습니다',
+        );
+        expect(within(settledDetailDialog).queryByRole('button', { name: '승인' })).toBeNull();
+      }
       fireEvent.click(settledCloseButton);
       expect(screen.queryByRole('dialog', { name: '기업 인증 상세' })).not.toBeInTheDocument();
       expect(

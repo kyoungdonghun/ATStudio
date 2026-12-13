@@ -9,6 +9,7 @@ import {
   type AdminUserListItem,
 } from '@/api/admin';
 import { classifyLoadError, getApiErrorCode } from '@/api/loadError';
+import { isB2TestMode } from '@/config/appMode';
 import { useAuthStore } from '@/store/authStore';
 import type { PageInfo } from '@/types';
 import { formatDate } from '@/utils/format';
@@ -24,6 +25,7 @@ const ROLE_SYNC_FAILURE_MESSAGE =
   'Your current role could not be refreshed. Reload the page before making another change.';
 
 const ROLE_CHANGE_ERROR_MESSAGES: Record<string, string> = {
+  RESOURCE_NOT_ACCESS: '이 계정의 권한을 변경할 수 없습니다.',
   SELF_ADMIN_DEMOTION_FORBIDDEN: SELF_DEMOTION_MESSAGE,
   LAST_ADMIN_REQUIRED: 'At least one active administrator must remain.',
   ADMIN_ROLE_REQUIRED:
@@ -39,6 +41,7 @@ function roleChangeErrorMessage(error: unknown): string {
 }
 
 export default function UserManagePage() {
+  const trial = isB2TestMode();
   const [users, setUsers] = useState<AdminUserListItem[]>([]);
   const [pageInfo, setPageInfo] = useState<PageInfo | null>(null);
   const [page, setPage] = useState(1);
@@ -150,7 +153,7 @@ export default function UserManagePage() {
   };
 
   const handleRoleChange = (user: AdminUserListItem, newRole: AdminAssignableRole) => {
-    if (newRole === user.role) return;
+    if (trial || newRole === user.role) return;
     if (user.id === currentUserID && user.role === 'ADMIN' && newRole === 'USER') {
       setRoleFeedback({
         userID: user.id,
@@ -210,7 +213,7 @@ export default function UserManagePage() {
   };
 
   const confirmRoleChange = async () => {
-    if (!roleTarget || roleMutationPendingRef.current) return;
+    if (trial || !roleTarget || roleMutationPendingRef.current) return;
     const operation = roleTarget;
     const normalizedReason = roleReason.trim();
     if (!normalizedReason) {
@@ -288,6 +291,12 @@ export default function UserManagePage() {
     <div className={styles.page}>
       <h1 className={styles.title}>User Management</h1>
 
+      {trial && (
+        <p id="trial-role-notice" className={styles.roleHint}>
+          가오픈 기간에는 관리자와 회원의 권한을 변경할 수 없습니다.
+        </p>
+      )}
+
       {/* Search */}
       <div className={styles.searchBar}>
         <input
@@ -351,9 +360,15 @@ export default function UserManagePage() {
                       <select
                         className={styles.roleSelect}
                         value={u.role}
-                        disabled={isCurrentAdmin}
+                        disabled={trial || isCurrentAdmin}
                         aria-label={`Change role for ${u.nickname}`}
-                        aria-describedby={isCurrentAdmin ? roleControlHintID : undefined}
+                        aria-describedby={
+                          trial
+                            ? 'trial-role-notice'
+                            : isCurrentAdmin
+                              ? roleControlHintID
+                              : undefined
+                        }
                         onChange={(e) => handleRoleChange(u, e.target.value as AdminAssignableRole)}
                       >
                         {ROLES.map((r) => (
@@ -362,7 +377,7 @@ export default function UserManagePage() {
                           </option>
                         ))}
                       </select>
-                      {isCurrentAdmin && (
+                      {!trial && isCurrentAdmin && (
                         <span className={styles.roleHint} id={roleControlHintID}>
                           Your own administrator role cannot be changed here.
                         </span>

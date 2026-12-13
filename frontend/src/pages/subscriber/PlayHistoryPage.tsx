@@ -1,13 +1,9 @@
 /** Screen E-1: Play history with bulk delete (SR-89: localStorage-based) */
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { usePlayHistory } from '@/hooks/usePlayHistory';
+import HistoryNotice from '@/components/player/HistoryNotice';
 import { Link } from 'react-router-dom';
-import {
-  loadPlayHistory,
-  hydratePlayHistory,
-  removePlayHistoryEntry,
-  clearPlayHistory,
-  type LocalPlayEntry,
-} from '@/store/playerStore';
+import { removePlayHistoryEntry, clearPlayHistory } from '@/store/playerStore';
 import { toUploadUrl } from '@/api/client';
 import { formatDateTime } from '@/utils/format';
 import Pagination from '@/components/ui/Pagination';
@@ -30,20 +26,15 @@ function buildPageInfo(total: number, page: number): PageInfo {
 }
 
 export default function PlayHistoryPage() {
-  const [allItems, setAllItems] = useState<LocalPlayEntry[]>([]);
+  const { entries: allItems, setEntries: setAllItems, status, retry } = usePlayHistory();
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
+  // The overlaid player can delete entries or validate a newer catalog.
   useEffect(() => {
-    setAllItems(loadPlayHistory());
-    let active = true;
-    void hydratePlayHistory().then((entries) => {
-      if (active) setAllItems(entries);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+    setPage((current) => Math.min(current, Math.max(1, Math.ceil(allItems.length / PAGE_SIZE))));
+    setSelected((current) => (current.size ? new Set() : current));
+  }, [allItems]);
 
   const pageInfo = buildPageInfo(allItems.length, page);
   const startIdx = (page - 1) * PAGE_SIZE;
@@ -69,13 +60,7 @@ export default function PlayHistoryPage() {
   function handleDelete() {
     if (selected.size === 0) return;
     selected.forEach((trackId) => removePlayHistoryEntry(trackId));
-    const updated = loadPlayHistory();
-    setAllItems(updated);
-    setSelected(new Set());
-    // Go back a page if current page is now empty
-    const newTotal = updated.length;
-    const maxPage = Math.max(1, Math.ceil(newTotal / PAGE_SIZE));
-    if (page > maxPage) setPage(maxPage);
+    setAllItems(allItems.filter((entry) => !selected.has(entry.track.id)));
   }
 
   function handleClearAll() {
@@ -116,7 +101,8 @@ export default function PlayHistoryPage() {
         )}
       </div>
 
-      {allItems.length === 0 ? (
+      <HistoryNotice status={status} retry={retry} />
+      {status !== 'ready' ? null : allItems.length === 0 ? (
         <div className={styles.empty}>
           <p>{'재생 기록이 없습니다.'}</p>
           <Link to="/tracks" className={styles.emptyLink}>

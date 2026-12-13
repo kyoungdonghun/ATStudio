@@ -49,6 +49,8 @@
 .pageHeader {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: space-between;
   margin-bottom: 28px;
 }
@@ -61,6 +63,18 @@
 .sortBar {
   display: flex;
   align-items: center;
+  gap: 12px;
+}
+
+.manageLink {
+  display: inline-block;
+  color: var(--accent);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.cellTitle .manageLink {
+  margin-inline-start: 12px;
 }
 
 .sortSelect {

@@ -346,8 +346,6 @@ public class UserService {
         UserRole previousRole = target.getRole();
         UserRole requestedRole = request.getRole();
         boolean roleChanged = requestedRole != null && requestedRole != previousRole;
-        if (roleChanged && B2TestRelease.packaged() && trial.enrolled(targetUserID))
-            throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS);
         String reasonNote = normalizeOptionalAdminOperationReason(request.getReason());
         boolean demotingActiveAdmin = previousRole == UserRole.ADMIN
                 && requestedRole == UserRole.USER
@@ -379,6 +377,11 @@ public class UserService {
                         target);
             }
             throw new BusinessException(BUSINESS_ERROR.ADMIN_ROLE_REQUIRED);
+        }
+        // B2 administrators and enrolled members have distinct login identities.
+        // Changing the role alone could leave the account unable to sign in.
+        if (roleChanged && B2TestRelease.packaged()) {
+            rejectRoleChange(BUSINESS_ERROR.RESOURCE_NOT_ACCESS, actorUserID, targetUserID, target);
         }
         if (roleChanged && reasonNote == null) {
             rejectRoleChange(

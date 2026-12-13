@@ -6,6 +6,10 @@ import com.atstudio.atstudio.config.B2TestRelease;
 import com.atstudio.atstudio.config.ConsentPolicyProperties;
 import com.atstudio.atstudio.dto.auth.LoginRequest;
 import com.atstudio.atstudio.dto.auth.RefreshRequest;
+import com.atstudio.atstudio.dto.payment.BillingAgreementPrepareRequest;
+import com.atstudio.atstudio.dto.subscription.AdminSubscriptionCorrectionApproveRequest;
+import com.atstudio.atstudio.dto.subscription.AdminSubscriptionCorrectionExecuteRequest;
+import com.atstudio.atstudio.dto.subscription.AdminSubscriptionCorrectionRequest;
 import com.atstudio.atstudio.dto.user.TrialConsentRequest;
 import com.atstudio.atstudio.dto.whitelist.AdminWhitelistExportRequest;
 import com.atstudio.atstudio.entity.*;
@@ -30,6 +34,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 import jakarta.servlet.FilterChain;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -69,10 +74,13 @@ class B2TrialConsentIntegrationTest {
     @Autowired PasswordEncoder encoder;
     @Autowired SubscriptionRepository plans;
     @Autowired UserSubscriptionRepository subscriptions;
+    @Autowired UserSubscriptionService mySubscriptions;
+    @Autowired AdminSubscriptionCorrectionService corrections;
     @Autowired TrackRepository tracks;
     @Autowired UtilService util;
     @Autowired DownloadService downloads;
     @Autowired BillingAgreementApplicationService billing;
+    @Autowired BillingAgreementPrepareTransactionService prepare;
     @Autowired ConsentPolicyProperties policies;
     @Autowired MarketingPreferenceService marketing;
     @Autowired AdminWhitelistChannelService adminChannels;
@@ -97,6 +105,263 @@ class B2TrialConsentIntegrationTest {
         registry.add("spring.datasource.password", () -> fields[2]);
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
         registry.add("spring.sql.init.mode", () -> "never");
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void b2KeepsBothAdminAndMemberIdentitiesOnRoleChangeRequests() throws Exception {
+        db.update("update b2_trial_control set closed_at=null where id=1");
+        String password = encoder.encode(TEST_PASSWORD);
+        User actor = users.saveAndFlush(User.builder().nickname("operator").email("operator@example.invalid")
+                .password(password).role(UserRole.ADMIN).isVerified(true).build());
+        User admin = users.saveAndFlush(User.builder().nickname("other").email("other@example.invalid")
+                .password(password).role(UserRole.ADMIN).isVerified(true).build());
+        User member = users.saveAndFlush(User.builder().nickname("member").email("member@example.invalid")
+                .password(password).role(UserRole.USER).isVerified(true).build());
+        var login = new LoginRequest();
+        login.setPassword(TEST_PASSWORD);
+        try (var marker = mockStatic(B2TestRelease.class)) {
+            marker.when(B2TestRelease::packaged).thenReturn(true);
+            trial.register(member);
+            assertThat(trial.enrolled(admin.getId())).isFalse();
+            assertThat(trial.enrolled(member.getId())).isTrue();
+            login.setEmail(actor.getEmail());
+            String bearer = "Bearer " + auth.login(login).accessToken();
+            login.setEmail(admin.getEmail());
+            var refresh = new RefreshRequest();
+            refresh.setRefreshToken(auth.login(login).refreshToken());
+            for (User target : List.of(admin, member)) {
+                String role = target == admin ? "USER" : "ADMIN";
+                api.perform(put("/api/users/{id}", target.getId()).header("Authorization", bearer)
+                                .contentType("application/json").content("""
+                                        {"role":"%s","isVerified":false,"reason":"synthetic role test"}
+                                        """.formatted(role)))
+                        .andExpect(status().isForbidden())
+                        .andExpect(jsonPath("$.errorCode").value("RESOURCE_NOT_ACCESS"));
+            }
+            users.flush();
+            assertThat(admin.getRole()).isEqualTo(UserRole.ADMIN);
+            assertThat(admin.isVerified()).isTrue();
+            assertThat(member.getRole()).isEqualTo(UserRole.USER);
+            assertThat(member.isVerified()).isTrue();
+            assertThat(auth.refresh(refresh)).isNotNull();
+            assertThat(auth.login(login)).isNotNull();
+            login.setEmail(member.getEmail());
+            assertThat(auth.login(login)).isNotNull();
+            api.perform(put("/api/users/{id}", member.getId()).header("Authorization", bearer)
+                            .contentType("application/json").content("""
+                                    {"role":"USER","isVerified":false}
+                                    """))
+                    .andExpect(status().isOk());
+            assertThat(member.isVerified()).isFalse();
+            // Denials are recorded once per attempt, outside the rejected transaction.
+            var audit = new org.springframework.transaction.support.TransactionTemplate(transactions);
+            audit.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            audit.executeWithoutResult(tx -> {
+                var denials = db.queryForList("""
+                        select target_id from admin_operation_audit_logs
+                        where actor_user_id=? and action='USER_ROLE_CHANGE' and target_type='USER'
+                        and outcome='REJECTED' and reason_code='RESOURCE_NOT_ACCESS'
+                        and reason_note is null and before_state=after_state
+                        """, Long.class, actor.getId());
+                assertThat(denials).containsExactlyInAnyOrder(admin.getId(), member.getId());
+                assertThat(db.queryForObject("""
+                        select count(*) from admin_operation_audit_logs where actor_user_id=? and action='USER_ROLE_CHANGE'
+                        """, Long.class, actor.getId())).isEqualTo(2L);
+            });
+        }
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void protectsOriginalGrantsAtEveryCorrectionStepAndRechecksPreviouslyApprovedRequests() throws Exception {
+        db.update("update b2_trial_control set closed_at=null where id=1");
+        String password = encoder.encode(TEST_PASSWORD);
+        User operator = users.saveAndFlush(User.builder().nickname("corrector").email("corrector@example.invalid")
+                .password(password).role(UserRole.ADMIN).isVerified(true).build());
+        var actor = CustomUserDetails.from(operator);
+        var plan = plans.saveAndFlush(Subscription.builder().name("Fixture").userType(UserType.INDIVIDUAL)
+                .priceMonthly(BigDecimal.TEN).priceYearly(BigDecimal.TEN).downloadPerDay(5).build());
+        LocalDate end = LocalDate.now(PilotAccess.SEOUL).minusDays(1);
+        LocalDate extended = end.plusDays(3);
+        List<UserSubscription> grants = new ArrayList<>();
+        List<AdminSubscriptionCorrectionRequest> changes = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            var user = users.saveAndFlush(User.builder().nickname("recipient" + i)
+                    .email("recipient" + i + "@example.invalid").password(password)
+                    .role(UserRole.USER).isVerified(true).build());
+            var grant = subscriptions.saveAndFlush(UserSubscription.builder().user(user).subscription(plan)
+                    .status(SubscriptionStatus.CANCELLED).billingCycle(BillingCycle.MONTHLY)
+                    .startedAt(end.minusDays(14)).expiresAt(end).build());
+            grants.add(grant);
+            changes.add(new AdminSubscriptionCorrectionRequest(grant.getId(), plan.getId(), BillingCycle.MONTHLY,
+                    SubscriptionStatus.CANCELLED, extended, false, false, "Synthetic date adjustment"));
+        }
+        var approve = new AdminSubscriptionCorrectionApproveRequest("approve");
+        var execute = new AdminSubscriptionCorrectionExecuteRequest("execute");
+        // These two requests predate activation of the B2 policy.
+        Long pending = corrections.requestCorrection(actor, changes.get(1)).getData().id();
+        Long approved = corrections.requestCorrection(actor, changes.get(2)).getData().id();
+        corrections.approveCorrection(approved, actor, approve);
+        try (var marker = mockStatic(B2TestRelease.class)) {
+            marker.when(B2TestRelease::packaged).thenReturn(true);
+            doReturn(end).when(trial).today();
+            for (var grant : grants) {
+                trial.register(grant.getUser());
+                if (grant != grants.get(3)) {
+                    db.update("""
+                            update b2_trial_members set source='PILOT',pilot_grant_id=?,pilot_plan_id=?,
+                            pilot_started_at=?,pilot_expires_at=?,pilot_quota=5 where user_id=?
+                            """, grant.getId(), plan.getId(), grant.getStartedAt(), end, grant.getUser().getId());
+                }
+            }
+            var login = new LoginRequest();
+            login.setEmail(operator.getEmail());
+            login.setPassword(TEST_PASSWORD);
+            String bearer = "Bearer " + auth.login(login).accessToken();
+            api.perform(get("/api/user-subscriptions?size=100").header("Authorization", bearer))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.dataList[?(@.id == %d)].pilotGrantProtected".formatted(grants.get(0).getId()))
+                            .value(org.hamcrest.Matchers.contains(true)))
+                    .andExpect(jsonPath("$.dataList[?(@.id == %d)].pilotGrantProtected".formatted(grants.get(3).getId()))
+                            .value(org.hamcrest.Matchers.contains(false)));
+            assertThat(corrections.previewCorrection(actor, changes.get(0)).getData().executable()).isFalse();
+            rejected(() -> corrections.requestCorrection(actor, changes.get(0)), BUSINESS_ERROR.TRIAL_GRANT_PROTECTED);
+            rejected(() -> corrections.approveCorrection(pending, actor, approve), BUSINESS_ERROR.TRIAL_GRANT_PROTECTED);
+            rejected(() -> corrections.executeCorrection(approved, actor, execute), BUSINESS_ERROR.TRIAL_GRANT_PROTECTED);
+            assertThat(corrections.getOpenCorrection(actor, grants.get(0).getId())).isEmpty();
+            assertThat(corrections.getCorrection(actor, pending).getData().status())
+                    .isEqualTo(AdminSubscriptionCorrectionStatus.REQUESTED);
+            assertThat(corrections.getCorrection(actor, approved).getData().status())
+                    .isEqualTo(AdminSubscriptionCorrectionStatus.APPROVED);
+            users.flush();
+            for (var grant : grants.subList(0, 3)) {
+                assertThat(grant.getExpiresAt()).isEqualTo(end);
+                trial.requireDownload(grant.getUser().getId(), end);
+            }
+            // Even if a legacy edit shortened the row, protection follows the original end.
+            var shortened = grants.get(0);
+            shortened.adminUpdate(null, null, end.minusDays(1));
+            subscriptions.flush();
+            assertThat(trial.protectedPilotGrantIds(List.of(shortened.getId()))).containsExactly(shortened.getId());
+            assertThat(corrections.previewCorrection(actor, changes.get(0)).getData().executable()).isFalse();
+            rejected(() -> mySubscriptions.getMySubscription(CustomUserDetails.from(shortened.getUser())),
+                    BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION);
+            shortened.adminUpdate(null, null, end);
+            subscriptions.flush();
+            // An ordinary cancelled subscription with the exact same dates is editable.
+            Long regular = corrections.requestCorrection(actor, changes.get(3)).getData().id();
+            corrections.approveCorrection(regular, actor, approve);
+            corrections.executeCorrection(regular, actor, execute);
+            assertThat(grants.get(3).getExpiresAt()).isEqualTo(extended);
+            doReturn(end.plusDays(1)).when(trial).today();
+            assertThat(trial.protectedPilotGrantIds(grants.stream().map(UserSubscription::getId).toList())).isEmpty();
+            var preview = corrections.previewCorrection(actor, changes.get(0)).getData();
+            assertThat(preview.executable()).isFalse();
+            assertThat(preview.reason()).isEqualTo(BUSINESS_ERROR.TRIAL_SUBSCRIPTION_REQUIRED.getClientMessage());
+            rejected(() -> corrections.requestCorrection(actor, changes.get(0)), BUSINESS_ERROR.TRIAL_SUBSCRIPTION_REQUIRED);
+            rejected(() -> corrections.approveCorrection(pending, actor, approve), BUSINESS_ERROR.TRIAL_SUBSCRIPTION_REQUIRED);
+            api.perform(post("/api/admin/user-subscription-corrections/{id}/execute", approved)
+                            .header("Authorization", bearer).contentType("application/json").content("{}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.errorCode").value("TRIAL_SUBSCRIPTION_REQUIRED"))
+                    .andExpect(jsonPath("$.message").value(preview.reason()));
+            assertThat(corrections.getCorrection(actor, pending).getData().status())
+                    .isEqualTo(AdminSubscriptionCorrectionStatus.REQUESTED);
+            assertThat(corrections.getCorrection(actor, approved).getData().status())
+                    .isEqualTo(AdminSubscriptionCorrectionStatus.APPROVED);
+            subscriptions.flush();
+            for (var grant : grants.subList(0, 3)) {
+                assertThat(grant.getExpiresAt()).isEqualTo(end);
+                assertThat(subscriptions.findActiveByUser(grant.getUser(), trial.today())).isEmpty();
+            }
+            // Use the local preparation logic in this rollback transaction. No provider is called.
+            BillingAgreementPrepareTransactionService local = AopTestUtils.getTargetObject(prepare);
+            var request = new BillingAgreementPrepareRequest(plan.getId(), BillingCycle.MONTHLY, PaymentPurpose.SUBSCRIBE);
+            assertThat(local.ensureAgreement(grants.get(2).getUser().getId(), request, trial.today().atStartOfDay()))
+                    .isNotNull();
+            assertThat(db.queryForObject("select count(*) from payment_orders where user_id=?", Long.class,
+                    grants.get(2).getUser().getId())).isZero();
+            var expired = new AdminSubscriptionCorrectionRequest(grants.get(0).getId(), plan.getId(), BillingCycle.MONTHLY,
+                    SubscriptionStatus.EXPIRED, end, false, false, "Close expired fixture");
+            assertThat(corrections.previewCorrection(actor, expired).getData().executable()).isTrue();
+            Long cleanup = corrections.requestCorrection(actor, expired).getData().id();
+            corrections.approveCorrection(cleanup, actor, approve);
+            corrections.executeCorrection(cleanup, actor, execute);
+            assertThat(grants.get(0).getStatus()).isEqualTo(SubscriptionStatus.EXPIRED);
+            // Outside B2 the original workflow remains available, even with the fixture tables present.
+            marker.when(B2TestRelease::packaged).thenReturn(false);
+            corrections.approveCorrection(pending, actor, approve);
+            corrections.executeCorrection(pending, actor, execute);
+            assertThat(grants.get(1).getExpiresAt()).isEqualTo(extended);
+            verifyNoInteractions(mail);
+        }
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void correctionsOnReusedPilotRowRequireTheOwnersNewSubscription() {
+        db.update("update b2_trial_control set closed_at=null where id=1");
+        var operator = users.saveAndFlush(User.builder().nickname("renewOperator").email("renewAdmin@example.invalid")
+                .role(UserRole.ADMIN).isVerified(true).build());
+        var actor = CustomUserDetails.from(operator);
+        var owner = users.saveAndFlush(User.builder().nickname("renewOwner").email("renewOwner@example.invalid")
+                .role(UserRole.USER).isVerified(true).build());
+        var principal = CustomUserDetails.from(owner);
+        var plan = plans.saveAndFlush(Subscription.builder().name("New subscription").userType(UserType.INDIVIDUAL)
+                .priceMonthly(BigDecimal.TEN).priceYearly(BigDecimal.TEN).downloadPerDay(5).build());
+        LocalDate today = LocalDate.now(PilotAccess.SEOUL);
+        LocalDate end = today.minusDays(1);
+        var grant = subscriptions.saveAndFlush(UserSubscription.builder().user(owner).subscription(plan)
+                .status(SubscriptionStatus.CANCELLED).billingCycle(BillingCycle.MONTHLY)
+                .startedAt(end.minusDays(29)).expiresAt(end).build());
+        var change = new AdminSubscriptionCorrectionRequest(grant.getId(), plan.getId(), BillingCycle.MONTHLY,
+                SubscriptionStatus.ACTIVE, today.plusDays(31), false, false, "Test new subscription");
+        try (var marker = mockStatic(B2TestRelease.class)) {
+            marker.when(B2TestRelease::packaged).thenReturn(true);
+            trial.register(owner);
+            db.update("""
+                    update b2_trial_members set source='PILOT',pilot_grant_id=?,pilot_plan_id=?,
+                    pilot_started_at=?,pilot_expires_at=?,pilot_quota=5 where user_id=?
+                    """, grant.getId(), plan.getId(), grant.getStartedAt(), end, owner.getId());
+            doReturn(end).when(trial).today();
+            assertThat(mySubscriptions.getMySubscription(principal).pilotGrantProtected()).isTrue();
+            assertThat(corrections.previewCorrection(actor, change).getData().executable()).isFalse();
+            doReturn(today).when(trial).today();
+            rejected(() -> mySubscriptions.getMySubscription(principal), BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION);
+            assertThat(corrections.previewCorrection(actor, change).getData().executable()).isFalse();
+            marker.when(B2TestRelease::packaged).thenReturn(false);
+            assertThat(corrections.previewCorrection(actor, change).getData().executable()).isTrue();
+            marker.when(B2TestRelease::packaged).thenReturn(true);
+
+            // Model local finalization on the same row, first with no payment, then another owner's order.
+            grant.startNewSubscription(plan, BillingCycle.MONTHLY, today, today.plusDays(30));
+            subscriptions.flush();
+            assertThat(corrections.previewCorrection(actor, change).getData().executable()).isFalse();
+            db.update("""
+                    insert into payment_orders(order_id,user_id,purpose,provider,status,subscription_id,billing_cycle,
+                      amount,expires_at,created_at,updated_at,currency,provider_attempt,confirmed_at,user_subscription_id)
+                    values('post-pilot-fixture',?,'SUBSCRIBE','TOSS','DONE',?,'MONTHLY',10,now(),now(),now(),'KRW',1,now(),?)
+                    """, operator.getId(), plan.getId(), grant.getId());
+            db.update("""
+                    insert into subscription_payments(user_id,user_subscription_id,subscription_id,payment_order_id,
+                      billing_cycle,provider,amount,payment_status,created_at,updated_at)
+                    select ?,?,?,id,'MONTHLY','TOSS',10,'DONE',now(),now() from payment_orders where order_id='post-pilot-fixture'
+                    """, owner.getId(), grant.getId(), plan.getId());
+            rejected(() -> mySubscriptions.getMySubscription(principal), BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION);
+            assertThat(corrections.previewCorrection(actor, change).getData().executable()).isFalse();
+            db.update("update payment_orders set user_id=? where order_id='post-pilot-fixture'", owner.getId());
+            assertThat(mySubscriptions.getMySubscription(principal).pilotGrantProtected()).isFalse();
+            assertThat(mySubscriptions.listAll(1, 100).getDataList()).filteredOn(row -> row.id().equals(grant.getId()))
+                    .singleElement().satisfies(row -> assertThat(row.pilotGrantProtected()).isFalse());
+            assertThat(corrections.previewCorrection(actor, change).getData().executable()).isTrue();
+            Long correction = corrections.requestCorrection(actor, change).getData().id();
+            corrections.approveCorrection(correction, actor, new AdminSubscriptionCorrectionApproveRequest("approve"));
+            corrections.executeCorrection(correction, actor, new AdminSubscriptionCorrectionExecuteRequest("execute"));
+            subscriptions.flush();
+            assertThat(mySubscriptions.getMySubscription(principal).expiresAt()).isEqualTo(change.targetExpiresAt());
+            verifyNoInteractions(mail);
+        }
     }
 
     @Test
@@ -290,6 +555,10 @@ class B2TrialConsentIntegrationTest {
             assertThat(count("user_subscriptions")).isEqualTo(34);
             exerciseChannelDeletion(user,accounts.get(1),admin,principal);
             assertThat(subscriptions.findByUser_Id(id).orElseThrow().getExpiresAt()).isEqualTo(LAST);
+            api.perform(get("/api/user-subscriptions/me").header("Authorization", jwt))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.pilotGrantProtected").value(true))
+                    .andExpect(jsonPath("$.data.expiresAt").value(LAST.toString()));
             assertThat(util.getDownloadCount(principal).remaining()).isEqualTo(4);
             rejected(() -> billing.prepareBillingAgreement(principal, null, null), BUSINESS_ERROR.TRIAL_GRANT_PROTECTED);
             doReturn(new ByteArrayResource(new byte[]{1,2})).when(storage).loadAsResource(eq(StorageRoot.PUBLIC), anyString());
@@ -319,7 +588,7 @@ class B2TrialConsentIntegrationTest {
                             billing_cycle,provider,amount,payment_status,created_at,updated_at)
                         values(?,?,?,1,'MONTHLY','TOSS',1000,'DONE',now(),now())
                         """,id,list.get(0).grantId(),plan.getId());
-                trial.requireDownload(id,trial.today());
+                assertThat(mySubscriptions.getMySubscription(principal).pilotGrantProtected()).isFalse();
                 tx.setRollbackOnly();
             });
             assertThat(count("payment_orders")).isZero();

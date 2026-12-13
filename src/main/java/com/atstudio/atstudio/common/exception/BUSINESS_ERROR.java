@@ -49,6 +49,11 @@ public enum BUSINESS_ERROR {
             "기존 시험 이용권이 만료된 후 새 구독을 신청해 주세요.",
             "The nonrenewing grant cannot be replaced while valid."),
 
+    TRIAL_SUBSCRIPTION_REQUIRED(
+            HttpStatus.CONFLICT,
+            "만료된 시험 이용권은 새 구독 결제 없이 다시 활성화하거나 연장할 수 없습니다.",
+            "An expired pilot grant requires a subsequent paid subscription before restoring access."),
+
     INVALID_ARGUMENT(
             HttpStatus.BAD_REQUEST,
             "입력값이 올바르지 않습니다. 다시 확인해주세요.",

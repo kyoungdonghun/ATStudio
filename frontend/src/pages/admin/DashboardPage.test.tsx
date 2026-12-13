@@ -54,6 +54,8 @@ describe('DashboardPage load states', () => {
     render(<DashboardPage />);
 
     expect(await screen.findByText('No users found.')).toBeInTheDocument();
+    expect(screen.getByText('활성 음원')).toBeVisible();
+    expect(screen.getByText('활성 상태 구독')).toBeVisible();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

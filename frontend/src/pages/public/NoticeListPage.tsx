@@ -4,12 +4,14 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { fetchNotices } from '@/api/notices';
 import { classifyLoadError, getLoadErrorMessage } from '@/api/loadError';
 import type { Notice, PageInfo } from '@/types';
+import { useAuthStore } from '@/store/authStore';
 import { formatDate } from '@/utils/format';
 import { clearNoticeCreateObservation } from '@/utils/noticeCreateObservationFence';
 import Pagination from '@/components/ui/Pagination';
 import styles from './NoticeListPage.module.css';
 
 export default function NoticeListPage() {
+  const canManage = useAuthStore((state) => state.role === 'ADMIN' && !!state.accessToken);
   const [searchParams, setSearchParams] = useSearchParams();
   const [notices, setNotices] = useState<Notice[]>([]);
   const [pageInfo, setPageInfo] = useState<PageInfo | null>(null);
@@ -100,6 +102,11 @@ export default function NoticeListPage() {
       <div className={styles.pageHeader}>
         <h1 className={styles.title}>공지사항</h1>
         <div className={styles.sortBar}>
+          {canManage && (
+            <Link className={styles.manageLink} to="/admin/notices/new">
+              공지 작성
+            </Link>
+          )}
           <select className={styles.sortSelect} value={sortValue} onChange={handleSortChange}>
             <option value="latest">{'최신순'}</option>
             <option value="views">{'조회순'}</option>
@@ -134,6 +141,15 @@ export default function NoticeListPage() {
                   <Link to={`/notices/${n.id}`} className={styles.link}>
                     {n.title}
                   </Link>
+                  {canManage && (
+                    <Link
+                      className={styles.manageLink}
+                      to={`/admin/notices/${n.id}/edit`}
+                      aria-label={`${n.title} 수정·삭제`}
+                    >
+                      수정·삭제
+                    </Link>
+                  )}
                 </td>
                 <td className={styles.cellViews}>{n.viewCount.toLocaleString()}</td>
                 <td className={styles.cellDate}>{formatDate(n.createdAt)}</td>

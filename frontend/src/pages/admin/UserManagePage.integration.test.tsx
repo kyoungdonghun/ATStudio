@@ -92,6 +92,7 @@ function renderProtectedPage() {
 
 describe('UserManagePage authority synchronization integration', () => {
   beforeEach(() => {
+    vi.stubEnv('VITE_APP_MODE', '');
     localStorage.clear();
     sessionStorage.clear();
     useAuthStore.getState().clearSession();
@@ -99,6 +100,7 @@ describe('UserManagePage authority synchronization integration', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     client.defaults.adapter = originalAdapter;
     useAuthStore.getState().clearSession();
     localStorage.clear();

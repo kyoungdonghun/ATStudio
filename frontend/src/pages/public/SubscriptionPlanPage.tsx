@@ -2,7 +2,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { fetchSubscriptionPlans, type SubscriptionPlan } from '@/api/subscriptions';
-import { B2_USAGE_NOTICE, isB2TestMode } from '@/config/appMode';
+import { B2_USAGE_NOTICE, isB2TestMode, PILOT_GRANT_NOTICE } from '@/config/appMode';
 import {
   fetchMySubscription,
   isNoActiveSubscriptionError,
@@ -10,7 +10,7 @@ import {
 } from '@/api/userSubscriptions';
 import { useAuthStore } from '@/store/authStore';
 import { useToastStore } from '@/store/toastStore';
-import { formatPrice } from '@/utils/format';
+import { formatDate, formatPrice } from '@/utils/format';
 import type { UserType } from '@/types';
 import Button from '@/components/ui/Button';
 import styles from './SubscriptionPlanPage.module.css';
@@ -164,6 +164,11 @@ function formatMonthlyFromYearly(yearly: number): string {
 }
 
 export default function SubscriptionPlanPage() {
+  const owner = useAuthStore((s) => s.user?.id);
+  return <AccountPlans key={owner} />;
+}
+
+function AccountPlans() {
   const navigate = useNavigate();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated());
   const loggedInUserType = useAuthStore((s) => s.user?.userType);
@@ -229,9 +234,10 @@ export default function SubscriptionPlanPage() {
   }, [viewType, loadPlans]);
 
   const toastShow = useToastStore((s) => s.show);
+  const protectedGrant = isB2TestMode() && mySub?.pilotGrantProtected === true;
 
   const handleSubscribe = (plan: SubscriptionPlan) => {
-    if (loading) return;
+    if (loading || protectedGrant) return;
     if (!isAuthenticated) {
       toastShow('warning', '로그인 후 구독을 진행할 수 있습니다.');
       navigate('/login');
@@ -348,9 +354,11 @@ export default function SubscriptionPlanPage() {
           {'\uC1FC\uCE20 \uD06C\uB9AC\uC5D0\uC774\uD130\uB97C \uC704\uD55C \uD50C\uB79C'}
         </h1>
         <p className={styles.heroDesc}>
-          {isB2TestMode()
-            ? '표시된 요금으로 시험 구독을 시작할 수 있습니다. 가오픈 종료 후 시험 구독은 초기화됩니다.'
-            : '고품질 라이선스 음악을 구독 하나로 무제한 사용하세요.'}
+          {protectedGrant
+            ? PILOT_GRANT_NOTICE
+            : isB2TestMode()
+              ? '표시된 요금으로 시험 구독을 시작할 수 있습니다. 가오픈 종료 후 시험 구독은 초기화됩니다.'
+              : '고품질 라이선스 음악을 구독 하나로 무제한 사용하세요.'}
           <br />
           {isB2TestMode()
             ? '모든 플랜은 시험 제작·내부 확인 전용입니다.'
@@ -409,7 +417,9 @@ export default function SubscriptionPlanPage() {
         <div className={styles.currentSubBanner}>
           {'\uD604\uC7AC '}
           <strong>{getDisplayName(mySub.subscription.name)}</strong>
-          {' \uD50C\uB79C\uC744 \uAD6C\uB3C5 \uC911\uC785\uB2C8\uB2E4.'}
+          {protectedGrant
+            ? ` 지인 시험 이용권 · 만료일 ${formatDate(mySub.expiresAt)}`
+            : ' 플랜을 구독 중입니다.'}
           <button className={styles.manageLink} onClick={() => navigate('/subscriptions/manage')}>
             {'\uAD6C\uB3C5 \uAD00\uB9AC \u2192'}
           </button>
@@ -485,9 +495,13 @@ export default function SubscriptionPlanPage() {
               <button
                 className={`${styles.btnPlan} ${isCurrentPlan ? styles.btnCurrent : tier.btnVariant === 'fill' ? styles.btnFill : styles.btnGhost}`}
                 onClick={() => handleSubscribe(plan)}
-                disabled={loading || isCurrentPlan}
+                disabled={loading || isCurrentPlan || protectedGrant}
               >
-                {isCurrentPlan ? '\uD604\uC7AC \uD50C\uB79C' : tier.btnLabel}
+                {isCurrentPlan
+                  ? '현재 플랜'
+                  : protectedGrant
+                    ? '이용권 만료 후 신청 가능'
+                    : tier.btnLabel}
               </button>
             </div>
           );

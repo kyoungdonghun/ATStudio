@@ -1,5 +1,5 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, expect, it, vi } from 'vitest';
 import client from './client';
 import { fetchMe } from './auth';
 import { getAuthSessionGeneration, useAuthStore } from '@/store/authStore';
@@ -11,7 +11,13 @@ import {
 } from '@/store/pilotSession';
 import type { User } from '@/types';
 
-vi.mock('@/config/pilotMode', () => ({ isPilotMode: true }));
+// This fixture owns B1 storage. Use one consistent mode in all imported modules.
+vi.hoisted(() => {
+  vi.stubEnv('VITE_APP_MODE', 'pilot');
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
 vi.mock('@/router', () => ({ router: { navigate: vi.fn() } }));
 
 const first = { id: 11, role: 'USER' } as User;

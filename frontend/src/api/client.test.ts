@@ -1,5 +1,5 @@
 import axios, { type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { clearSessionMock, navigateMock, refreshCurrentUserMock, showToastMock } = vi.hoisted(
   () => ({
@@ -69,6 +69,9 @@ function getRejectedResponseInterceptor() {
 }
 
 describe('client auth refresh exclusions', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
   beforeEach(() => {
     vi.restoreAllMocks();
     clearSession();
@@ -111,7 +114,7 @@ describe('client auth refresh exclusions', () => {
   });
 
   it('attaches a stored token without replacing explicit authorization', () => {
-    localStorage.setItem('accessToken', 'stored-token');
+    useAuthStore.getState().login('stored-token', sessionUser, null);
     const { fulfilled } = getRequestInterceptors();
     const first = fulfilled({ headers: {} }) as { headers: Record<string, string> };
     expect(first.headers.Authorization).toBe('Bearer stored-token');
@@ -157,7 +160,7 @@ describe('client auth refresh exclusions', () => {
   });
 
   it('rejects an auth-replay opt-out 401 without refresh, queueing, or request replay', async () => {
-    localStorage.setItem('refreshToken', 'refresh-token');
+    useAuthStore.getState().login('example-access', sessionUser, 'refresh-token');
     const postSpy = vi.spyOn(axios, 'post');
     const adapter = vi.fn();
     const error = {
@@ -179,7 +182,7 @@ describe('client auth refresh exclusions', () => {
   });
 
   it('keeps an opted-out execute outside an in-progress protected refresh', async () => {
-    localStorage.setItem('refreshToken', 'old-refresh');
+    useAuthStore.getState().login('example-access', sessionUser, 'old-refresh');
     const refreshResponse = {
       data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
     };
@@ -263,7 +266,7 @@ describe('client auth refresh exclusions', () => {
   });
 
   it('still refreshes and replays a 401 when only admin-role synchronization opts out', async () => {
-    localStorage.setItem('refreshToken', 'old-refresh');
+    useAuthStore.getState().login('example-access', sessionUser, 'old-refresh');
     const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({
       data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
     });
@@ -340,7 +343,7 @@ describe('client auth refresh exclusions', () => {
   });
 
   it('stores rotated tokens and retries the protected request after refresh', async () => {
-    localStorage.setItem('refreshToken', 'old-refresh');
+    useAuthStore.getState().login('example-access', sessionUser, 'old-refresh');
     const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({
       data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
     });
@@ -364,7 +367,7 @@ describe('client auth refresh exclusions', () => {
   });
 
   it('marks concurrent protected requests before one refresh replays each request once', async () => {
-    localStorage.setItem('refreshToken', 'old-refresh');
+    useAuthStore.getState().login('example-access', sessionUser, 'old-refresh');
     const refreshResponse = {
       data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
     };
@@ -439,7 +442,7 @@ describe('client auth refresh exclusions', () => {
   });
 
   it('rejects a queued replay second 401 without another refresh or replay', async () => {
-    localStorage.setItem('refreshToken', 'old-refresh');
+    useAuthStore.getState().login('example-access', sessionUser, 'old-refresh');
     const refreshResponse = {
       data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
     };
@@ -493,72 +496,103 @@ describe('client auth refresh exclusions', () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it('fails closed without retrying when the refreshed access token cannot be stored', async () => {
-    localStorage.setItem('accessToken', 'expired-access');
-    localStorage.setItem('refreshToken', 'old-refresh');
-    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({
+  it.each(['full', 'b2-test'])(
+    'fails closed without retrying when the refreshed access token cannot be stored (%s)',
+    async (mode) => {
+      vi.stubEnv('VITE_APP_MODE', mode);
+      useAuthStore.getState().login('expired-access', sessionUser, 'old-refresh');
+      const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({
+        data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
+      });
+      vi.spyOn(safeStorage, 'setItem').mockImplementation((key, value) => {
+        if (key === 'accessToken') return false;
+        localStorage.setItem(key, value);
+        return true;
+      });
+      const adapter = vi.fn();
+
+      await expect(
+        getRejectedResponseInterceptor()({
+          config: { url: '/users/me', method: 'get', headers: {}, adapter },
+          response: { status: 401 },
+        }),
+      ).rejects.toThrow('Failed to persist refreshed authentication session');
+
+      expect(postSpy).toHaveBeenCalledWith('/api/auth/refresh', { refreshToken: 'old-refresh' });
+      expect(adapter).not.toHaveBeenCalled();
+      expect(localStorage.getItem('accessToken')).toBeNull();
+      expect(localStorage.getItem('refreshToken')).toBeNull();
+      expect(useAuthStore.getState().accessToken).toBeNull();
+      expect(clearSessionMock).toHaveBeenCalledOnce();
+      expect(showToastMock).toHaveBeenCalledOnce();
+      expect(navigateMock).toHaveBeenCalledWith('/login');
+    },
+  );
+
+  it.each(['full', 'b2-test'])(
+    'fails closed without retrying when the rotated refresh token cannot be stored (%s)',
+    async (mode) => {
+      vi.stubEnv('VITE_APP_MODE', mode);
+      useAuthStore.getState().login('expired-access', sessionUser, 'old-refresh');
+      const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({
+        data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
+      });
+      vi.spyOn(safeStorage, 'setItem').mockImplementation((key, value) => {
+        if (key === 'refreshToken' && value === 'new-refresh') return false;
+        localStorage.setItem(key, value);
+        return true;
+      });
+      const adapter = vi.fn();
+
+      await expect(
+        getRejectedResponseInterceptor()({
+          config: { url: '/users/me', method: 'get', headers: {}, adapter },
+          response: { status: 401 },
+        }),
+      ).rejects.toThrow('Failed to persist refreshed authentication session');
+
+      expect(postSpy).toHaveBeenCalledWith('/api/auth/refresh', { refreshToken: 'old-refresh' });
+      expect(adapter).not.toHaveBeenCalled();
+      expect(localStorage.getItem('accessToken')).toBeNull();
+      expect(localStorage.getItem('refreshToken')).toBeNull();
+      expect(useAuthStore.getState().accessToken).toBeNull();
+      expect(clearSessionMock).toHaveBeenCalledOnce();
+      expect(showToastMock).toHaveBeenCalledOnce();
+      expect(navigateMock).toHaveBeenCalledWith('/login');
+    },
+  );
+
+  it('does not redirect a replacement B2 login during failed storage cleanup', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    useAuthStore.getState().login('expired-access', sessionUser, 'old-refresh');
+    vi.spyOn(axios, 'post').mockResolvedValue({
       data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
     });
     vi.spyOn(safeStorage, 'setItem').mockImplementation((key, value) => {
-      if (key === 'accessToken') return false;
+      if (value === 'new-refresh') return false;
       localStorage.setItem(key, value);
       return true;
     });
-    const adapter = vi.fn();
-
+    clearSessionMock.mockImplementationOnce(() => {
+      clearSession();
+      useAuthStore.getState().login('other-access', { ...sessionUser, id: 42 }, 'other-refresh');
+    });
     await expect(
       getRejectedResponseInterceptor()({
-        config: { url: '/users/me', method: 'get', headers: {}, adapter },
+        config: { url: '/users/me', method: 'get', headers: {} },
         response: { status: 401 },
       }),
     ).rejects.toThrow('Failed to persist refreshed authentication session');
-
-    expect(postSpy).toHaveBeenCalledWith('/api/auth/refresh', { refreshToken: 'old-refresh' });
-    expect(adapter).not.toHaveBeenCalled();
-    expect(localStorage.getItem('accessToken')).toBeNull();
-    expect(localStorage.getItem('refreshToken')).toBeNull();
-    expect(useAuthStore.getState().accessToken).toBeNull();
-    expect(clearSessionMock).toHaveBeenCalledOnce();
-    expect(showToastMock).toHaveBeenCalledOnce();
-    expect(navigateMock).toHaveBeenCalledWith('/login');
-  });
-
-  it('fails closed without retrying when the rotated refresh token cannot be stored', async () => {
-    localStorage.setItem('accessToken', 'expired-access');
-    localStorage.setItem('refreshToken', 'old-refresh');
-    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({
-      data: { data: { accessToken: 'new-access', refreshToken: 'new-refresh' } },
-    });
-    vi.spyOn(safeStorage, 'setItem').mockImplementation((key, value) => {
-      if (key === 'refreshToken' && value === 'new-refresh') return false;
-      localStorage.setItem(key, value);
-      return true;
-    });
-    const adapter = vi.fn();
-
-    await expect(
-      getRejectedResponseInterceptor()({
-        config: { url: '/users/me', method: 'get', headers: {}, adapter },
-        response: { status: 401 },
-      }),
-    ).rejects.toThrow('Failed to persist refreshed authentication session');
-
-    expect(postSpy).toHaveBeenCalledWith('/api/auth/refresh', { refreshToken: 'old-refresh' });
-    expect(adapter).not.toHaveBeenCalled();
-    expect(localStorage.getItem('accessToken')).toBeNull();
-    expect(localStorage.getItem('refreshToken')).toBeNull();
-    expect(useAuthStore.getState().accessToken).toBeNull();
-    expect(clearSessionMock).toHaveBeenCalledOnce();
-    expect(showToastMock).toHaveBeenCalledOnce();
-    expect(navigateMock).toHaveBeenCalledWith('/login');
+    expect(useAuthStore.getState().user?.id).toBe(42);
+    expect(localStorage.getItem('refreshToken')).toBe('other-refresh');
+    expect(showToastMock).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it('clears the session and redirects when refresh fails on a protected request', async () => {
     const refreshError = new Error('refresh failed');
     const postSpy = vi.spyOn(axios, 'post').mockRejectedValue(refreshError);
-    localStorage.setItem('accessToken', 'expired-access-token');
-    localStorage.setItem('refreshToken', 'refresh-token');
-    localStorage.setItem('user', '{"id":1,"role":"USER"}');
+    useAuthStore.getState().login('expired-access-token', sessionUser, 'refresh-token');
 
     await expect(
       getRejectedResponseInterceptor()({
@@ -579,6 +613,29 @@ describe('client auth refresh exclusions', () => {
     expect(showToastMock).toHaveBeenCalledTimes(1);
     expect(navigateMock).toHaveBeenCalledWith('/login');
   });
+
+  it.each(['full', 'b2-test'])(
+    'keeps a replacement login when clearing a rejected refresh (%s)',
+    async (mode) => {
+      vi.stubEnv('VITE_APP_MODE', mode);
+      useAuthStore.getState().login('expired-access', sessionUser, 'old-refresh');
+      vi.spyOn(axios, 'post').mockRejectedValue(new Error('refresh failed'));
+      clearSessionMock.mockImplementationOnce(() => {
+        clearSession();
+        useAuthStore.getState().login('other-access', { ...sessionUser, id: 42 }, 'other-refresh');
+      });
+      await expect(
+        getRejectedResponseInterceptor()({
+          config: { url: '/users/me', method: 'get', headers: {} },
+          response: { status: 401 },
+        }),
+      ).rejects.toThrow('refresh failed');
+      expect(useAuthStore.getState().user?.id).toBe(42);
+      expect(localStorage.getItem('refreshToken')).toBe('other-refresh');
+      expect(showToastMock).not.toHaveBeenCalled();
+      expect(navigateMock).not.toHaveBeenCalled();
+    },
+  );
 });
 
 function deferred<T>() {
@@ -853,8 +910,18 @@ describe('client session ownership (SEC-04)', () => {
     expect(showToastMock).not.toHaveBeenCalled();
 
     const duringLogout = protectedWrite('/likes/11');
-    const error = await duringLogout.reject401();
-    expect(await duringLogout.outcome).toEqual([{ status: 'rejected', reason: error }]);
+    if (import.meta.env.VITE_APP_MODE === 'b2-test') {
+      expect(await duringLogout.outcome).toMatchObject([
+        {
+          status: 'rejected',
+          reason: expect.objectContaining({ message: 'Stale authentication session' }),
+        },
+      ]);
+      expect(duringLogout.adapter).not.toHaveBeenCalled();
+    } else {
+      const error = await duringLogout.reject401();
+      expect(await duringLogout.outcome).toEqual([{ status: 'rejected', reason: error }]);
+    }
     expect(postSpy).toHaveBeenCalledTimes(1);
     logoutResponse.resolve('confirmed');
     await expect(logout).resolves.toEqual({ serverConfirmed: true });

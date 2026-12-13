@@ -3,7 +3,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchSubscriptionPlans, type SubscriptionPlan } from '@/api/subscriptions';
 import { getApiErrorCode } from '@/api/client';
-import { B2_LICENSE_NOTICE, B2_USAGE_NOTICE, isB2TestMode } from '@/config/appMode';
+import {
+  B2_LICENSE_NOTICE,
+  B2_USAGE_NOTICE,
+  isB2TestMode,
+  PILOT_GRANT_NOTICE,
+} from '@/config/appMode';
 import {
   confirmBillingAgreement,
   fetchMyBillingAgreement,
@@ -87,6 +92,8 @@ export default function SubscriptionPaymentPage() {
   const authenticatedUserType = useAuthStore((s) => s.user?.userType);
   const authenticatedUserId = useAuthStore((s) => s.user?.id);
   const session = useAuthStore(() => getAuthSessionGeneration());
+  const checkoutSession = useRef(session);
+  const pendingAuthorization = useRef<PreparedCheckout | null>(null);
   const [searchParams] = useSearchParams();
   const purposeParam = getSingleSearchParam(searchParams, 'purpose');
   const isSuccessRedirect = location.pathname === '/subscriptions/checkout/success';
@@ -158,10 +165,20 @@ export default function SubscriptionPaymentPage() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [requiresCompanyCertification, setRequiresCompanyCertification] = useState(false);
+  const [protectedGrant, setProtectedGrant] = useState(false);
   const [prepareRetryVersion, setPrepareRetryVersion] = useState(0);
   const [canStartNewAttempt, setCanStartNewAttempt] = useState(false);
   const [recoveryState, setRecoveryState] = useState<RecoveryState>('CHECKING');
   const [suppressCardHint, setSuppressCardHint] = useState(false);
+
+  // Cancel a pending SDK launch on navigation or a new login. A provider
+  // callback already submitted has its own read-only reconciliation below.
+  useLayoutEffect(() => {
+    setSubmitting(false);
+    return () => {
+      pendingAuthorization.current = null;
+    };
+  }, [location.key, session]);
 
   // Replacing the sensitive URL keeps ownership. A different order or login never inherits it.
   const ownsCallback =
@@ -379,13 +396,15 @@ export default function SubscriptionPaymentPage() {
   ]);
 
   useEffect(() => {
-    if (isRedirect) return;
+    if (isRedirect || session !== checkoutSession.current || !isAuthSessionCurrent(session)) return;
     let active = true;
+    const ownsPreparation = () => active && isAuthSessionCurrent(session);
 
     async function loadAndPrepare() {
       setLoading(true);
       setErrorMessage(null);
       setRequiresCompanyCertification(false);
+      setProtectedGrant(false);
       setCanStartNewAttempt(false);
       setPaymentOrder(null);
       setCheckedConfirmations([]);
@@ -418,7 +437,7 @@ export default function SubscriptionPaymentPage() {
 
         const plans = await fetchSubscriptionPlans(routeUserType);
         const found = plans.find((candidate) => candidate.id === routePlanId);
-        if (!active) return;
+        if (!ownsPreparation()) return;
 
         const foundReturnPlan = hasAnyReturnContext
           ? plans.find((candidate) => candidate.id === returnPlanId)
@@ -449,7 +468,7 @@ export default function SubscriptionPaymentPage() {
           },
           idempotencyKey,
         );
-        if (!active) return;
+        if (!ownsPreparation()) return;
         const expectedAmount =
           routePurpose === 'SUBSCRIBE'
             ? routeCycle === 'YEARLY'
@@ -473,8 +492,13 @@ export default function SubscriptionPaymentPage() {
         }
         setPaymentOrder({ ...prepared, mode });
       } catch (err: unknown) {
-        if (!active) return;
+        if (!ownsPreparation()) return;
         const errorCode = await getApiErrorCode(err);
+        if (!ownsPreparation()) return;
+        if (isB2TestMode() && errorCode === 'TRIAL_GRANT_PROTECTED') {
+          setProtectedGrant(true);
+          return;
+        }
         const requiresCertification = errorCode === 'COMPANY_CERTIFICATION_REQUIRED';
         const msg = requiresCertification
           ? '기업 인증 승인 후 기업용 구독 결제를 진행할 수 있습니다.'
@@ -487,7 +511,7 @@ export default function SubscriptionPaymentPage() {
         setErrorMessage(msg);
         showToast('error', msg);
       } finally {
-        if (active) setLoading(false);
+        if (ownsPreparation()) setLoading(false);
       }
     }
 
@@ -499,6 +523,7 @@ export default function SubscriptionPaymentPage() {
   }, [
     authenticatedUserType,
     authenticatedUserId,
+    session,
     hasAnyReturnContext,
     hasReturnAmountParam,
     isRedirect,
@@ -544,7 +569,16 @@ export default function SubscriptionPaymentPage() {
       purchaseConfirmations.every((item) => checkedConfirmations.includes(item)));
 
   const handleConfirm = async () => {
-    if (!canConfirm || !paymentOrder) return;
+    if (
+      !canConfirm ||
+      !paymentOrder ||
+      pendingAuthorization.current ||
+      !isAuthSessionCurrent(session)
+    )
+      return;
+    pendingAuthorization.current = paymentOrder;
+    const ownsAuthorization = () =>
+      pendingAuthorization.current === paymentOrder && isAuthSessionCurrent(session);
     setSubmitting(true);
     try {
       const { clientKey, customerKey, successUrl, failUrl, method } = paymentOrder.checkout;
@@ -552,6 +586,7 @@ export default function SubscriptionPaymentPage() {
         throw new Error('Toss 자동결제 설정이 아직 준비되지 않았습니다.');
       }
       const TossPayments = await loadTossPaymentsSdk();
+      if (!ownsAuthorization()) return;
       const payment = TossPayments(clientKey).payment({ customerKey });
       await payment.requestBillingAuth({
         method,
@@ -576,17 +611,21 @@ export default function SubscriptionPaymentPage() {
         ),
       });
     } catch (err: unknown) {
+      if (!ownsAuthorization()) return;
       const msg =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
         (err instanceof Error ? err.message : null) ??
         '구독 결제 처리 중 오류가 발생했습니다.';
       showToast('error', msg);
     } finally {
-      setSubmitting(false);
+      if (ownsAuthorization()) {
+        pendingAuthorization.current = null;
+        setSubmitting(false);
+      }
     }
   };
 
-  if (isRedirect && !ownsCallback) {
+  if ((isRedirect && !ownsCallback) || session !== checkoutSession.current) {
     return (
       <div className={styles.page}>
         <div className={styles.pgNotice} role="alert">
@@ -634,6 +673,20 @@ export default function SubscriptionPaymentPage() {
             {'플랜 선택으로 돌아가기'}
           </button>
         </div>
+      </div>
+    );
+  }
+
+  if (protectedGrant) {
+    return (
+      <div className={styles.page}>
+        <h1 className={styles.pageTitle}>지인 시험 이용권 사용 중</h1>
+        <div className={styles.pgNotice} role="status">
+          {PILOT_GRANT_NOTICE}
+        </div>
+        <button className={styles.btnBack} onClick={() => navigate('/subscriptions/manage')}>
+          내 구독에서 만료일 확인
+        </button>
       </div>
     );
   }

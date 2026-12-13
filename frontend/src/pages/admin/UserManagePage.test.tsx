@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import UserManagePage from '@/pages/admin/UserManagePage';
 import styles from '@/pages/admin/UserManagePage.module.css';
 import ProtectedRoute from '@/router/ProtectedRoute';
@@ -170,7 +170,12 @@ describe('UserManagePage request fencing', () => {
 });
 
 describe('UserManagePage administrator role safety', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   beforeEach(() => {
+    vi.stubEnv('VITE_APP_MODE', '');
     localStorage.clear();
     sessionStorage.clear();
     useAuthStore.setState({ user: null, accessToken: null, role: 'GUEST' });
@@ -178,6 +183,32 @@ describe('UserManagePage administrator role safety', () => {
     mocks.fetchUsers.mockReset();
     mocks.fetchMe.mockReset();
     mocks.updateUserAdmin.mockReset();
+  });
+
+  it('blocks promotion and demotion in the B2 trial while preserving read access', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    setSession(currentAdmin);
+    const member = adminUser(2, 'Member');
+    mocks.fetchUsers.mockResolvedValue(
+      page(currentAdminRow, member, adminUser(3, 'Other', 'ADMIN')),
+    );
+    mocks.fetchUserDetail.mockResolvedValue(adminUserDetail(member));
+
+    renderPage();
+    const selectors = await screen.findAllByRole('combobox');
+    expect(selectors).toHaveLength(3);
+    for (const selector of selectors) {
+      expect(selector).toBeDisabled();
+      expect(selector).toHaveAccessibleDescription(/가오픈 기간/);
+      fireEvent.change(selector, {
+        target: { value: selector === selectors[1] ? 'ADMIN' : 'USER' },
+      });
+    }
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(mocks.updateUserAdmin).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'View details for Member' }));
+    expect(await screen.findByText('Verified')).toBeVisible();
+    expect(mocks.fetchUserDetail).toHaveBeenCalledTimes(1);
   });
 
   it('disables the current administrator role control and explains why', async () => {
@@ -198,6 +229,7 @@ describe('UserManagePage administrator role safety', () => {
 
   it.each([
     ['SELF_ADMIN_DEMOTION_FORBIDDEN', 403, 'You cannot remove your own administrator role.'],
+    ['RESOURCE_NOT_ACCESS', 403, '이 계정의 권한을 변경할 수 없습니다.'],
     ['LAST_ADMIN_REQUIRED', 409, 'At least one active administrator must remain.'],
     [
       'ADMIN_ROLE_REQUIRED',

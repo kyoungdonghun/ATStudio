@@ -76,6 +76,8 @@ export function getSessionRefreshToken(): string | null {
   return isPilotMode ? (pilotSession?.refreshToken ?? null) : safeStorage.getItem('refreshToken');
 }
 
+export class ClearedTrialRefreshError extends Error {}
+
 export function replaceSessionTokens(accessToken: string, refreshToken?: string): void {
   if (isB2TestMode() && !ownsTrialStorage()) throw new Error('Trial session replaced');
   if (isPilotMode) {
@@ -100,8 +102,12 @@ export function replaceSessionTokens(accessToken: string, refreshToken?: string)
         discardTrialWrite('user', JSON.stringify(useAuthStore.getState().user));
       }
       if (accessSaved) discardTrialWrite('accessToken', accessToken);
-      if (isB2TestMode()) useAuthStore.getState().clearSession();
-      throw new Error('Failed to persist refreshed authentication session');
+      const message = 'Failed to persist refreshed authentication session';
+      if (isB2TestMode()) {
+        useAuthStore.getState().clearSession();
+        throw new ClearedTrialRefreshError(message);
+      }
+      throw new Error(message);
     }
   }
   if (isB2TestMode() && refreshToken) trialRefreshToken = refreshToken;

@@ -53,6 +53,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.Objects;
+import java.util.Set;
 
 @Service
 @Transactional(readOnly = true)
@@ -91,11 +92,11 @@ public class UserSubscriptionService {
         boolean b2 = com.atstudio.atstudio.config.B2TestRelease.packaged()
                 && user.getRole() != com.atstudio.atstudio.entity.enums.UserRole.ADMIN;
         LocalDate today = b2 ? trial.today() : LocalDate.now();
-        if (b2) trial.requireDownload(user.getId(), today);
+        boolean pilotGrantProtected = b2 && trial.requireDownloadAndCheckPilotProtection(user.getId(), today);
         UserSubscription userSubscription = userSubscriptionRepository
                 .findActiveByUser(user, today)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
-        return UserSubscriptionResponse.from(userSubscription);
+        return UserSubscriptionResponse.from(userSubscription, pilotGrantProtected);
     }
 
     // 6.5 GET /api/user-subscriptions
@@ -104,8 +105,12 @@ public class UserSubscriptionService {
                 Sort.by(Sort.Direction.DESC, "createdAt"));
 
         Page<UserSubscription> result = userSubscriptionRepository.findAll(pageable);
+        boolean b2 = com.atstudio.atstudio.config.B2TestRelease.packaged();
+        Set<Long> protectedIds = b2
+                ? trial.protectedPilotGrantIds(result.getContent().stream().map(UserSubscription::getId).toList())
+                : Set.of();
         List<UserSubscriptionResponse> dataList = result.getContent().stream()
-                .map(UserSubscriptionResponse::from)
+                .map(row -> UserSubscriptionResponse.from(row, b2 ? protectedIds.contains(row.getId()) : null))
                 .toList();
         int total = (int) result.getTotalElements();
 

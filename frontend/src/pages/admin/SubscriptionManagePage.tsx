@@ -51,6 +51,7 @@ export default function AdminSubscriptionManagePage() {
         <table className={styles.table}>
           <thead>
             <tr>
+              <th>상품 번호</th>
               <th>이름</th>
               <th>대상</th>
               <th className={styles.thRight}>월 요금</th>
@@ -64,13 +65,14 @@ export default function AdminSubscriptionManagePage() {
           <tbody>
             {plans.length === 0 ? (
               <tr>
-                <td colSpan={8} className={styles.empty}>
+                <td colSpan={9} className={styles.empty}>
                   등록된 플랜이 없습니다.
                 </td>
               </tr>
             ) : (
               plans.map((plan) => (
                 <tr key={plan.id} className={styles.row}>
+                  <td>{plan.id}</td>
                   <td className={styles.planName}>{plan.name}</td>
                   <td>{formatAudience(plan.userType)}</td>
                   <td className={styles.tdRight}>{formatNumber(plan.priceMonthly)}원</td>

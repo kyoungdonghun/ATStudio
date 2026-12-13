@@ -139,7 +139,14 @@ export default function NoticeCreatePage() {
 
   return (
     <div className={styles.page}>
-      <h1 className={styles.title}>공지사항 작성</h1>
+      <div className={styles.pageHeader}>
+        <h1 className={styles.title}>공지사항 작성</h1>
+        {!busy && (
+          <Link to="/notices" className={styles.observationLink}>
+            기존 공지 관리
+          </Link>
+        )}
+      </div>
 
       <form className={styles.form} onSubmit={handleSubmit}>
         <div className={styles.formGroup}>

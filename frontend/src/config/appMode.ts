@@ -6,6 +6,9 @@ export function isB2TestMode(): boolean {
   return import.meta.env.VITE_APP_MODE === 'b2-test';
 }
 
+export const PILOT_GRANT_NOTICE =
+  '지인 시험 이용권은 자동 갱신되지 않습니다. 만료 후 새 구독을 신청할 수 있습니다.';
+
 export const B2_LICENSE_NOTICE =
   '가오픈 체험용 라이선스입니다. 정식 판매용 라이선스로 전환되지 않습니다.';
 

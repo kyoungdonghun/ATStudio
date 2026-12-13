@@ -215,7 +215,11 @@ vi.mock('@/store/authStore', () => {
     (selector: (state: typeof storeState.auth) => unknown) => selector(storeState.auth),
     { getState: () => storeState.auth },
   );
-  return { useAuthStore };
+  return {
+    useAuthStore,
+    getAuthSessionGeneration: () => 1,
+    isAuthSessionCurrent: (session: number) => session === 1,
+  };
 });
 
 vi.mock('@/store/playerStore', () => ({
@@ -748,7 +752,13 @@ describe('admin subscription and user management gaps', () => {
     expect(row).toBeInTheDocument();
   });
 
-  it('searches users, cancels one role change, persists another, and reports update failure', async () => {
+  it('searches users, cancels one role change, persists another, and reports update failure', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', '');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
     const current = user();
     mocks.fetchUsers.mockResolvedValue(page([current]));
     mocks.updateUserAdmin
@@ -1400,16 +1410,9 @@ describe('profile behavior gaps', () => {
     mocks.fetchMySubscription.mockRejectedValueOnce(new Error('none'));
     const router = renderRoute(<ProfilePage />, '/profile');
     await screen.findByText('coverage@example.com');
-    const menuButtons = screen.getAllByRole('button');
-    const subscriptionButton = menuButtons.find(
-      (button) =>
-        button.textContent?.includes('援') || button.textContent?.includes('subscription'),
-    );
-    if (subscriptionButton) fireEvent.click(subscriptionButton);
-    const activityButton =
-      menuButtons.find((button) => button.textContent?.includes('like')) ?? last(menuButtons);
-    fireEvent.click(activityButton);
-    expect(router.state.location.pathname).not.toBe('/profile');
+    fireEvent.click(screen.getByRole('button', { name: '구독 관리' }));
+    fireEvent.click(screen.getByRole('button', { name: '좋아요' }));
+    expect(router.state.location.pathname).toBe('/likes');
   });
 
   it('validates nickname, phone, job, availability, and durable profile synchronization', async () => {

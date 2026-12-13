@@ -690,6 +690,8 @@ describe('domain API contracts', () => {
     await expect(tracks.fetchPlayableTracks([7, 8, 7])).resolves.toEqual([playable]);
     expect(mockedClient.post).toHaveBeenCalledTimes(1);
     expect(mockedClient.post).toHaveBeenCalledWith('/tracks/batch', { ids: [7, 8, 7] });
+    mockedClient.post.mockResolvedValue({ data: {} });
+    await expect(tracks.fetchPlayableTracks([7])).rejects.toThrow('Missing playable track list');
   });
 
   it('builds company certification multipart requests and maps errors', async () => {

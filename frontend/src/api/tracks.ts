@@ -95,7 +95,8 @@ export async function fetchTrackDetail(
 /** POST /api/tracks/batch -- bounded public hydration for persisted player records. */
 export async function fetchPlayableTracks(ids: number[]): Promise<PlayableTrack[]> {
   const { data } = await client.post<{ dataList: PlayableTrack[] }>('/tracks/batch', { ids });
-  return data.dataList ?? [];
+  if (!Array.isArray(data.dataList)) throw new Error('Missing playable track list');
+  return data.dataList;
 }
 
 /** GET /api/tracks/admin/{trackId} -- admin track detail (includes inactive) */

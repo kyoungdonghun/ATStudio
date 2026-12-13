@@ -81,11 +81,11 @@ export default function DashboardPage() {
           <div className={styles.statValue}>{stats.totalUsers.toLocaleString()}</div>
         </div>
         <div className={styles.statCard}>
-          <div className={styles.statLabel}>Total Tracks</div>
+          <div className={styles.statLabel}>활성 음원</div>
           <div className={styles.statValue}>{stats.totalTracks.toLocaleString()}</div>
         </div>
         <div className={styles.statCard}>
-          <div className={styles.statLabel}>Subscribers</div>
+          <div className={styles.statLabel}>활성 상태 구독</div>
           <div className={styles.statValue}>{stats.totalSubscribers.toLocaleString()}</div>
         </div>
       </div>

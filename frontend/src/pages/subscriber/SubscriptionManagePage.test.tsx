@@ -7,7 +7,7 @@ const navigateMock = vi.hoisted(() => vi.fn());
 
 const authState: {
   role: string;
-  user: { userType: 'INDIVIDUAL' | 'BUSINESS' };
+  user: { id?: number; userType: 'INDIVIDUAL' | 'BUSINESS' };
 } = {
   role: 'USER',
   user: { userType: 'INDIVIDUAL' },
@@ -153,6 +153,72 @@ describe('SubscriptionManagePage', () => {
       },
     ]);
     fetchMyBillingAgreementMock.mockRejectedValue(billingAgreementNotFoundError());
+  });
+
+  it('shows only the protected B2 entitlement, even with a plan change URL', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    fetchMySubscriptionMock.mockResolvedValue({
+      ...subscriptionState(1, 'CANCELLED'),
+      expiresAt: '2026-12-22T23:59:00',
+      pilotGrantProtected: true,
+    });
+    render(
+      <MemoryRouter
+        initialEntries={['/subscriptions/manage?planId=1&userType=INDIVIDUAL&billingCycle=YEARLY']}
+      >
+        <SubscriptionManagePage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('만료일 2026.12.22')).toBeVisible();
+    expect(screen.getByText(/만료 후 새 구독/)).toBeVisible();
+    expect(
+      screen.queryByText(/취소를 철회|결제수단 다시 등록|구독 유지하기/),
+    ).not.toBeInTheDocument();
+    expect(fetchMyBillingAgreementMock).not.toHaveBeenCalled();
+    expect(fetchSubscriptionChangePreviewMock).not.toHaveBeenCalled();
+  });
+
+  it('retires prior billing controls on a same-type account switch', async ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    authState.user.id = 1;
+    fetchMySubscriptionMock
+      .mockResolvedValueOnce(subscriptionState(1, 'CANCELLED'))
+      .mockResolvedValueOnce({
+        ...subscriptionState(2, 'CANCELLED'),
+        pilotGrantProtected: true,
+        expiresAt: '2026-12-22T23:59:00',
+      });
+    const view = renderPage();
+    expect(await screen.findByRole('button', { name: '결제수단 다시 등록' })).toBeEnabled();
+    authState.user.id = 2;
+    view.rerender(managePageElement());
+    expect(screen.queryByRole('button', { name: '결제수단 다시 등록' })).not.toBeInTheDocument();
+    expect(await screen.findByText('만료일 2026.12.22')).toBeVisible();
+    expect(fetchMyBillingAgreementMock).toHaveBeenCalledOnce();
+  });
+
+  it('keeps ordinary cancelled B2 subscriptions eligible for payment recovery', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    fetchMySubscriptionMock.mockResolvedValue({
+      ...subscriptionState(1, 'CANCELLED'),
+      pilotGrantProtected: false,
+    });
+    renderPage();
+    expect(await screen.findByRole('button', { name: '결제수단 다시 등록' })).toBeEnabled();
+    expect(screen.queryByText(/지인 시험 이용권/)).not.toBeInTheDocument();
   });
 
   it('shows the no-subscription CTA when the API returns NO_ACTIVE_SUBSCRIPTION', async () => {

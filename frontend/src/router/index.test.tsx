@@ -2,7 +2,8 @@ import { isValidElement, type ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import ProtectedRoute, { type ProtectedRouteProps } from '@/router/ProtectedRoute';
 import SubscriberRoute from '@/router/SubscriberRoute';
-import { routes } from '@/router';
+import { routes as rootRoutes } from '@/router';
+const routes = import.meta.env.VITE_APP_MODE === 'b2-test' ? rootRoutes[0]!.children! : rootRoutes;
 
 const USER_PAYMENT_ROUTES = [
   '/subscriptions/checkout',

@@ -9,10 +9,11 @@ const fetchSubscriptionPlansMock = vi.hoisted(() => vi.fn());
 const fetchMySubscriptionMock = vi.hoisted(() => vi.fn());
 
 const authState: {
-  user: { userType: 'INDIVIDUAL' | 'BUSINESS' };
+  user: { id: number; userType: 'INDIVIDUAL' | 'BUSINESS' };
   isAuthenticated: () => boolean;
 } = {
   user: {
+    id: 1,
     userType: 'INDIVIDUAL',
   },
   isAuthenticated: () => true,
@@ -90,6 +91,7 @@ function deferred<T>() {
 
 describe('SubscriptionPlanPage', () => {
   beforeEach(() => {
+    authState.user.id = 1;
     authState.user.userType = 'INDIVIDUAL';
     navigateMock.mockReset();
     toastShowMock.mockReset();
@@ -101,6 +103,49 @@ describe('SubscriptionPlanPage', () => {
       plan(2, 'DELUXE', 'INDIVIDUAL'),
     ]);
     fetchMySubscriptionMock.mockRejectedValue(noActiveSubscriptionError());
+  });
+
+  it('disables plan changes during a protected pilot grant in B2', async ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    fetchMySubscriptionMock.mockResolvedValue({
+      subscription: plan(1, 'STANDARD', 'INDIVIDUAL'),
+      status: 'CANCELLED',
+      expiresAt: '2026-12-22T23:59:00',
+      pilotGrantProtected: true,
+    });
+    renderPage();
+    expect(await screen.findByText(/만료일 2026.12.22/)).toBeVisible();
+    expect(screen.getByRole('button', { name: '현재 플랜' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '이용권 만료 후 신청 가능' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /구독 관리/ }));
+    expect(navigateMock.mock.calls).toEqual([['/subscriptions/manage']]);
+  });
+
+  it('discards the previous grant on a same-type account switch', async ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    fetchMySubscriptionMock.mockResolvedValueOnce({
+      subscription: plan(1, 'STANDARD', 'INDIVIDUAL'),
+      status: 'CANCELLED',
+      expiresAt: '2026-12-22T23:59:00',
+      pilotGrantProtected: true,
+    });
+    const view = renderPage();
+    expect(await screen.findByText(/만료일 2026.12.22/)).toBeVisible();
+    authState.user.id = 2;
+    view.rerender(
+      <MemoryRouter>
+        <SubscriptionPlanPage />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText(/만료일 2026.12.22/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '지금 시작하기' })).toBeEnabled();
+    expect(fetchMySubscriptionMock).toHaveBeenCalledTimes(2);
   });
 
   it('qualifies B2 license scope, expiry and all tiers without claiming support guarantees', async ({

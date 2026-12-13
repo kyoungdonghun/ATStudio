@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ProfilePage from '@/pages/subscriber/ProfilePage';
 import type { MeResponse, CheckAvailabilityResponse } from '@/api/auth';
-import { useAuthStore } from '@/store/authStore';
+import { replaceSessionTokens, useAuthStore } from '@/store/authStore';
 
 const fetchMeMock = vi.fn();
 const checkNicknameAvailabilityMock = vi.fn();
@@ -88,6 +88,7 @@ describe('ProfilePage', () => {
     checkPhoneAvailabilityMock.mockReset();
     fetchMySubscriptionMock.mockReset();
     clientPutMock.mockReset();
+    useAuthStore.getState().clearSession();
     localStorage.clear();
     const initialUser = buildProfile();
     localStorage.setItem('accessToken', 'access-token');
@@ -105,6 +106,48 @@ describe('ProfilePage', () => {
       available: true,
     } satisfies CheckAvailabilityResponse);
     fetchMySubscriptionMock.mockRejectedValue(new Error('no subscription'));
+  });
+
+  it.each([1, 2])(
+    'retires a pending profile edit on account switch before dispatch for user %i',
+    async (id) => {
+      fetchMeMock
+        .mockResolvedValueOnce(buildProfile())
+        .mockResolvedValueOnce(buildProfile({ id, nickname: 'other_account' }));
+      let resolveCheck!: (value: { available: boolean }) => void;
+      checkNicknameAvailabilityMock.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveCheck = resolve;
+        }),
+      );
+      renderPage();
+      fireEvent.change(await screen.findByLabelText('닉네임'), { target: { value: 'edited' } });
+      fireEvent.click(screen.getByRole('button', { name: '저장' }));
+      expect(checkNicknameAvailabilityMock).toHaveBeenCalledOnce();
+      await act(async () => {
+        useAuthStore
+          .getState()
+          .login('other-access', buildProfile({ id, nickname: 'other_account' }), 'other-refresh');
+        resolveCheck({ available: true });
+      });
+      expect(clientPutMock).not.toHaveBeenCalled();
+      expect(await screen.findByLabelText('닉네임')).toHaveValue('other_account');
+    },
+  );
+
+  it('keeps pending edits on the same session when only tokens rotate', async () => {
+    fetchMeMock.mockResolvedValue(buildProfile());
+    clientPutMock.mockResolvedValue({ data: { data: buildProfile({ nickname: 'edited' }) } });
+    checkNicknameAvailabilityMock.mockImplementationOnce(async () => {
+      replaceSessionTokens('renewed', 'refresh-renewed');
+      return { available: true };
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('닉네임'), { target: { value: 'edited' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('프로필이 저장되었습니다.')).toBeVisible();
+    expect(clientPutMock).toHaveBeenCalledOnce();
+    expect(useAuthStore.getState().accessToken).toBe('renewed');
   });
 
   it('submits the individual profile payload with nickname and job updates', async () => {
@@ -147,7 +190,13 @@ describe('ProfilePage', () => {
     expect(JSON.parse(localStorage.getItem('user') ?? 'null').nickname).toBe('creator02');
   });
 
-  it('preserves company fields for business members when saving a nickname change', async () => {
+  it('preserves company fields for business members when saving a nickname change outside B2', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'full');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
     fetchMeMock.mockResolvedValue(
       buildProfile({
         nickname: 'bizcreator',
@@ -393,6 +442,28 @@ describe('ProfilePage', () => {
     expect(screen.getByText('creator@example.com')).toBeInTheDocument();
   });
 
+  it('labels protected B2 grants without cancellation or billing language', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    fetchMeMock.mockResolvedValue(buildProfile());
+    fetchMySubscriptionMock.mockResolvedValue({
+      id: 7,
+      subscription: { name: 'STANDARD' },
+      billingCycle: 'MONTHLY',
+      status: 'CANCELLED',
+      startedAt: '2026-08-01T00:00:00',
+      expiresAt: '2026-12-22T23:59:00',
+      pilotGrantProtected: true,
+    });
+    renderPage({ initialEntries: ['/profile?tab=subscription'] });
+    expect(await screen.findByText('지인 시험 이용권')).toBeVisible();
+    expect(screen.getByText('자동 갱신 없음')).toBeVisible();
+    expect(screen.getByText('2026.12.22')).toBeVisible();
+  });
   it('separates retryable subscription failure from authoritative absence', async () => {
     fetchMeMock.mockResolvedValue(buildProfile());
     fetchMySubscriptionMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({

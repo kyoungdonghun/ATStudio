@@ -6,6 +6,20 @@
   margin: 0 auto;
 }
 
+.pageHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 28px;
+  font-size: 14px;
+}
+
+.pageHeader .title {
+  margin-bottom: 0;
+}
+
 .title {
   font-size: 24px;
   font-weight: 700;

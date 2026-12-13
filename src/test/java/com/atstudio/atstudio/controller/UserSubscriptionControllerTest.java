@@ -50,7 +50,7 @@ class UserSubscriptionControllerTest {
             "MONTHLY", "ACTIVE",
             LocalDate.now(), LocalDate.now().plusMonths(1),
             null, null,
-            LocalDateTime.now());
+            LocalDateTime.now(), false);
 
     private static final ChangeSubscriptionResponse MOCK_CHANGE_RESPONSE = new ChangeSubscriptionResponse(
             MOCK_SUB_RESPONSE, "MONTHLY", "ACTIVE", "UPGRADE",
@@ -74,6 +74,7 @@ class UserSubscriptionControllerTest {
 
         mockMvc.perform(get("/api/user-subscriptions/me"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.pilotGrantProtected").value(false))
                 .andExpect(jsonPath("$.data.id").value(100));
     }
 

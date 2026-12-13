@@ -4,6 +4,7 @@ import axios, { type InternalAxiosRequestConfig, type AxiosResponse } from 'axio
 import { router } from '@/router';
 import { useToastStore } from '@/store/toastStore';
 import {
+  ClearedTrialRefreshError,
   getAuthSessionGeneration,
   getSessionRefreshToken,
   isSameAuthSession,
@@ -122,6 +123,15 @@ function synchronizeAdminRole(): Promise<void> {
   return adminRoleSyncPromise;
 }
 
+function reportClearedSession(generation: number, message: string) {
+  // Clearing the store notifies subscribers synchronously. One may already have signed in.
+  const stillCleared = () =>
+    isAuthSessionCurrent(generation + 1) && !useAuthStore.getState().accessToken;
+  if (!stillCleared()) return;
+  useToastStore.getState().show('error', message);
+  if (stillCleared()) void router.navigate('/login');
+}
+
 function refreshSession(generation: number, refreshToken: string): Promise<string> {
   if (isB2TestMode()) {
     assertCurrentSession(generation);
@@ -139,14 +149,18 @@ function refreshSession(generation: number, refreshToken: string): Promise<strin
       assertCurrentSession(generation);
       return newAccessToken;
     } catch (refreshError) {
-      if (isAuthSessionCurrent(generation)) {
+      if (isB2TestMode() && refreshError instanceof ClearedTrialRefreshError) {
+        reportClearedSession(
+          generation,
+          '로그인 정보를 저장하지 못했습니다. 다시 로그인해 주세요.',
+        );
+      } else if (isAuthSessionCurrent(generation)) {
         if (isPilotMode && getSessionRefreshToken() !== refreshToken) {
           const renewed = useAuthStore.getState().accessToken;
           if (renewed) return renewed;
         }
         useAuthStore.getState().clearSession();
-        useToastStore.getState().show('error', '세션이 만료되었습니다. 다시 로그인해주세요.');
-        router.navigate('/login');
+        reportClearedSession(generation, '세션이 만료되었습니다. 다시 로그인해주세요.');
       }
       throw refreshError;
     }

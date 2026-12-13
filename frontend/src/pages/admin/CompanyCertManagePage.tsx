@@ -18,6 +18,7 @@ import { formatDate, formatDateTime } from '@/utils/format';
 import { CERT_REVIEW_NOTE_MAX } from '@/utils/validation';
 import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
+import { isB2TestMode } from '@/config/appMode';
 import Pagination from '@/components/ui/Pagination';
 import styles from './CompanyCertManagePage.module.css';
 
@@ -58,6 +59,55 @@ function formatBytes(sizeBytes: number): string {
   return `${(sizeBytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function CertificateDownload({
+  certId,
+  document,
+}: {
+  certId: number;
+  document: CompanyCertificationDocument;
+}) {
+  const request = useRef<AbortController | null>(null);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function download() {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setFailed(false);
+    setPending(true);
+    try {
+      const file = await downloadCompanyCertDocument(
+        certId,
+        document.id,
+        createDownloadFallbackFileName(
+          'company-certification-document',
+          document.id,
+          document.originalFilename,
+        ),
+        controller.signal,
+      );
+      if (!controller.signal.aborted) triggerBlobDownload(file);
+    } catch {
+      if (!controller.signal.aborted) setFailed(true);
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
+
+  return (
+    <>
+      <Button variant="ghost" size="sm" loading={pending} onClick={download}>
+        다운로드
+      </Button>
+      {failed && <span role="alert">서류 다운로드에 실패했습니다.</span>}
+    </>
+  );
+}
+
 function getAdminReviewErrorMessage(error: unknown): string {
   const response =
     error && typeof error === 'object' && 'response' in error
@@ -89,7 +139,6 @@ export default function CompanyCertManagePage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [selectedDetailId, setSelectedDetailId] = useState<number | null>(null);
-  const [downloadId, setDownloadId] = useState<number | null>(null);
   const detailRequestId = useRef(0);
   const detailOwnerId = useRef(0);
   const selectedDetailIdRef = useRef<number | null>(null);
@@ -155,11 +204,17 @@ export default function CompanyCertManagePage() {
       if (currentRequestId !== detailRequestId.current || selectedDetailIdRef.current !== certId) {
         return;
       }
+      if (data.id !== certId) {
+        setDetail(null);
+        setDetailError('선택한 신청과 조회 결과가 다릅니다. 신청 내역을 다시 확인해 주세요.');
+        return;
+      }
       setDetail(data);
     } catch {
       if (currentRequestId !== detailRequestId.current || selectedDetailIdRef.current !== certId) {
         return;
       }
+      setDetail(null);
       setDetailError('기업 인증 신청 상세를 불러오지 못했습니다.');
     } finally {
       if (currentRequestId === detailRequestId.current && selectedDetailIdRef.current === certId) {
@@ -240,27 +295,6 @@ export default function CompanyCertManagePage() {
     } finally {
       reviewPendingRef.current = false;
       setReviewLoading(false);
-    }
-  }
-
-  async function handleDownload(document: CompanyCertificationDocument) {
-    if (!detail) return;
-    setDownloadId(document.id);
-    try {
-      const download = await downloadCompanyCertDocument(
-        detail.id,
-        document.id,
-        createDownloadFallbackFileName(
-          'company-certification-document',
-          document.id,
-          document.originalFilename,
-        ),
-      );
-      triggerBlobDownload(download);
-    } catch {
-      setDetailError('서류 다운로드에 실패했습니다.');
-    } finally {
-      setDownloadId(null);
     }
   }
 
@@ -423,21 +457,14 @@ export default function CompanyCertManagePage() {
                 ) : (
                   <div className={styles.documentList}>
                     {detail.documents.map((document) => (
-                      <div key={document.id} className={styles.documentItem}>
+                      <div key={`${detail.id}-${document.id}`} className={styles.documentItem}>
                         <div className={styles.documentMeta}>
                           <strong>{document.originalFilename}</strong>
                           <span>
                             {`${formatBytes(document.sizeBytes)} · ${document.contentType ?? 'unknown'}`}
                           </span>
                         </div>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          loading={downloadId === document.id}
-                          onClick={() => handleDownload(document)}
-                        >
-                          다운로드
-                        </Button>
+                        <CertificateDownload certId={detail.id} document={document} />
                       </div>
                     ))}
                   </div>
@@ -482,6 +509,11 @@ export default function CompanyCertManagePage() {
               ? `${detail?.userNickname ?? '신청자'}의 기업 인증을 ${REVIEW_ACTION_LABELS[reviewAction]} 처리합니다.`
               : ''}
           </p>
+          {isB2TestMode() && (
+            <p className={styles.confirmText}>
+              가오픈에서는 모의 서류만 심사합니다. 실제 서류나 개인정보를 요청하지 마세요.
+            </p>
+          )}
           <label className={styles.noteLabel} htmlFor="company-cert-review-note">
             {reviewAction === 'REVISION_REQUESTED' || reviewAction === 'REJECTED'
               ? '처리 사유 (필수)'

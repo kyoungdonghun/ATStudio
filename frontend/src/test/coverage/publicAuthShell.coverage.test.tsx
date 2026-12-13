@@ -1,3 +1,4 @@
+import { acceptRequiredSignupTerms, trialSignupPolicies } from '@/test/signupFixture';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode, type ReactElement } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -600,6 +601,9 @@ describe('public authentication recovery', () => {
   });
 
   it('registers a business member and reports duplicate and provider failures', async () => {
+    const trial = import.meta.env.VITE_APP_MODE === 'b2-test';
+    if (trial && states.capabilities.capabilities)
+      states.capabilities.capabilities.signupPolicies = trialSignupPolicies;
     renderAt(<SignupPage />, '/signup');
     fireEvent.click(screen.getByRole('button', { name: '기업' }));
     fireEvent.change(screen.getByLabelText('닉네임'), { target: { value: 'business_8' } });
@@ -613,17 +617,18 @@ describe('public authentication recovery', () => {
       target: { value: 'password123' },
     });
     fireEvent.change(screen.getByLabelText('연락처'), { target: { value: '01012345678' } });
-    fireEvent.change(screen.getByLabelText('회사 연락처 (선택)'), {
-      target: { value: '0212345678' },
-    });
+    if (trial) expect(screen.queryByLabelText(/회사 연락처/)).not.toBeInTheDocument();
+    else
+      fireEvent.change(screen.getByLabelText('회사 연락처 (선택)'), {
+        target: { value: '0212345678' },
+      });
 
     fireEvent.click(screen.getByRole('button', { name: '가입하기' }));
     expect(screen.getByText('회사명 또는 업종을 입력해주세요.')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('회사명 또는 업종'), {
       target: { value: '  AT.M Labs  ' },
     });
-    fireEvent.click(screen.getByRole('checkbox', { name: '이용약관 동의 (필수)' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: '개인정보 처리방침 동의 (필수)' }));
+    acceptRequiredSignupTerms();
     fireEvent.click(screen.getByRole('button', { name: '가입하기' }));
     await waitFor(() => expect(mocks.register).toHaveBeenCalledTimes(1));
     expect(mocks.register).toHaveBeenCalledWith({
@@ -631,10 +636,17 @@ describe('public authentication recovery', () => {
       email: 'business@example.com',
       password: 'password123',
       phonePersonal: '010-1234-5678',
-      phoneCompany: '02-1234-5678',
+      phoneCompany: trial ? null : '02-1234-5678',
       job: null,
       companyName: 'AT.M Labs',
       userType: 'BUSINESS',
+      ...(trial
+        ? {
+            ageConfirmed: true,
+            termsVersion: trialSignupPolicies.terms.version,
+            privacyVersion: trialSignupPolicies.privacy.version,
+          }
+        : {}),
       termsAgreed: true,
       privacyAgreed: true,
       marketingAgreed: false,

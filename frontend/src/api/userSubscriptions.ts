@@ -20,6 +20,8 @@ export type AdminSubscriptionCorrectionAction = 'SET_SUBSCRIPTION_STATE';
 
 export interface MySubscription {
   id: number;
+  /** Server-confirmed protection for a current pilot grant. */
+  pilotGrantProtected?: boolean;
   userId?: number;
   userNickname?: string;
   subscription: SubscriptionPlan;

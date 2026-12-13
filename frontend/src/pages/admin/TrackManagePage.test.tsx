@@ -226,8 +226,49 @@ describe('TrackManagePage', () => {
     expect(mocks.fetchAdminTracks).toHaveBeenCalledTimes(2);
   });
 
+  it('explains lost links, retained records and the reversible alternative before deletion', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    const dialog = screen.getByRole('dialog', { name: '음원 삭제' });
+    expect(dialog).toHaveTextContent('좋아요·재생목록·앨범·태그 연결이 삭제');
+    expect(dialog).toHaveTextContent('음원 파일과 다운로드 이력, 라이선스는 유지');
+    expect(dialog).toHaveTextContent('진행 중인 변환은 취소되고 대기 파일은 정리');
+    expect(dialog).toHaveTextContent('수정 화면에서 활성 상태를 해제');
+    fireEvent.click(within(dialog).getByText('닫기'));
+    expect(mocks.deleteTrack).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { error: new Error('response lost'), close: 'escape' },
+    { error: { response: { status: 503 } }, close: 'refresh' },
+  ])('requires a new read after an uncertain delete on $close', async ({ error, close }) => {
+    const refresh = deferred<unknown>();
+    mocks.deleteTrack.mockRejectedValueOnce(error);
+    mocks.fetchAdminTracks
+      .mockResolvedValueOnce({ dataList: [track], pageInfo })
+      .mockReturnValueOnce(refresh.promise);
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    const dialog = within(screen.getByRole('dialog', { name: '음원 삭제' }));
+    fireEvent.click(dialog.getByRole('button', { name: '삭제' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('삭제 결과를 확인하지 못했습니다');
+    expect(dialog.queryByRole('button', { name: /삭제/ })).toBeNull();
+    if (close === 'escape') fireEvent.keyDown(document, { key: 'Escape' });
+    else fireEvent.click(dialog.getByRole('button', { name: '목록 새로고침' }));
+    expect(mocks.fetchAdminTracks).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: '삭제' })).toBeNull();
+    await act(async () =>
+      refresh.resolve({ dataList: [{ ...track, title: '확인한 음원' }], pageInfo }),
+    );
+    expect(await screen.findByText('확인한 음원')).toBeVisible();
+    expect(screen.getByRole('button', { name: '삭제' })).toBeEnabled();
+    expect(mocks.deleteTrack).toHaveBeenCalledExactlyOnceWith(track.id);
+  });
+
   it('keeps a failed delete attached to its target and retries through authoritative refresh', async () => {
-    mocks.deleteTrack.mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(undefined);
+    mocks.deleteTrack
+      .mockRejectedValueOnce({ response: { status: 409 } })
+      .mockResolvedValueOnce(undefined);
     mocks.fetchAdminTracks
       .mockResolvedValueOnce({ dataList: [track], pageInfo })
       .mockResolvedValueOnce({ dataList: [], pageInfo: { ...pageInfo, total: 0, end: 0 } });

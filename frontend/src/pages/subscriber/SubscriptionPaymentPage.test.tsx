@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ const fetchPaymentCommandOutcomeMock = vi.hoisted(() => vi.fn());
 const fetchMySubscriptionMock = vi.hoisted(() => vi.fn());
 const fetchMyBillingAgreementMock = vi.hoisted(() => vi.fn());
 const requestBillingAuthMock = vi.hoisted(() => vi.fn());
+let currentSession = 1;
 const storageKey = 'ats.checkout-prepare-attempt.v1.SUBSCRIBE.1.INDIVIDUAL.MONTHLY';
 const firstAttemptKey = '11111111-1111-4111-8111-111111111111';
 const replacementAttemptKey = '22222222-2222-4222-8222-222222222222';
@@ -37,8 +38,8 @@ vi.mock('@/store/toastStore', () => ({
 }));
 
 vi.mock('@/store/authStore', () => ({
-  getAuthSessionGeneration: () => 1,
-  isAuthSessionCurrent: (generation: number) => generation === 1,
+  getAuthSessionGeneration: () => currentSession,
+  isAuthSessionCurrent: (generation: number) => generation === currentSession,
   useAuthStore: (selector: (state: typeof authState) => unknown) => selector(authState),
 }));
 
@@ -100,6 +101,7 @@ describe('SubscriptionPaymentPage', () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    currentSession = 1;
     sessionStorage.clear();
     authState.user.userType = 'INDIVIDUAL';
     navigateMock.mockReset();
@@ -176,22 +178,43 @@ describe('SubscriptionPaymentPage', () => {
     });
   });
 
-  it.each(['SUBSCRIBE', 'BILLING_AGREEMENT'])(
-    'rejects a LIVE key in B2 before Toss auth for %s',
-    async (purpose) => {
+  it.each([
+    ['SUBSCRIBE', 'MONTHLY', 9900],
+    ['SUBSCRIBE', 'YEARLY', 99000],
+    ['BILLING_AGREEMENT', 'MONTHLY', 0],
+  ])(
+    'rejects a LIVE key in B2 before Toss auth for %s %s',
+    async (purpose, billingCycle, amount) => {
       vi.stubEnv('VITE_APP_MODE', 'b2-test');
       prepareBillingAgreementMock.mockResolvedValue(
-        preparedResponse(
-          { purpose, amount: purpose === 'SUBSCRIBE' ? 9900 : 0 },
-          { clientKey: 'live_ck_fixture' },
-        ),
+        preparedResponse({ purpose, billingCycle, amount }, { clientKey: 'live_ck_fixture' }),
       );
       renderPage(
-        `/subscriptions/checkout?planId=1&userType=INDIVIDUAL&billingCycle=MONTHLY&purpose=${purpose}`,
+        `/subscriptions/checkout?planId=1&userType=INDIVIDUAL&billingCycle=${billingCycle}&purpose=${purpose}`,
       );
       expect(await screen.findByText(/가오픈 중에는 실제 결제/)).toBeInTheDocument();
       expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
       expect(window.TossPayments).not.toHaveBeenCalled();
+      expect(requestBillingAuthMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['SUBSCRIBE', 'BILLING_AGREEMENT'])(
+    'replaces the retry loop with expiry guidance after a protected grant denial (%s)',
+    async (purpose) => {
+      vi.stubEnv('VITE_APP_MODE', 'b2-test');
+      prepareBillingAgreementMock.mockRejectedValue({
+        response: { status: 409, data: { errorCode: 'TRIAL_GRANT_PROTECTED' } },
+      });
+      renderPage(
+        `/subscriptions/checkout?planId=1&userType=INDIVIDUAL&billingCycle=MONTHLY&purpose=${purpose}`,
+      );
+      expect(await screen.findByText(/만료 후 새 구독/)).toBeVisible();
+      expect(screen.queryByRole('button', { name: /다시 시도/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '내 구독에서 만료일 확인' }));
+      expect(navigateMock).toHaveBeenCalledWith('/subscriptions/manage');
+      expect(prepareBillingAgreementMock).toHaveBeenCalledTimes(1);
       expect(requestBillingAuthMock).not.toHaveBeenCalled();
     },
   );
@@ -217,6 +240,24 @@ describe('SubscriptionPaymentPage', () => {
     await waitFor(() => expect(requestBillingAuthMock).toHaveBeenCalledOnce());
     expect(window.TossPayments).toHaveBeenCalledWith('test_ck_billing');
   });
+
+  it.each(['replacement', 'unmount'])(
+    'does not start card authorization after %s while waiting for the SDK',
+    async (change) => {
+      const view = renderPage();
+      const submit = await screen.findByRole('button', { name: '결제수단 등록 및 첫 결제하기' });
+      for (const checkbox of screen.getAllByRole('checkbox')) fireEvent.click(checkbox);
+      expect(submit).toBeEnabled();
+      await act(async () => {
+        fireEvent.click(submit);
+        if (change === 'replacement') currentSession++;
+        else view.unmount();
+      });
+      expect(window.TossPayments).not.toHaveBeenCalled();
+      expect(requestBillingAuthMock).not.toHaveBeenCalled();
+      expect(toastShowMock).not.toHaveBeenCalled();
+    },
+  );
 
   it('prepares recurring billing by default for checkout', async () => {
     renderPage();
@@ -391,6 +432,7 @@ describe('SubscriptionPaymentPage', () => {
   ])(
     'discloses a LIVE %s first charge before billing auth',
     async (cycle, amount, price, period) => {
+      vi.stubEnv('VITE_APP_MODE', 'full');
       prepareBillingAgreementMock.mockResolvedValue(
         preparedResponse({ billingCycle: cycle, amount }, { clientKey: 'live_ck_fixture' }),
       );
@@ -408,6 +450,7 @@ describe('SubscriptionPaymentPage', () => {
   );
 
   it('discloses LIVE card re-registration without an immediate charge', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'full');
     prepareBillingAgreementMock.mockResolvedValue(
       preparedResponse(
         { purpose: 'BILLING_AGREEMENT', amount: 0 },

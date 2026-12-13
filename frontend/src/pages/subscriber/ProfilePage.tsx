@@ -28,7 +28,7 @@ import {
   PASSWORD_MIN,
 } from '@/utils/validation';
 import Button from '@/components/ui/Button';
-import { useAuthStore } from '@/store/authStore';
+import { getAuthSessionGeneration, isAuthSessionCurrent, useAuthStore } from '@/store/authStore';
 import styles from './ProfilePage.module.css';
 
 const SUB_STATUS_LABELS: Record<string, string> = {
@@ -108,6 +108,11 @@ function isActivityTabKey(value: string | null): value is ActivityTabKey {
 type SubscriptionLoadState = 'loading' | 'success' | 'empty' | 'error';
 
 export default function ProfilePage() {
+  const session = useAuthStore(() => getAuthSessionGeneration());
+  return <AccountProfile key={session} session={session} />;
+}
+
+function AccountProfile({ session }: { session: number }) {
   const navigate = useNavigate();
   const updateAuthUser = useAuthStore((state) => state.updateUser);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -254,6 +259,9 @@ export default function ProfilePage() {
       return;
     }
 
+    const ownsProfile = () =>
+      isAuthSessionCurrent(session) && useAuthStore.getState().user?.id === profile.id;
+    if (!ownsProfile()) return;
     setProfileMsg(null);
     setProfileError(null);
     setNickname(normalizedNickname);
@@ -288,6 +296,7 @@ export default function ProfilePage() {
       setSavingProfile(true);
       if (normalizedNickname !== profile.nickname) {
         const nicknameCheck = await checkNicknameAvailability(normalizedNickname);
+        if (!ownsProfile()) return;
         if (!nicknameCheck.available) {
           setProfileError('이미 사용 중인 닉네임입니다.');
           return;
@@ -295,6 +304,7 @@ export default function ProfilePage() {
       }
       if (phonePersonal !== originalPhonePersonal) {
         const phoneCheck = await checkPhoneAvailability(phonePersonal);
+        if (!ownsProfile()) return;
         if (!phoneCheck.available) {
           setProfileError('이미 등록된 전화번호입니다.');
           return;
@@ -309,7 +319,8 @@ export default function ProfilePage() {
         companyName: isBusinessUser ? normalizedCompanyName : null,
       });
       const updatedProfile = response.data.data;
-      if (!updateAuthUser(updatedProfile)) {
+      if (!ownsProfile()) return;
+      if (updatedProfile.id !== profile.id || !updateAuthUser(updatedProfile)) {
         setProfileError(
           '프로필 저장값을 브라우저와 동기화하지 못했습니다. 다시 로그인한 뒤 재시도해주세요.',
         );
@@ -528,7 +539,11 @@ export default function ProfilePage() {
                   <div className={styles.infoRow}>
                     <span className={styles.infoLabel}>{'결제 주기'}</span>
                     <span className={styles.infoValue}>
-                      {mySub.billingCycle === 'YEARLY' ? '연간' : '월간'}
+                      {isB2TestMode() && mySub.pilotGrantProtected
+                        ? '자동 갱신 없음'
+                        : mySub.billingCycle === 'YEARLY'
+                          ? '연간'
+                          : '월간'}
                     </span>
                   </div>
                   <div className={styles.infoRow}>
@@ -541,7 +556,9 @@ export default function ProfilePage() {
                             : styles.statusInactive
                         }
                       >
-                        {SUB_STATUS_LABELS[mySub.status] ?? mySub.status}
+                        {isB2TestMode() && mySub.pilotGrantProtected
+                          ? '지인 시험 이용권'
+                          : (SUB_STATUS_LABELS[mySub.status] ?? mySub.status)}
                       </span>
                     </span>
                   </div>

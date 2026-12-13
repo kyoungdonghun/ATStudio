@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
 const states = vi.hoisted(() => ({
   auth: {
     authenticated: false,
+    trialStatus: 'accepted',
     accessToken: null as string | null,
     user: null as User | null,
     role: 'GUEST' as 'GUEST' | 'USER' | 'ADMIN',

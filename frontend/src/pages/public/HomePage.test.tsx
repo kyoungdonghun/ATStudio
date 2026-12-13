@@ -73,7 +73,11 @@ describe('HomePage tag discovery', () => {
 
     expect(heroTitle).toHaveTextContent(/창작자를 위한\s*최고의 음악/);
     expect(
-      screen.getByText(/창작자를 위한 고품질 라이선스 음악\.\s*구독 하나로 무제한 사용하세요\./),
+      screen.getByText(
+        import.meta.env.VITE_APP_MODE === 'b2-test'
+          ? /창작자를 위한 고품질 라이선스 음악\.\s*가오픈 기간에 구독을 체험해 보세요\./
+          : /창작자를 위한 고품질 라이선스 음악\.\s*구독 하나로 무제한 사용하세요\./,
+      ),
     ).toBeInTheDocument();
     expect(footer).toHaveTextContent(/창작자를 위한\s*음악 라이선스 플랫폼/);
     expect(heroTitle).not.toHaveTextContent('쇼츠를 위한');

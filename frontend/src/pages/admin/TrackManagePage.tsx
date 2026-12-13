@@ -4,6 +4,7 @@ import { publicationReadiness } from '@/utils/audioProcessing';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { fetchAdminTracks, deleteTrack, type AdminTrackListItem } from '@/api/tracks';
+import { isAmbiguousMutationError } from '@/api/loadError';
 import type { PageInfo } from '@/types';
 import { isListeningMode } from '@/config/appMode';
 import { useAdminTrackThumbnail } from '@/hooks/useAdminTrackThumbnail';
@@ -20,6 +21,8 @@ const PAGE_SIZE = 20;
 const MAX_BACKEND_PAGE = 2_147_483_647;
 const TRACK_LOAD_ERROR = '음원 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
 const TRACK_DELETE_ERROR = '음원을 삭제하지 못했습니다. 같은 음원에서 다시 시도해 주세요.';
+const TRACK_DELETE_UNKNOWN =
+  '삭제 결과를 확인하지 못했습니다. 다시 삭제하지 말고 목록을 새로고침해 음원 상태와 연결 정보를 확인하세요.';
 const TRACK_REFRESH_ERROR =
   '삭제는 완료됐지만 최신 목록을 불러오지 못했습니다. 목록 새로고침을 다시 시도해 주세요.';
 
@@ -72,6 +75,7 @@ export default function TrackManagePage() {
   const [deleteTarget, setDeleteTarget] = useState<AdminTrackListItem | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteUncertain = deleteError === TRACK_DELETE_UNKNOWN;
   const [deleteCommitted, setDeleteCommitted] = useState(false);
   const deletePendingRef = useRef(false);
   const deleteCommittedRef = useRef(false);
@@ -180,7 +184,7 @@ export default function TrackManagePage() {
   }
 
   function openDelete(track: AdminTrackListItem) {
-    if (isListeningMode || deletePendingRef.current) return;
+    if (isListeningMode || deletePendingRef.current || deleteUncertain) return;
     deleteGenerationRef.current += 1;
     setDeleteTarget(track);
     setDeleteError(null);
@@ -190,6 +194,7 @@ export default function TrackManagePage() {
 
   function closeDeleteModal() {
     if (isListeningMode || deletePendingRef.current) return;
+    if (deleteUncertain) void loadTracks();
     deleteGenerationRef.current += 1;
     setDeleteTarget(null);
     setDeleteError(null);
@@ -198,7 +203,13 @@ export default function TrackManagePage() {
   }
 
   async function handleDelete() {
-    if (isListeningMode || !deleteTarget || deletePendingRef.current || deleteCommittedRef.current)
+    if (
+      isListeningMode ||
+      !deleteTarget ||
+      deletePendingRef.current ||
+      deleteCommittedRef.current ||
+      deleteUncertain
+    )
       return;
     const targetID = deleteTarget.id;
     const generation = deleteGenerationRef.current;
@@ -220,8 +231,10 @@ export default function TrackManagePage() {
       } else if (ownsDelete() && deleteCommittedRef.current) {
         setDeleteError(TRACK_REFRESH_ERROR);
       }
-    } catch {
-      if (ownsDelete()) setDeleteError(TRACK_DELETE_ERROR);
+    } catch (error) {
+      if (ownsDelete()) {
+        setDeleteError(isAmbiguousMutationError(error) ? TRACK_DELETE_UNKNOWN : TRACK_DELETE_ERROR);
+      }
     } finally {
       deletePendingRef.current = false;
       if (ownsDelete()) setDeleting(false);
@@ -436,7 +449,7 @@ export default function TrackManagePage() {
                             type="button"
                             className={styles.actBtnDanger}
                             onClick={() => openDelete(track)}
-                            disabled={deleting}
+                            disabled={deleting || deleteUncertain}
                           >
                             삭제
                           </button>
@@ -464,7 +477,13 @@ export default function TrackManagePage() {
         >
           <div className={styles.modalBody}>
             <strong>{deleteTarget?.title}</strong> 음원을 삭제하시겠습니까?
-            <br />이 작업은 기존 정책에 따라 비활성화로 처리됩니다.
+            <p>
+              음원이 비활성화되고 좋아요·재생목록·앨범·태그 연결이 삭제됩니다. 다시 활성화해도
+              연결은 복구되지 않습니다.
+            </p>
+            <p>등록된 음원 파일과 다운로드 이력, 라이선스는 유지됩니다.</p>
+            <p>삭제하거나 비활성화하면 진행 중인 변환은 취소되고 대기 파일은 정리됩니다.</p>
+            <p>노출만 중지하려면 이 창을 닫고 수정 화면에서 활성 상태를 해제하세요.</p>
           </div>
           {deleteError && (
             <div className={styles.modalError} role="alert">
@@ -475,7 +494,11 @@ export default function TrackManagePage() {
             <Button variant="ghost" size="sm" onClick={closeDeleteModal} disabled={deleting}>
               닫기
             </Button>
-            {deleteCommitted ? (
+            {deleteUncertain ? (
+              <Button size="sm" onClick={closeDeleteModal}>
+                목록 새로고침
+              </Button>
+            ) : deleteCommitted ? (
               <Button size="sm" loading={deleting} onClick={() => void retryCommittedRefresh()}>
                 목록 새로고침
               </Button>

@@ -7,40 +7,38 @@ interface PaginationProps {
   onPageChange: (page: number) => void;
 }
 
-function buildPageRange(pageInfo: PageInfo): (number | 'ellipsis')[] {
-  const { start, end } = pageInfo;
-  const totalPages = Math.ceil(pageInfo.total / pageInfo.size);
+function buildPageRange(page: number, totalPages: number): (number | 'ellipsis')[] {
+  const start = Math.max(1, Math.min(page - 2, totalPages - 4));
+  const end = Math.min(totalPages, start + 4);
   const result: (number | 'ellipsis')[] = [];
-
-  for (let i = start; i <= end; i++) {
-    result.push(i);
-  }
-
-  if (end < totalPages) {
-    result.push('ellipsis');
-    result.push(totalPages);
-  }
-
+  if (start > 1) result.push(1);
+  if (start > 2) result.push('ellipsis');
+  for (let i = start; i <= end; i++) result.push(i);
+  if (end < totalPages - 1) result.push('ellipsis');
+  if (end < totalPages) result.push(totalPages);
   return result;
 }
 
 export default function Pagination({ pageInfo, currentPage, onPageChange }: PaginationProps) {
-  if (pageInfo.total === 0) return null;
+  if (pageInfo.total <= 0 || pageInfo.size <= 0) return null;
+  // The API's prev/next flags describe groups of pages, not adjacent pages.
+  const totalPages = Math.ceil(pageInfo.total / pageInfo.size);
+  const page = Math.max(1, Math.min(currentPage, totalPages));
 
   return (
     <nav className={styles.pagination} aria-label="페이지 탐색">
       <button
         type="button"
         className={styles.btn}
-        disabled={!pageInfo.prev}
-        onClick={() => onPageChange(currentPage - 1)}
+        disabled={page === 1}
+        onClick={() => onPageChange(page - 1)}
         aria-label="이전 페이지"
         title="이전 페이지"
       >
         {'\u2039'}
       </button>
 
-      {buildPageRange(pageInfo).map((item, idx) =>
+      {buildPageRange(page, totalPages).map((item, idx) =>
         item === 'ellipsis' ? (
           <span key={`e-${idx}`} className={styles.ellipsis}>
             {'\u2026'}
@@ -49,10 +47,10 @@ export default function Pagination({ pageInfo, currentPage, onPageChange }: Pagi
           <button
             type="button"
             key={item}
-            className={`${styles.btn} ${item === currentPage ? styles.btnActive : ''}`}
+            className={`${styles.btn} ${item === page ? styles.btnActive : ''} ${Math.abs(item - page) > 1 ? styles.distant : ''}`}
             onClick={() => onPageChange(item)}
             aria-label={`${item}페이지`}
-            aria-current={item === currentPage ? 'page' : undefined}
+            aria-current={item === page ? 'page' : undefined}
           >
             {item}
           </button>
@@ -62,8 +60,8 @@ export default function Pagination({ pageInfo, currentPage, onPageChange }: Pagi
       <button
         type="button"
         className={styles.btn}
-        disabled={!pageInfo.next}
-        onClick={() => onPageChange(currentPage + 1)}
+        disabled={page === totalPages}
+        onClick={() => onPageChange(page + 1)}
         aria-label="다음 페이지"
         title="다음 페이지"
       >

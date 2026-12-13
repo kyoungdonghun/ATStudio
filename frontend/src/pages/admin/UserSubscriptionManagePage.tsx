@@ -123,6 +123,11 @@ export default function UserSubscriptionManagePage() {
     <div className={styles.page}>
       <h1 className={styles.title}>{'사용자 구독 관리'}</h1>
 
+      <p className={styles.operatorNotice}>
+        대시보드 구독자 수에는 활성 상태만 포함됩니다. 취소된 구독도 만료일까지 이용 기간이 남을 수
+        있습니다.
+      </p>
+
       {success ? (
         <div className={styles.successBanner} role="status">
           {success}
@@ -179,15 +184,21 @@ export default function UserSubscriptionManagePage() {
                 <td>
                   <Button
                     size="sm"
-                    disabled={correctionMutationOwned}
+                    disabled={correctionMutationOwned || sub.pilotGrantProtected}
+                    aria-describedby={sub.pilotGrantProtected ? `grant-hint-${sub.id}` : undefined}
                     onClick={() => {
-                      if (correctionMutationOwnedRef.current) return;
+                      if (correctionMutationOwnedRef.current || sub.pilotGrantProtected) return;
                       setSuccess(null);
                       setCorrectionTarget(sub);
                     }}
                   >
                     구독 이용권 조정
                   </Button>
+                  {sub.pilotGrantProtected && (
+                    <small className={styles.grantHint} id={`grant-hint-${sub.id}`}>
+                      기존 이용권 만료일까지 조정 불가
+                    </small>
+                  )}
                 </td>
               </tr>
             ))}

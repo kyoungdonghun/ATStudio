@@ -442,6 +442,62 @@ describe('player persistence', () => {
     expect(loadPlayHistory()).toEqual([]);
   });
 
+  it('updates complete cached entries and removes missing tracks after a successful batch', async () => {
+    const playedAt = '2026-12-01T00:00:00Z';
+    localStorage.setItem(
+      'playHistory',
+      JSON.stringify([
+        { track: { ...track, title: 'Old' }, playedAt },
+        { track: secondTrack, playedAt },
+      ]),
+    );
+    apiMocks.fetchPlayableTracks.mockResolvedValueOnce([track]);
+    const { hydratePlayHistory, loadPlayHistory } = await import('@/store/playerStore');
+    await expect(hydratePlayHistory()).resolves.toEqual([{ track, playedAt }]);
+    expect(loadPlayHistory()).toEqual([{ track, playedAt }]);
+  });
+
+  it('keeps a newer replay when its id is missing from an older batch', async () => {
+    localStorage.setItem(
+      'playHistory',
+      JSON.stringify([{ track, playedAt: '2026-12-01T00:00:00Z' }]),
+    );
+    const request = deferred<PlayableTrack[]>();
+    apiMocks.fetchPlayableTracks.mockReturnValueOnce(request.promise);
+    const { hydratePlayHistory, savePlayHistory } = await import('@/store/playerStore');
+    const hydration = hydratePlayHistory();
+    savePlayHistory({ ...track, title: 'Replay' });
+    request.resolve([]);
+    expect((await hydration)[0]?.track.title).toBe('Replay');
+  });
+
+  it('does not replace browser records with malformed batch data', async () => {
+    const saved = JSON.stringify([{ track, playedAt: '2026-12-01T00:00:00Z' }]);
+    localStorage.setItem('playHistory', saved);
+    apiMocks.fetchPlayableTracks.mockResolvedValueOnce([{ id: 7 }]);
+    const { hydratePlayHistory } = await import('@/store/playerStore');
+    await expect(hydratePlayHistory()).rejects.toThrow('Invalid playable track list');
+    expect(localStorage.getItem('playHistory')).toBe(saved);
+  });
+
+  it.each([
+    ['unrequested', [thirdTrack]],
+    ['duplicate', [track, track]],
+  ] as const)('rejects a batch with %s ids without pruning the snapshot', async (_, returned) => {
+    const playedAt = '2026-12-01T00:00:00Z';
+    const saved = JSON.stringify([
+      { track, playedAt },
+      { track: secondTrack, playedAt },
+    ]);
+    localStorage.setItem('playHistory', saved);
+    apiMocks.fetchPlayableTracks.mockResolvedValueOnce(returned).mockResolvedValueOnce([]);
+    const { hydratePlayHistory } = await import('@/store/playerStore');
+    await expect(hydratePlayHistory()).rejects.toThrow('Invalid playable track list');
+    expect(localStorage.getItem('playHistory')).toBe(saved);
+    await expect(hydratePlayHistory()).resolves.toEqual([]);
+    expect(localStorage.getItem('playHistory')).toBe('[]');
+  });
+
   it('preserves pending legacy history when a new play is saved before hydration', async () => {
     localStorage.setItem(
       'playHistory',

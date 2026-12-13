@@ -150,12 +150,55 @@ describe('CompanyCertApplyPage', () => {
     expect(screen.getByLabelText('기업 인증 서류 선택')).toBeInTheDocument();
   });
 
-  it('shows the backend validation message when application submission fails', async () => {
+  it('shows only the fixed B2 sample instructions and reconfirms changed files', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    getSetting.mockResolvedValue('대표자 신분증 사본');
+    renderPage();
+    const input = await screen.findByLabelText('기업 인증 서류 선택');
+    expect(screen.getByText(/시험용 모의 서류만/)).toBeVisible();
+    expect(screen.queryByText(/신분증|사업자등록증/)).toBeNull();
+    expect(getSetting).not.toHaveBeenCalled();
+    const check = screen.getByRole('checkbox', { name: /모의 서류임을/ });
+    const submit = screen.getByRole('button', { name: '신청하기' });
+    expect(check).toBeDisabled();
+    const file = sizedFile('sample.pdf', MB);
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(submit).toBeDisabled();
+    fireEvent.submit(submit.closest('form')!);
+    expect(applyCompanyCert).not.toHaveBeenCalled();
+    fireEvent.click(check);
+    expect(submit).toBeEnabled();
+    fireEvent.change(input, { target: { files: [sizedFile('extra.pdf', MB)] } });
+    expect(check).not.toBeChecked();
+    fireEvent.click(check);
+    fireEvent.click(screen.getByRole('button', { name: 'extra.pdf 제거' }));
+    expect(check).not.toBeChecked();
+    fireEvent.click(check);
+    fireEvent.click(submit);
+    expect(await screen.findByText('인증 현황')).toBeVisible();
+    expect(applyCompanyCert).toHaveBeenCalledExactlyOnceWith([file]);
+  });
+
+  it('shows the backend validation message when application submission fails', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', '');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    getSetting.mockResolvedValue('운영용 안내');
     applyCompanyCert.mockRejectedValue({
       response: { status: 400, data: { message: '파일 서명을 확인해주세요.' } },
     });
     renderPage();
     const input = await screen.findByLabelText('기업 인증 서류 선택');
+    expect(await screen.findByText('운영용 안내')).toBeVisible();
+    expect(screen.queryByRole('checkbox')).toBeNull();
     fireEvent.change(input, { target: { files: [sizedFile('certificate.pdf', MB)] } });
 
     fireEvent.click(screen.getByRole('button', { name: '신청하기' }));

@@ -1,5 +1,6 @@
 /** Screen K-10: Site settings (admin) */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isB2TestMode } from '@/config/appMode';
 import { getSetting, updateSetting } from '@/api/settings';
 import { useToastStore } from '@/store/toastStore';
 import Button from '@/components/ui/Button';
@@ -82,7 +83,9 @@ export default function SiteSettingsPage() {
       <div className={styles.card}>
         <h2 className={styles.cardTitle}>{'기업 인증 가이드'}</h2>
         <p className={styles.cardDesc}>
-          {'기업 인증 신청 페이지에 표시되는 안내 문구입니다. 줄바꿈으로 항목을 구분합니다.'}
+          {isB2TestMode()
+            ? '가오픈 신청 화면에는 모의 서류 전용 안내만 표시됩니다. 아래에 저장한 문구는 정식 운영용입니다.'
+            : '기업 인증 신청 페이지에 표시되는 안내 문구입니다. 줄바꿈으로 항목을 구분합니다.'}
         </p>
         <textarea
           className={styles.textarea}

@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => ({
 const authState = vi.hoisted(() => ({
   user: { id: 7 },
   accessToken: 'admin-token',
-  role: 'ADMIN' as const,
+  role: 'ADMIN' as 'ADMIN' | 'USER' | 'GUEST',
 }));
 
 vi.mock('@/api/notices', () => mocks);
@@ -120,12 +120,78 @@ describe('Notice ADMIN create and edit pages', () => {
     Object.values(mocks).forEach((mock) => mock.mockReset());
     clearNoticeCreateObservation();
     sessionStorage.clear();
+    authState.role = 'ADMIN';
     authState.user = { id: 7 };
     authState.accessToken = 'admin-token';
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('links the creation screen and both admin views to the matching edit and deletion form', async () => {
+    mocks.fetchNotices.mockResolvedValue({ ...emptyPage, dataList: [notice(21), notice(39)] });
+    mocks.fetchNotice.mockResolvedValue(notice(39));
+    mocks.fetchAdminNotice.mockResolvedValue(editProjection('Notice 39'));
+    const router = createMemoryRouter(
+      [
+        { path: '/admin/notices/new', element: <NoticeCreatePage /> },
+        { path: '/notices', element: <NoticeListPage /> },
+        { path: '/notices/:noticeId', element: <NoticeDetailPage /> },
+        { path: '/admin/notices/:noticeId/edit', element: <NoticeEditPage /> },
+      ],
+      { initialEntries: ['/admin/notices/new'] },
+    );
+    render(<RouterProvider router={router} />);
+    fireEvent.click(screen.getByRole('link', { name: '기존 공지 관리' }));
+    expect(await screen.findByRole('link', { name: 'Notice 21 수정·삭제' })).toHaveAttribute(
+      'href',
+      '/admin/notices/21/edit',
+    );
+    fireEvent.click(screen.getByRole('link', { name: 'Notice 39' }));
+    fireEvent.click(await screen.findByRole('link', { name: '공지 수정·삭제' }));
+    expect(router.state.location.pathname).toBe('/admin/notices/39/edit');
+    expect(await screen.findByDisplayValue('Notice 39')).toBeVisible();
+    expect(screen.getByRole('button', { name: '공지사항 삭제' })).toBeEnabled();
+    expect(mocks.deleteNotice).not.toHaveBeenCalled();
+  });
+
+  it('rejects mismatched notice content and attachments before exposing admin actions', async () => {
+    mocks.fetchNotice
+      .mockResolvedValueOnce({
+        ...notice(8),
+        attachments: [{ id: 11, originalName: 'other.pdf', fileSize: 100 }],
+      })
+      .mockResolvedValueOnce(notice(9));
+    renderRoute(<NoticeDetailPage />, '/notices/:noticeId', '/notices/9');
+    expect(await screen.findByRole('heading', { level: 1 })).not.toHaveTextContent('Notice 8');
+    expect(screen.queryByRole('button', { name: 'other.pdf' })).toBeNull();
+    expect(screen.queryByRole('link', { name: '공지 수정·삭제' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByRole('link', { name: '공지 수정·삭제' })).toHaveAttribute(
+      'href',
+      '/admin/notices/9/edit',
+    );
+    expect(mocks.downloadNoticeAttachment).not.toHaveBeenCalled();
+  });
+
+  it.each(['USER', 'GUEST'] as const)('hides admin links for %s', async (role) => {
+    authState.role = role;
+    mocks.fetchNotices.mockResolvedValue({ ...emptyPage, dataList: [notice(21)] });
+    mocks.fetchNotice.mockResolvedValue(notice(21));
+    const router = createMemoryRouter(
+      [
+        { path: '/notices', element: <NoticeListPage /> },
+        { path: '/notices/:noticeId', element: <NoticeDetailPage /> },
+      ],
+      { initialEntries: ['/notices'] },
+    );
+    render(<RouterProvider router={router} />);
+    const detail = await screen.findByRole('link', { name: 'Notice 21' });
+    expect(screen.queryByRole('link', { name: /수정·삭제|공지 작성/ })).toBeNull();
+    fireEvent.click(detail);
+    expect(await screen.findByRole('heading', { name: 'Notice 21' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: /수정·삭제/ })).toBeNull();
   });
 
   it('uses associated Korean controls, the canonical content maximum, and one create fence', async () => {

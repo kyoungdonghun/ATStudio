@@ -1,8 +1,10 @@
 import { useLayoutEffect, useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
+  fetchPlayableTracks: vi.fn(),
   fetchMyPlaylists: vi.fn(),
   fetchPlaylistDetail: vi.fn(),
   createPlaylist: vi.fn(),
@@ -13,6 +15,7 @@ const api = vi.hoisted(() => ({
   fetchLikes: vi.fn(),
   getApiErrorCode: vi.fn(),
 }));
+vi.mock('@/api/tracks', () => ({ fetchPlayableTracks: api.fetchPlayableTracks }));
 
 vi.mock('@/api/playlists', () => ({
   fetchMyPlaylists: api.fetchMyPlaylists,
@@ -30,6 +33,7 @@ vi.mock('@/api/client', () => ({
 }));
 
 import HistoryModal from '@/components/player/HistoryModal';
+import PlayHistoryPage from '@/pages/subscriber/PlayHistoryPage';
 import PlaylistDrawer from '@/components/player/PlaylistDrawer';
 import { useAuthStore } from '@/store/authStore';
 import { usePlayerStore } from '@/store/playerStore';
@@ -157,6 +161,16 @@ describe('player auxiliary components', () => {
   });
 
   it('loads local history, plays an entry, and deletes it', async () => {
+    api.fetchPlayableTracks.mockResolvedValueOnce([
+      {
+        id: 7,
+        title: 'Yesterday',
+        artistName: 'Artist',
+        duration: 180,
+        thumbnail: '/yesterday.png',
+        waveformData: null,
+      },
+    ]);
     localStorage.setItem(
       'playHistory',
       JSON.stringify([
@@ -189,6 +203,16 @@ describe('player auxiliary components', () => {
   });
 
   it('clears all local history entries', async () => {
+    api.fetchPlayableTracks.mockResolvedValueOnce([
+      {
+        id: 8,
+        title: 'Today',
+        artistName: 'Artist',
+        duration: 180,
+        thumbnail: null,
+        waveformData: null,
+      },
+    ]);
     localStorage.setItem(
       'playHistory',
       JSON.stringify([
@@ -207,12 +231,74 @@ describe('player auxiliary components', () => {
     );
     render(<HistoryModal open onClose={vi.fn()} />);
     await screen.findByText('Today');
+    expect(screen.getByText(/다른 계정도 기록을 보고 삭제/)).toBeVisible();
     const clearButton = screen
       .getAllByRole('button')
       .find((button) => button.textContent?.includes('전체'));
     fireEvent.click(clearButton!);
     expect(screen.queryByText('Today')).not.toBeInTheDocument();
     expect(localStorage.getItem('playHistory')).toBeNull();
+  });
+
+  it('retains the browser record on failure, retries, and rechecks an open modal on every visit', async () => {
+    const track = {
+      id: 7,
+      title: 'Old',
+      artistName: 'Artist',
+      duration: 180,
+      thumbnail: null,
+      waveformData: null,
+    };
+    const snapshot = JSON.stringify([{ track, playedAt: '2026-07-17T01:00:00Z' }]);
+    localStorage.setItem('playHistory', snapshot);
+    api.fetchPlayableTracks
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce([{ ...track, title: 'Revised' }])
+      .mockResolvedValueOnce([]);
+    const modal = render(<HistoryModal open onClose={vi.fn()} />);
+    await screen.findByRole('alert');
+    expect(localStorage.getItem('playHistory')).toBe(snapshot);
+    expect(screen.queryByText('Old')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
+    expect(await screen.findByText('Revised')).toBeVisible();
+    modal.rerender(<HistoryModal open={false} onClose={vi.fn()} />);
+    modal.rerender(<HistoryModal open onClose={vi.fn()} />);
+    expect(await screen.findByText('재생기록이 없습니다.')).toBeVisible();
+    expect(localStorage.getItem('playHistory')).toBe('[]');
+  });
+
+  it('retires excluded and deleted links on a history page behind an open player modal', async () => {
+    const track = {
+      id: 7,
+      title: 'First play',
+      artistName: 'Artist',
+      duration: 180,
+      thumbnail: null,
+      waveformData: null,
+    };
+    const excluded = { ...track, id: 8, title: 'Retired play' };
+    const playedAt = '2026-07-17T01:00:00Z';
+    localStorage.setItem(
+      'playHistory',
+      JSON.stringify([
+        { track, playedAt },
+        { track: excluded, playedAt },
+      ]),
+    );
+    api.fetchPlayableTracks.mockResolvedValueOnce([track, excluded]).mockResolvedValueOnce([track]);
+    render(
+      <MemoryRouter>
+        <PlayHistoryPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('link', { name: 'Retired play' })).toBeVisible();
+    const modal = render(<HistoryModal open onClose={vi.fn()} />);
+    const remove = await screen.findByRole('button', { name: '삭제' });
+    expect(screen.queryByText('Retired play')).not.toBeInTheDocument();
+    fireEvent.click(remove);
+    modal.unmount();
+    expect(screen.queryByRole('link', { name: 'First play' })).not.toBeInTheDocument();
+    expect(screen.getByText('재생 기록이 없습니다.')).toBeVisible();
   });
 
   it('hides the drawer when closed and blocks anonymous playlist data', async () => {

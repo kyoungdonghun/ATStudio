@@ -80,6 +80,7 @@ import static org.mockito.BDDMockito.given;
 @DisplayName("Billing agreement prepare idempotency integration tests (supplemental H2)")
 class BillingAgreementPrepareIdempotencyIntegrationTest {
 
+    private static final BigDecimal FIXTURE_MONTHLY_PRICE = BigDecimal.valueOf(9900);
     private static final String PREPARE_KEY = "123e4567-e89b-42d3-a456-426614174000";
     private static final String FRESH_PREPARE_KEY = "223e4567-e89b-42d3-a456-426614174000";
 
@@ -390,7 +391,7 @@ class BillingAgreementPrepareIdempotencyIntegrationTest {
                 .subscription(subscription)
                 .billingAgreement(agreement)
                 .billingCycle(BillingCycle.MONTHLY)
-                .amount(subscription.getPriceMonthly())
+                .amount(FIXTURE_MONTHLY_PRICE)
                 .currency("KRW")
                 .expiresAt(LocalDateTime.now().plusMinutes(10))
                 .build();
@@ -579,7 +580,7 @@ class BillingAgreementPrepareIdempotencyIntegrationTest {
                 .name(name + "-" + customerSequence.incrementAndGet())
                 .description("Focused prepare test")
                 .userType(userType)
-                .priceMonthly(BigDecimal.valueOf(9900))
+                .priceMonthly(FIXTURE_MONTHLY_PRICE)
                 .priceYearly(BigDecimal.valueOf(99000))
                 .downloadPerDay(10)
                 .maxWhitelistChannels(3)
