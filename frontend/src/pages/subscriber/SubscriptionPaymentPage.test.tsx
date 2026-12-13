@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SubscriptionPaymentPage from '@/pages/subscriber/SubscriptionPaymentPage';
 
 const navigateMock = vi.hoisted(() => vi.fn());
@@ -37,6 +37,8 @@ vi.mock('@/store/toastStore', () => ({
 }));
 
 vi.mock('@/store/authStore', () => ({
+  getAuthSessionGeneration: () => 1,
+  isAuthSessionCurrent: (generation: number) => generation === 1,
   useAuthStore: (selector: (state: typeof authState) => unknown) => selector(authState),
 }));
 
@@ -94,6 +96,8 @@ function preparedResponse(
 }
 
 describe('SubscriptionPaymentPage', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   beforeEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
@@ -170,6 +174,48 @@ describe('SubscriptionPaymentPage', () => {
         status: 'ACTIVE',
       },
     });
+  });
+
+  it.each(['SUBSCRIBE', 'BILLING_AGREEMENT'])(
+    'rejects a LIVE key in B2 before Toss auth for %s',
+    async (purpose) => {
+      vi.stubEnv('VITE_APP_MODE', 'b2-test');
+      prepareBillingAgreementMock.mockResolvedValue(
+        preparedResponse(
+          { purpose, amount: purpose === 'SUBSCRIBE' ? 9900 : 0 },
+          { clientKey: 'live_ck_fixture' },
+        ),
+      );
+      renderPage(
+        `/subscriptions/checkout?planId=1&userType=INDIVIDUAL&billingCycle=MONTHLY&purpose=${purpose}`,
+      );
+      expect(await screen.findByText(/가오픈 중에는 실제 결제/)).toBeInTheDocument();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      expect(window.TossPayments).not.toHaveBeenCalled();
+      expect(requestBillingAuthMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('discloses B2 expiration before all five required confirmations and TEST authorization', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    renderPage();
+    expect(await screen.findByText(/시험 구독과 라이선스는 초기화/)).toHaveTextContent(
+      '정식 판매용 라이선스로 전환되지 않습니다.',
+    );
+    expect(screen.getByText(/정식 판매 조건의 기존 게시물/)).toHaveTextContent(
+      '외부 게시·납품·광고에는 정식 이용권이 필요합니다.',
+    );
+    expect(screen.getByText(/테스트 환경에서 첫 결제/)).toHaveTextContent('실제 청구는 없습니다');
+    const submit = screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' });
+    const checks = screen.getAllByRole('checkbox');
+    expect(checks).toHaveLength(5);
+    for (const item of checks) {
+      expect(submit).toBeDisabled();
+      fireEvent.click(item);
+    }
+    fireEvent.click(submit);
+    await waitFor(() => expect(requestBillingAuthMock).toHaveBeenCalledOnce());
+    expect(window.TossPayments).toHaveBeenCalledWith('test_ck_billing');
   });
 
   it('prepares recurring billing by default for checkout', async () => {
@@ -876,6 +922,7 @@ describe('SubscriptionPaymentPage', () => {
     renderPage(path);
 
     expect(await screen.findByText('자동결제 인증 정보가 올바르지 않습니다.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '상태 다시 확인' })).not.toBeInTheDocument();
     expect(fetchSubscriptionPlansMock).not.toHaveBeenCalled();
     expect(prepareBillingAgreementMock).not.toHaveBeenCalled();
     expect(confirmBillingAgreementMock).not.toHaveBeenCalled();
@@ -994,6 +1041,62 @@ describe('SubscriptionPaymentPage', () => {
     },
   );
 
+  it('explains a reported unsupported card without authorizing a replay', async () => {
+    fetchPaymentCommandOutcomeMock.mockResolvedValue({
+      purpose: 'SUBSCRIBE',
+      orderStatus: 'IN_PROGRESS',
+    });
+    renderPage(
+      '/subscriptions/checkout/fail?orderId=ATS-BILL-1&code=NOT_SUPPORTED_CARD_TYPE&message=untrusted-message',
+    );
+    expect(await screen.findByText(/이 상점에서 지원하지 않는 카드 종류/)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('작업을 다시 실행하지 말고');
+    expect(screen.queryByText(/untrusted-message/)).not.toBeInTheDocument();
+    expect(confirmBillingAgreementMock).not.toHaveBeenCalled();
+    expect(prepareBillingAgreementMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['DONE', 'IN_PROGRESS'])(
+    'suppresses the card hint if the %s outcome belongs to another purpose',
+    async (orderStatus) => {
+      fetchPaymentCommandOutcomeMock.mockResolvedValueOnce({ purpose: 'SUBSCRIBE', orderStatus });
+      renderPage(
+        '/subscriptions/checkout/fail?orderId=ATS-BILL-1&code=NOT_SUPPORTED_CARD_TYPE&purpose=BILLING_AGREEMENT',
+      );
+      expect(await screen.findByRole('alert')).toHaveTextContent('작업을 다시 실행하지 말고');
+      expect(screen.queryByText(/지원하지 않는 카드 종류/)).not.toBeInTheDocument();
+      expect(fetchMySubscriptionMock).not.toHaveBeenCalled();
+      expect(confirmBillingAgreementMock).not.toHaveBeenCalled();
+      expect(navigateMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['orderId=first&orderId=second', 'orderId=first&purpose=invalid'])(
+    'never offers a status lookup for malformed failure context %s',
+    async (query) => {
+      renderPage('/subscriptions/checkout/fail?code=NOT_SUPPORTED_CARD_TYPE&' + query);
+      expect(await screen.findByRole('alert')).toHaveTextContent('인증 정보가 올바르지 않습니다');
+      expect(screen.queryByRole('button', { name: '상태 다시 확인' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/지원하지 않는 카드 종류/)).not.toBeInTheDocument();
+      expect(fetchPaymentCommandOutcomeMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rechecks a valid pending failure redirect without sending another approval', async () => {
+    fetchPaymentCommandOutcomeMock.mockResolvedValueOnce({
+      purpose: 'SUBSCRIBE',
+      orderStatus: 'IN_PROGRESS',
+    });
+    renderPage('/subscriptions/checkout/fail?orderId=ATS-BILL-1&code=NOT_SUPPORTED_CARD_TYPE');
+    fireEvent.click(await screen.findByRole('button', { name: '상태 다시 확인' }));
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith('/subscriptions/manage', { replace: true }),
+    );
+    expect(fetchPaymentCommandOutcomeMock).toHaveBeenCalledTimes(2);
+    expect(prepareBillingAgreementMock).not.toHaveBeenCalled();
+    expect(confirmBillingAgreementMock).not.toHaveBeenCalled();
+  });
+
   it.each(['READY', 'PROCESSING', 'FAILED', 'UNREADABLE', 'NO_ORDER'])(
     'shows an unverified card hint without changing the %s outcome or replaying mutations',
     async (status) => {
@@ -1034,6 +1137,8 @@ describe('SubscriptionPaymentPage', () => {
     '',
     'code=',
     'code=UNRECOGNIZED',
+    'code=NOT_SUPPORTED_CARD_TYPE&code=INVALID_CARD_NUMBER',
+    'code=%20NOT_SUPPORTED_CARD_TYPE',
     'code=INVALID_CARD_NUMBER&code=INVALID_CARD_NUMBER',
     'code=INVALID_CARD_NUMBER&code=',
     'code=%20INVALID_CARD_NUMBER',
@@ -1047,6 +1152,7 @@ describe('SubscriptionPaymentPage', () => {
     });
     renderPage(`/subscriptions/checkout/fail?orderId=ATS-BILL-1&${query}`);
     expect(await screen.findByRole('alert')).toHaveTextContent('작업을 다시 실행하지 말고');
+    expect(screen.queryByText(/이 상점에서 지원하지 않는 카드 종류/)).not.toBeInTheDocument();
     expect(
       screen.queryByText(/카드 등록 화면에서 카드번호 오류가 전달되었습니다/),
     ).not.toBeInTheDocument();
@@ -1054,25 +1160,25 @@ describe('SubscriptionPaymentPage', () => {
     expect(prepareBillingAgreementMock).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])(
-    'prioritizes DONE over the card hint with canonical match %s',
-    async (matches) => {
-      if (!matches) fetchMySubscriptionMock.mockRejectedValue(new Error('reload failed'));
-      renderPage('/subscriptions/checkout/fail?orderId=ATS-BILL-1&code=INVALID_CARD_NUMBER');
-      if (matches) {
-        await waitFor(() =>
-          expect(navigateMock).toHaveBeenCalledWith('/subscriptions/manage', { replace: true }),
-        );
-      } else {
-        expect(await screen.findByRole('alert')).toHaveTextContent('작업을 다시 실행하지 말고');
-      }
-      expect(
-        screen.queryByText(/카드 등록 화면에서 카드번호 오류가 전달되었습니다/),
-      ).not.toBeInTheDocument();
-      expect(confirmBillingAgreementMock).not.toHaveBeenCalled();
-      expect(prepareBillingAgreementMock).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    ['INVALID_CARD_NUMBER', true],
+    ['INVALID_CARD_NUMBER', false],
+    ['NOT_SUPPORTED_CARD_TYPE', true],
+    ['NOT_SUPPORTED_CARD_TYPE', false],
+  ])('prioritizes DONE over the %s hint with canonical match %s', async (code, matches) => {
+    if (!matches) fetchMySubscriptionMock.mockRejectedValue(new Error('reload failed'));
+    renderPage(`/subscriptions/checkout/fail?orderId=ATS-BILL-1&code=${code}`);
+    if (matches) {
+      await waitFor(() =>
+        expect(navigateMock).toHaveBeenCalledWith('/subscriptions/manage', { replace: true }),
+      );
+    } else {
+      expect(await screen.findByRole('alert')).toHaveTextContent('작업을 다시 실행하지 말고');
+    }
+    expect(screen.queryByText(/카드번호 오류|지원하지 않는 카드 종류/)).not.toBeInTheDocument();
+    expect(confirmBillingAgreementMock).not.toHaveBeenCalled();
+    expect(prepareBillingAgreementMock).not.toHaveBeenCalled();
+  });
 
   it('uses bounded failure copy when the provider message is blank', async () => {
     fetchPaymentCommandOutcomeMock.mockResolvedValueOnce({
@@ -1097,12 +1203,9 @@ describe('SubscriptionPaymentPage', () => {
 
   it('does not invoke APIs for a fail callback without an order ID', async () => {
     renderPage('/subscriptions/checkout/fail?message=provider-failure');
+    expect(await screen.findByRole('alert')).toHaveTextContent('내 구독');
+    expect(screen.queryByRole('button', { name: '상태 다시 확인' })).not.toBeInTheDocument();
 
-    expect(
-      await screen.findByText(
-        '\uCC98\uB9AC\uAC00 \uC774\uBBF8 \uC644\uB8CC\uB418\uC5C8\uC744 \uC218 \uC788\uC2B5\uB2C8\uB2E4. \uC791\uC5C5\uC744 \uB2E4\uC2DC \uC2E4\uD589\uD558\uC9C0 \uB9D0\uACE0 \uC0C1\uD0DC\uB97C \uB2E4\uC2DC \uD655\uC778\uD574\uC8FC\uC138\uC694.',
-      ),
-    ).toBeInTheDocument();
     expect(screen.queryByText('provider-failure')).not.toBeInTheDocument();
     expect(fetchSubscriptionPlansMock).not.toHaveBeenCalled();
     expect(prepareBillingAgreementMock).not.toHaveBeenCalled();

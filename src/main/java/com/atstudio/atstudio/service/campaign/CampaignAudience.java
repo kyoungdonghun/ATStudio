@@ -1,6 +1,7 @@
 package com.atstudio.atstudio.service.campaign;
 
 import com.atstudio.atstudio.config.ConsentPolicyProperties;
+import com.atstudio.atstudio.config.B2TestRelease;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -47,13 +48,26 @@ class CampaignAudience {
     }
 
     private MapSqlParameterSource parameters(LocalDateTime now) {
-        return new MapSqlParameterSource().addValue("now", now).addValue("today", now.toLocalDate())
+        var args = new MapSqlParameterSource().addValue("now", now).addValue("today", now.toLocalDate())
                 .addValue("version", version()).addValue("unlimited", validDays == 0)
                 .addValue("oldest", now.minusDays(validDays));
+        if (B2TestRelease.packaged()) {
+            var current = policies.getSignupPolicies();
+            args.addValue("terms", current.terms().version()).addValue("privacy", current.privacy().version());
+        }
+        return args;
     }
 
     private String eligible(MailCampaign campaign) {
+        if (CampaignService.blockedInTrial(campaign.getKind())) return MEMBERS + " and 1=0";
         String sql = MEMBERS;
+        if (B2TestRelease.packaged()) sql += """
+                and exists (select 1 from b2_trial_members m join b2_trial_control tc on tc.id=1
+                  where m.user_id=u.id and m.closing_at is null and tc.closed_at is null and m.accepted_at is not null
+                  and m.source in ('PILOT','SIGNUP')
+                  and cast(m.terms_version as binary(100))=cast(:terms as binary(100))
+                  and cast(m.privacy_version as binary(100))=cast(:privacy as binary(100)))
+                """;
         if (campaign.getAudience() != MailCampaign.Audience.MEMBERS) {
             sql += """
                     and exists (select 1 from user_subscriptions sub where sub.user_id=u.id
@@ -90,16 +104,19 @@ class CampaignAudience {
     }
 
     List<Long> due(LocalDateTime now) {
+        String cohort = B2TestRelease.packaged()
+                ? " and c.kind<>'MARKETING' and exists (select 1 from b2_trial_members m where m.user_id=r.user_id)" : "";
         return jdbc.queryForList("""
                 select r.id from campaign_recipients r join mail_campaigns c on c.id=r.campaign_id
-                where r.status='PENDING' and c.state='PUBLISHED' and c.send_on<=:today order by r.id limit 32
-                """, parameters(now), Long.class);
+                where r.status='PENDING' and c.state='PUBLISHED' and c.send_on<=:today
+                """ + cohort + " order by r.id limit 32", parameters(now), Long.class);
     }
 
     List<Long> awaitingAudience(LocalDateTime now) {
+        String allowed = B2TestRelease.packaged() ? " and kind<>'MARKETING'" : "";
         return jdbc.queryForList("""
                 select id from mail_campaigns where state='PUBLISHED' and audience_fixed_at is null
-                and send_on<=:today order by id limit 32
-                """, parameters(now), Long.class);
+                and send_on<=:today
+                """ + allowed + " order by id limit 32", parameters(now), Long.class);
     }
 }

@@ -3,6 +3,7 @@ package com.atstudio.atstudio.repository;
 import com.atstudio.atstudio.entity.StorageMutation;
 import com.atstudio.atstudio.service.storage.StorageMutationState;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -14,6 +15,8 @@ import java.util.Collection;
 import java.util.List;
 
 public interface StorageMutationRepository extends JpaRepository<StorageMutation, Long> {
+
+    Page<StorageMutation> findByStateNot(StorageMutationState excluded, Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""

@@ -127,6 +127,10 @@
 }
 
 .greeting {
+  max-width: 150px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 13px;
   color: var(--text1);
 }
@@ -177,9 +181,29 @@
   display: none;
 }
 
-/* ══════════════════════════════════════
-   Tablet (768 – 1023)
-   ══════════════════════════════════════ */
+/* Reserve space for the full member menu and the account controls. */
+@media (min-width: 1023px) and (max-width: 1365px) {
+  .header:has(.navTabs) {
+    padding-inline: 16px;
+    gap: 10px;
+  }
+
+  .header:has(.navTabs) .search {
+    width: 160px;
+    min-width: 120px;
+    flex-shrink: 1;
+  }
+
+  .navTabs .tab {
+    padding-inline: 7px;
+  }
+}
+
+@media (max-width: 1199px) {
+  .greeting {
+    display: none;
+  }
+}
 
 @media (max-width: 1023px) {
   .header {
@@ -196,7 +220,23 @@
     font-size: 12px;
   }
 
-  .greeting {
+  /* Use the existing menu for full navigation, retaining inline pilot tabs. */
+  .header:has(.navTabs) .search,
+  .navTabs,
+  .navRight {
+    display: none;
+  }
+
+  .navTabs ~ .mobileRight {
+    display: flex;
+    margin-left: auto;
+  }
+}
+
+/* Keep the pilot drawer closed when resizing a phone to its inline layout. */
+@media (min-width: 768px) {
+  .header:has(.pilotNav) ~ .mobileOverlay,
+  .header:has(.pilotNav) ~ .mobileMenu {
     display: none;
   }
 }
@@ -214,15 +254,18 @@
 
   /* Hide desktop elements */
   .search,
-  .pilotPersonalTab,
-  .navTabs,
-  .navRight {
+  .pilotPersonalTab {
     display: none;
   }
 
   /* Show mobile elements */
   .mobileRight {
     display: flex;
+  }
+}
+
+@media (max-width: 1023px) {
+  .mobileRight {
     align-items: center;
     gap: 8px;
   }
@@ -246,9 +289,9 @@
   }
 
   .mobileAuthButton {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    display: block;
+    text-align: center;
+    line-height: 34px;
     max-width: 120px;
     height: 36px;
     padding: 0 12px;
@@ -349,6 +392,7 @@
   }
 
   .mobileGreeting {
+    overflow-wrap: anywhere;
     font-size: 13px;
     color: var(--text1);
     padding-bottom: 4px;

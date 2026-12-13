@@ -190,6 +190,38 @@ describe('ProfilePage', () => {
     });
   });
 
+  it('never displays or resubmits a previous company number during B2', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const original = buildProfile({
+      userType: 'BUSINESS',
+      phonePersonal: '010-1234-5678',
+      phoneCompany: '02-9876-5432',
+      companyName: '테스트 기업',
+      job: null,
+    });
+    fetchMeMock.mockResolvedValue(original);
+    clientPutMock.mockResolvedValue({
+      data: { data: { ...original, nickname: 'biz2026', phoneCompany: null } },
+    });
+    renderPage();
+    expect(await screen.findByLabelText('회사명 또는 업종')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/회사 연락처/)).not.toBeInTheDocument();
+    expect(screen.queryByText('02-9876-5432')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('닉네임'), { target: { value: 'biz2026' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => {
+      expect(clientPutMock).toHaveBeenCalledWith(
+        '/users/me',
+        expect.objectContaining({ phoneCompany: null, companyName: '테스트 기업' }),
+      );
+    });
+  });
+
   it('blocks business profile save when company name is blank', async () => {
     fetchMeMock.mockResolvedValue(
       buildProfile({

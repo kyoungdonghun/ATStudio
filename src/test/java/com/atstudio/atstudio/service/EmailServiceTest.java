@@ -2,6 +2,7 @@ package com.atstudio.atstudio.service;
 
 import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
 import com.atstudio.atstudio.common.exception.BusinessException;
+import com.atstudio.atstudio.config.B2TestRelease;
 import com.atstudio.atstudio.entity.EmailVerificationToken;
 import com.atstudio.atstudio.entity.PasswordResetToken;
 import com.atstudio.atstudio.entity.User;
@@ -9,6 +10,7 @@ import com.atstudio.atstudio.repository.EmailVerificationTokenRepository;
 import com.atstudio.atstudio.repository.PasswordResetTokenRepository;
 import com.atstudio.atstudio.repository.UserRepository;
 import com.atstudio.atstudio.service.auth.PasswordLoginPolicy;
+import com.atstudio.atstudio.service.mail.AuthenticatedBillingRelay;
 import com.atstudio.atstudio.service.mail.NcpMailTransport;
 import jakarta.mail.Multipart;
 import jakarta.mail.Part;
@@ -24,6 +26,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mail.MailSendException;
@@ -64,6 +67,30 @@ class EmailServiceTest {
     @Mock PasswordLoginPolicy passwordLoginPolicy;
 
     @InjectMocks EmailService emailService;
+
+    @Test
+    void rehearsalNeverFallsBackWhenTheRelayDoesNotAuthenticate(CapturedOutput output) {
+        setMailProperties();
+        var relay = mock(AuthenticatedBillingRelay.class);
+        var factory = new StaticListableBeanFactory();
+        factory.addBean("relay", relay);
+        var user = User.builder().email("account@example.invalid").nickname("fixture").build();
+        var trial = mock(B2TrialService.class);
+        when(trial.accountAction(user)).thenReturn(true);
+        ReflectionTestUtils.setField(emailService, "trial", trial);
+        MimeMessage message = newMimeMessage();
+        when(mailSender.createMimeMessage()).thenReturn(message);
+        doThrow(new MailSendException("fixture")).when(relay).send(message);
+        try (var mode = org.mockito.Mockito.mockStatic(B2TestRelease.class)) {
+            mode.when(B2TestRelease::packaged).thenReturn(true);
+            emailService.configureRehearsal(factory.getBeanProvider(AuthenticatedBillingRelay.class));
+            emailService.sendVerificationEmail(user);
+        }
+        verify(relay).send(message);
+        verify(mailSender, org.mockito.Mockito.never()).send(message);
+        org.mockito.Mockito.verifyNoInteractions(ncpMailTransport);
+        assertThat(output.getAll()).contains("outcome=FAILURE").doesNotContain("account@example.invalid");
+    }
 
     @Test
     void ncpAcceptanceDoesNotUseSmtpOrClaimDelivery(CapturedOutput output) throws Exception {

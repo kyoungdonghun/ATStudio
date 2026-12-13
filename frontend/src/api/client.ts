@@ -1,5 +1,5 @@
 import { isPilotMode } from '@/config/pilotMode';
-import { isListeningVisitor } from '@/config/appMode';
+import { isB2TestMode, isListeningVisitor } from '@/config/appMode';
 import axios, { type InternalAxiosRequestConfig, type AxiosResponse } from 'axios';
 import { router } from '@/router';
 import { useToastStore } from '@/store/toastStore';
@@ -43,7 +43,9 @@ client.interceptors.request.use(
   (config: AuthRequestConfig) => {
     // Preserve dispatch ownership when Axios clones a request for replay.
     config._authSessionGeneration ??= getAuthSessionGeneration();
-    if (config._retry) assertCurrentSession(config._authSessionGeneration);
+    if (config._retry || (isB2TestMode() && config.url !== '/auth/logout')) {
+      assertCurrentSession(config._authSessionGeneration);
+    }
     config._listeningVisitor ??= isListeningVisitor(config.method, config.url);
     if (config._listeningVisitor) {
       config.headers.delete('Authorization');
@@ -62,6 +64,9 @@ client.interceptors.request.use(
       : isPilotMode
         ? useAuthStore.getState().accessToken
         : safeStorage.getItem('accessToken');
+    if (isB2TestMode() && !isSameAuthSession(config._authSessionGeneration)) {
+      throw new Error('Trial session replaced in another tab');
+    }
     if (token && config.headers && !config.headers.Authorization) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -118,6 +123,10 @@ function synchronizeAdminRole(): Promise<void> {
 }
 
 function refreshSession(generation: number, refreshToken: string): Promise<string> {
+  if (isB2TestMode()) {
+    assertCurrentSession(generation);
+    if (refreshToken !== getSessionRefreshToken()) throw new Error('Trial refresh owner changed');
+  }
   if (refreshFlight?.sessionGeneration === generation) return refreshFlight.promise;
 
   const promise = (async () => {
@@ -156,7 +165,7 @@ client.interceptors.response.use(
   (response: AxiosResponse) => {
     const config = response.config as AuthRequestConfig;
     if (
-      isPilotMode &&
+      (isPilotMode || isB2TestMode()) &&
       !config._listeningVisitor &&
       config.url !== '/auth/logout' &&
       config._authSessionGeneration !== undefined
@@ -176,6 +185,27 @@ client.interceptors.response.use(
       !isAuthSessionCurrent(originalRequest._authSessionGeneration)
     ) {
       return Promise.reject(error);
+    }
+
+    if (
+      isB2TestMode() &&
+      originalRequest?._authSessionGeneration !== undefined &&
+      error.response?.status === 403
+    ) {
+      const code = await getApiErrorCode(error);
+      if (!isAuthSessionCurrent(originalRequest._authSessionGeneration))
+        return Promise.reject(error);
+      if (code === 'TRIAL_CONSENT_REQUIRED' || code === 'TRIAL_CLOSED') {
+        const auth = useAuthStore.getState();
+        if (code === 'TRIAL_CLOSED') {
+          auth.clearSession();
+          useToastStore.getState().show('info', '가오픈 이용이 종료되었습니다.');
+          void router.navigate('/tracks', { replace: true });
+        } else {
+          auth.requireTrialConsent();
+        }
+        return Promise.reject(error);
+      }
     }
 
     if (
@@ -203,6 +233,7 @@ client.interceptors.response.use(
     if (generation === undefined) return Promise.reject(error);
 
     const refreshToken = getSessionRefreshToken();
+    if (isB2TestMode()) assertCurrentSession(generation);
     if (!refreshToken) {
       useAuthStore.getState().clearSession();
       return Promise.reject(error);

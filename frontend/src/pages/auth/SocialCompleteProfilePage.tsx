@@ -2,6 +2,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
+import { isB2TestMode } from '@/config/appMode';
 import { fetchMe, checkNicknameAvailability, checkPhoneAvailability } from '@/api/auth';
 import type { MeResponse } from '@/api/auth';
 import type { UserJob, UserType } from '@/types';
@@ -172,7 +173,7 @@ export default function SocialCompleteProfilePage() {
       const body: CompleteProfileRequest = {
         nickname: normalizedNickname,
         phonePersonal,
-        phoneCompany: phoneCompany.trim() || null,
+        phoneCompany: isB2TestMode() ? null : phoneCompany.trim() || null,
         job: submitJob,
         companyName: isBusinessUser ? normalizedCompanyName : null,
         userType,
@@ -316,7 +317,7 @@ export default function SocialCompleteProfilePage() {
           </div>
 
           {/* Company phone (business only) */}
-          {userType === 'BUSINESS' && (
+          {!isB2TestMode() && userType === 'BUSINESS' && (
             <div className={styles.fieldGroup}>
               <label className={styles.label} htmlFor="cp-company-phone">
                 회사 연락처 (선택)

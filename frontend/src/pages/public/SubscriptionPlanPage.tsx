@@ -2,6 +2,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { fetchSubscriptionPlans, type SubscriptionPlan } from '@/api/subscriptions';
+import { B2_USAGE_NOTICE, isB2TestMode } from '@/config/appMode';
 import {
   fetchMySubscription,
   isNoActiveSubscriptionError,
@@ -58,6 +59,14 @@ function getTierFeatures(name: string, plan: SubscriptionPlan): TierFeatures {
     },
     { text: '\uBAA8\uB4E0 \uC7A5\uB974 \uC811\uADFC', included: true },
   ];
+
+  if (isB2TestMode()) {
+    return {
+      features: [...base, { text: '시험 제작·내부 확인 전용', included: true }],
+      btnLabel: name === 'DELUXE' ? '지금 시작하기' : '시작하기',
+      btnVariant: name === 'DELUXE' ? 'fill' : 'ghost',
+    };
+  }
 
   switch (name) {
     case 'STANDARD':
@@ -122,6 +131,31 @@ const FAQ_ITEMS: FaqItem[] = [
       '\uC77C \uB2E4\uC6B4\uB85C\uB4DC \uD69F\uC218\uB294 \uC5B8\uC81C \uCD08\uAE30\uD654\uB418\uB098\uC694?',
     answer:
       '\uC77C \uB2E4\uC6B4\uB85C\uB4DC \uD69F\uC218\uB294 \uB9E4\uC77C \uC790\uC815\uC5D0 \uC790\uB3D9 \uCD08\uAE30\uD654\uB429\uB2C8\uB2E4.',
+  },
+];
+
+const B2_FAQ: FaqItem[] = [
+  {
+    question: '가오픈에서 받은 음원을 어디에 쓸 수 있나요?',
+    answer: B2_USAGE_NOTICE,
+  },
+  {
+    question: '이용 기간이 끝나면 다시 받을 수 있나요?',
+    answer: '이용권이 만료되면 이전에 받은 곡도 다시 다운로드할 수 없습니다.',
+  },
+  {
+    question: '정식 판매 시 이용 범위는 어떻게 달라지나요?',
+    answer:
+      '정식 판매 시 스탠다드는 개인 채널, 디럭스는 프리랜서·소기업 납품, 프리미엄은 기업·브랜드 광고용으로 제공할 예정입니다. 가오픈에서는 기업 인증을 받아도 모든 플랜에 같은 시험용 조건이 적용됩니다.',
+  },
+  {
+    question: '정식 구독을 종료해도 기존 게시물은 유지할 수 있나요?',
+    answer:
+      '정식 이용권의 유효 기간에 적법하게 게시한 기존 콘텐츠만 유지할 수 있습니다. 만료 후 새 콘텐츠에는 사용할 수 없습니다. 이 조건은 외부 게시가 허용되지 않는 가오픈에는 적용되지 않습니다.',
+  },
+  {
+    question: '구독하거나 플랜을 바꾸면 요금이 청구되나요?',
+    answer: '가오픈의 구독·플랜 변경·자동 갱신은 모두 시험 결제입니다. 실제 청구는 없습니다.',
   },
 ];
 
@@ -294,10 +328,12 @@ export default function SubscriptionPlanPage() {
       label: '\uBAA8\uB4E0 \uC7A5\uB974 \uC811\uADFC',
       values: sortedPlans.map(() => '\u2713'),
     },
-    {
-      label: '\uC6B0\uC120 \uC9C0\uC6D0',
-      values: sortedPlans.map((p) => (p.name === 'PREMIUM' ? '\u2713' : '\u2717')),
-    },
+    isB2TestMode()
+      ? { label: '가오픈 이용 범위', values: sortedPlans.map(() => '시험 제작·내부 확인') }
+      : {
+          label: '\uC6B0\uC120 \uC9C0\uC6D0',
+          values: sortedPlans.map((p) => (p.name === 'PREMIUM' ? '\u2713' : '\u2717')),
+        },
     {
       label: '\uAD6C\uB3C5 \uCDE8\uC18C',
       values: sortedPlans.map(() => '\uC5B8\uC81C\uB4E0 \uAC00\uB2A5'),
@@ -312,11 +348,13 @@ export default function SubscriptionPlanPage() {
           {'\uC1FC\uCE20 \uD06C\uB9AC\uC5D0\uC774\uD130\uB97C \uC704\uD55C \uD50C\uB79C'}
         </h1>
         <p className={styles.heroDesc}>
-          {
-            '\uACE0\uD488\uC9C8 \uB77C\uC774\uC120\uC2A4 \uC74C\uC545\uC744 \uAD6C\uB3C5 \uD558\uB098\uB85C \uBB34\uC81C\uD55C \uC0AC\uC6A9\uD558\uC138\uC694.'
-          }
+          {isB2TestMode()
+            ? '표시된 요금으로 시험 구독을 시작할 수 있습니다. 가오픈 종료 후 시험 구독은 초기화됩니다.'
+            : '고품질 라이선스 음악을 구독 하나로 무제한 사용하세요.'}
           <br />
-          {'\uC5B8\uC81C\uB4E0 \uCDE8\uC18C \uAC00\uB2A5, \uC704\uC57D\uAE08 \uC5C6\uC74C.'}
+          {isB2TestMode()
+            ? '모든 플랜은 시험 제작·내부 확인 전용입니다.'
+            : '\uC5B8\uC81C\uB4E0 \uCDE8\uC18C \uAC00\uB2A5, \uC704\uC57D\uAE08 \uC5C6\uC74C.'}
         </p>
       </div>
 
@@ -490,7 +528,7 @@ export default function SubscriptionPlanPage() {
       {/* FAQ */}
       <section className={styles.faqSection}>
         <h2 className={styles.faqTitle}>{'\uC790\uC8FC \uBB3B\uB294 \uC9C8\uBB38'}</h2>
-        {FAQ_ITEMS.map((item, idx) => (
+        {(isB2TestMode() ? B2_FAQ : FAQ_ITEMS).map((item, idx) => (
           <div
             key={item.question}
             className={`${styles.faqItem} ${openFaq === idx ? styles.faqOpen : ''}`}

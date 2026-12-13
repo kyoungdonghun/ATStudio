@@ -76,6 +76,7 @@ function renderPage() {
 
 describe('SignupPage', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     authState.isAuthenticated = () => false;
     usePublicCapabilitiesMock.mockReset();
     usePublicCapabilitiesMock.mockReturnValue({
@@ -94,6 +95,143 @@ describe('SignupPage', () => {
       userType: 'INDIVIDUAL',
       isVerified: false,
       createdAt: '2026-04-18T00:00:00',
+    });
+  });
+
+  it('explains the B2 reset and blocks signup without the policy bundle', ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    renderPage();
+    expect(
+      screen.getByText(/탈퇴와 가오픈 종료 중 먼저 도래한 때에 시험 개인정보를 파기합니다/),
+    ).toHaveTextContent('정식 오픈 후 다시 가입해 주세요.');
+    expect(screen.getByRole('button', { name: '가입하기' })).toBeDisabled();
+    expect(screen.getByText(/가입 정책을 불러오지 못했습니다/)).toBeInTheDocument();
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it('requires an explicit B2 age declaration, terms and collection only', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const policies = {
+      terms: { version: 'v1@terms', text: '이용약관 시험 본문' },
+      privacy: { version: 'v1@privacy', text: '수집·이용 시험 본문' },
+      marketing: { version: 'v1@marketing', text: '마케팅 시험 본문' },
+    };
+    usePublicCapabilitiesMock.mockReturnValue({
+      capabilities: buildCapabilities({ signupPolicies: policies }),
+      loading: false,
+      error: '',
+    });
+    renderPage();
+    const age = screen.getByRole('checkbox', { name: '만 14세 이상입니다 (필수)' });
+    const terms = screen.getByRole('checkbox', { name: '이용약관 동의 (필수)' });
+    const privacy = screen.getByRole('checkbox', { name: '개인정보 수집·이용 동의 (필수)' });
+    const marketing = screen.getByRole('checkbox', { name: '마케팅 정보 수신 동의 (선택)' });
+    for (const checkbox of [age, terms, privacy]) {
+      expect(checkbox).not.toBeChecked();
+      expect(checkbox).toBeRequired();
+    }
+    expect(marketing).not.toBeRequired();
+    expect(marketing).not.toBeChecked();
+    fireEvent.click(screen.getByText('개인정보 수집·이용 동의 원문 (v1)'));
+    expect(screen.getByText(policies.privacy.text)).toBeVisible();
+    expect(screen.queryByText(/개인정보 처리방침 원문/)).not.toBeInTheDocument();
+    for (const [label, value] of [
+      ['닉네임', 'tester_01'],
+      ['이메일', 'age@example.invalid'],
+      ['비밀번호', 'sample-password'],
+      ['비밀번호 확인', 'sample-password'],
+      ['연락처', '010-1234-5678'],
+      ['직업', 'EDITOR'],
+    ]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    const submit = screen.getByRole('button', { name: '가입하기' });
+    fireEvent.click(submit);
+    expect(screen.getByRole('alert')).toHaveTextContent('만 14세 이상인지 확인해 주세요.');
+    fireEvent.click(age);
+    fireEvent.click(submit);
+    expect(screen.getByRole('alert')).toHaveTextContent('이용약관에 동의해주세요.');
+    fireEvent.click(terms);
+    fireEvent.click(submit);
+    expect(screen.getByRole('alert')).toHaveTextContent('개인정보 수집·이용에 동의해 주세요.');
+    fireEvent.click(privacy);
+    fireEvent.click(age);
+    fireEvent.click(submit);
+    expect(checkEmailAvailability).not.toHaveBeenCalled();
+    expect(checkPhoneAvailability).not.toHaveBeenCalled();
+    expect(checkNicknameAvailability).not.toHaveBeenCalled();
+    expect(register).not.toHaveBeenCalled();
+    fireEvent.click(age);
+    fireEvent.click(submit);
+    await waitFor(() => expect(register).toHaveBeenCalledOnce());
+    const submitted = vi.mocked(register).mock.calls[0][0];
+    expect(submitted).toMatchObject({
+      ageConfirmed: true,
+      termsAgreed: true,
+      termsVersion: policies.terms.version,
+      privacyAgreed: true,
+      privacyVersion: policies.privacy.version,
+      marketingAgreed: false,
+    });
+    expect(submitted).not.toHaveProperty('marketingVersion');
+    expect(submitted).not.toHaveProperty('birthDate');
+  });
+
+  it('links the B2 disclosures and excludes the extra business phone', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    usePublicCapabilitiesMock.mockReturnValue({
+      capabilities: buildCapabilities({
+        signupPolicies: {
+          terms: { version: 'v1@terms', text: '이용약관 시험 본문' },
+          privacy: { version: 'v1@privacy', text: '수집·이용 시험 본문' },
+          marketing: { version: 'v1@marketing', text: '마케팅 시험 본문' },
+        },
+      }),
+      loading: false,
+      error: '',
+    });
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '기업' }));
+    expect(screen.queryByLabelText(/회사 연락처/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '개인정보처리방침' })).toHaveAttribute(
+      'href',
+      '/trial/privacy',
+    );
+    expect(screen.getByRole('link', { name: '사업자 정보' })).toHaveAttribute(
+      'href',
+      '/trial/terms#business',
+    );
+    for (const [label, value] of [
+      ['닉네임', 'sample_02'],
+      ['이메일', 'sample@example.invalid'],
+      ['비밀번호', 'sample-password'],
+      ['비밀번호 확인', 'sample-password'],
+      ['연락처', '010-1234-5678'],
+      ['회사명 또는 업종', '기업 테스트'],
+    ]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    for (const item of screen.getAllByRole('checkbox')) fireEvent.click(item);
+    fireEvent.click(screen.getByRole('button', { name: '가입하기' }));
+    await waitFor(() => expect(register).toHaveBeenCalledOnce());
+    expect(vi.mocked(register).mock.calls[0][0]).toMatchObject({
+      phoneCompany: null,
+      userType: 'BUSINESS',
+      marketingAgreed: true,
+      phonePersonal: '010-1234-5678',
     });
   });
 

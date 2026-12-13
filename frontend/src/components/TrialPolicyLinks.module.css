@@ -1,0 +1,22 @@
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  column-gap: 16px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.links a {
+  padding: 8px 0;
+  color: var(--text1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+.links a:hover,
+.links a:focus-visible {
+  color: var(--accent);
+}

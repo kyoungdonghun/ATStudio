@@ -2,6 +2,7 @@ package com.atstudio.atstudio.service.campaign;
 
 import com.atstudio.atstudio.repository.UserRepository;
 import com.atstudio.atstudio.service.mail.OperationalMailSender;
+import com.atstudio.atstudio.service.B2TrialWorker;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -13,7 +14,7 @@ import java.util.Base64;
 import java.util.Optional;
 
 @Service
-class CampaignDelivery {
+class CampaignDelivery extends B2TrialWorker {
     private final CampaignRecipientRepository recipients;
     private final MailCampaignRepository campaigns;
     private final CampaignAudience audience;
@@ -35,12 +36,15 @@ class CampaignDelivery {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
     public Optional<Attempt> claim(long id) {
-        var row = recipients.lock(id).orElseThrow();
+        var row = recipients.lock(id).orElse(null);
+        if (row == null) return Optional.empty();
         if (row.getStatus() != CampaignRecipient.Status.PENDING) return Optional.empty();
         var c = campaigns.findById(row.getCampaignId()).orElseThrow();
+        if (CampaignService.blockedInTrial(c.getKind())) return Optional.empty();
         var now = CampaignService.now();
         if (now.toLocalDate().isBefore(c.getSendOn())) return Optional.empty();
-        if (now.toLocalDate().isAfter(c.lastSendDate()) || !audience.stillEligible(c, row.getUserId(), now)) {
+        if (!currentMember(row.getUserId()) || now.toLocalDate().isAfter(c.lastSendDate())
+                || !audience.stillEligible(c, row.getUserId(), now)) {
             row.finish(CampaignRecipient.Status.SUPPRESSED, now);
             return Optional.empty();
         }
@@ -60,9 +64,11 @@ class CampaignDelivery {
         var row = recipients.lock(attempt.id()).orElseThrow();
         if (row.getStatus() != CampaignRecipient.Status.CLAIMED) return;
         var campaign = campaigns.findById(row.getCampaignId()).orElseThrow();
+        if (CampaignService.blockedInTrial(campaign.getKind())) return;
         var user = users.findByIdForUpdate(row.getUserId()).orElseThrow();
         var now = CampaignService.now();
-        if (now.toLocalDate().isAfter(campaign.lastSendDate()) || !audience.stillEligible(campaign, user.getId(), now)) {
+        if (!currentMember(user.getId()) || now.toLocalDate().isAfter(campaign.lastSendDate())
+                || !audience.stillEligible(campaign, user.getId(), now)) {
             row.finish(CampaignRecipient.Status.SUPPRESSED, now);
             return;
         }

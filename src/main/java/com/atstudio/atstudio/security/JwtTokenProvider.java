@@ -1,6 +1,7 @@
 package com.atstudio.atstudio.security;
 
 import com.atstudio.atstudio.config.JwtConfig;
+import com.atstudio.atstudio.config.B2TestRelease;
 import com.atstudio.atstudio.entity.enums.UserRole;
 import io.jsonwebtoken.*;
 import io.jsonwebtoken.io.Decoders;
@@ -37,11 +38,17 @@ public class JwtTokenProvider {
     }
 
     public String generateAccessToken(Long userID, UserRole role) {
+        return generateAccessToken(userID, role, null);
+    }
+
+    public String generateAccessToken(Long userID, UserRole role, String trialBinding) {
+        requireMatchingMode(trialBinding);
         Date now = Date.from(clock.instant());
         Date expiry = new Date(now.getTime() + jwtConfig.getAccessTokenExpiration());
         return Jwts.builder()
                 .subject(String.valueOf(userID))
-                .claim("token_use", "access")
+                .claim("token_use", trialBinding == null ? "access" : "b2_access")
+                .claim("b2_subject", trialBinding)
                 .claim("role", role.name())
                 .issuedAt(now)
                 .expiration(expiry)
@@ -50,11 +57,17 @@ public class JwtTokenProvider {
     }
 
     public String generateRefreshToken(Long userID) {
+        return generateRefreshToken(userID, null);
+    }
+
+    public String generateRefreshToken(Long userID, String trialBinding) {
+        requireMatchingMode(trialBinding);
         Date now = Date.from(clock.instant());
         Date expiry = new Date(now.getTime() + jwtConfig.getRefreshTokenExpiration());
         return Jwts.builder()
                 .subject(String.valueOf(userID))
-                .claim("token_use", "refresh")
+                .claim("token_use", trialBinding == null ? "refresh" : "b2_refresh")
+                .claim("b2_subject", trialBinding)
                 .id(UUID.randomUUID().toString())
                 .issuedAt(now)
                 .expiration(expiry)
@@ -87,6 +100,15 @@ public class JwtTokenProvider {
         return parseToken(token).get("role", String.class);
     }
 
+    public String trialBinding(String token) {
+        return parseToken(token).get("b2_subject", String.class);
+    }
+
+    private static void requireMatchingMode(String binding) {
+        if (B2TestRelease.packaged() != (binding != null) || (binding != null && binding.isBlank()))
+            throw new IllegalStateException("Session mode mismatch");
+    }
+
     public TokenValidationResult validateAccessToken(String token) {
         return validateToken(token, "access");
     }
@@ -106,7 +128,10 @@ public class JwtTokenProvider {
                 expired = true;
             }
             // Wrong-purpose and legacy tokens are invalid even when expired.
-            if (!expectedUse.equals(claims.get("token_use", String.class))
+            String binding = claims.get("b2_subject", String.class);
+            String requiredUse = binding == null ? expectedUse : "b2_" + expectedUse;
+            if (binding != null && (!B2TestRelease.packaged() || binding.isBlank())
+                    || !requiredUse.equals(claims.get("token_use", String.class))
                     || claims.getExpiration() == null
                     || Long.parseLong(claims.getSubject()) <= 0) {
                 return TokenValidationResult.INVALID;

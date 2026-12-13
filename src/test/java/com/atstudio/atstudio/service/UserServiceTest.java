@@ -4,6 +4,7 @@ import com.atstudio.atstudio.common.dto.PageInfo;
 import com.atstudio.atstudio.common.dto.ResponseDTO;
 import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
 import com.atstudio.atstudio.common.exception.BusinessException;
+import com.atstudio.atstudio.config.B2TestRelease;
 import com.atstudio.atstudio.config.ConsentPolicyProperties;
 import com.atstudio.atstudio.dto.user.*;
 import com.atstudio.atstudio.entity.BillingAgreement;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -47,6 +49,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -79,6 +83,56 @@ class UserServiceTest {
     @Mock AdminOperationRejectionAuditService adminOperationRejectionAuditService;
 
     @InjectMocks UserService userService;
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void optionalCompanyPhoneIsNotCollectedInTrial(boolean trialMode, boolean supplied) {
+        try (var marker = mockStatic(B2TestRelease.class)) {
+            marker.when(B2TestRelease::packaged).thenReturn(trialMode);
+            ReflectionTestUtils.setField(userService, "trial", mock(B2TrialService.class));
+            var request = buildRegisterRequest("company@example.invalid", "company");
+            request.setAgeConfirmed(true);
+            request.setUserType(UserType.BUSINESS);
+            request.setJob(null);
+            request.setCompanyName("Business");
+            String input = supplied ? "02-000-0001" : null;
+            if (supplied) request.setPhoneCompany(input);
+            var doc = new ConsentPolicyProperties.Document("bound", "fixture");
+            when(consentPolicyProperties.getSignupPolicies())
+                    .thenReturn(new ConsentPolicyProperties.SignupPolicies(doc, doc, doc));
+            request.setTermsVersion(doc.version());
+            request.setPrivacyVersion(doc.version());
+            when(userRepository.save(any(User.class))).thenAnswer(call -> call.getArgument(0));
+            var registered = userService.register(request);
+            var inserted = ArgumentCaptor.forClass(User.class);
+            verify(userRepository).save(inserted.capture());
+            assertThat(inserted.getValue().getPhoneCompany()).isEqualTo(trialMode ? null : input);
+            assertThat(registered.phoneCompany()).isEqualTo(trialMode ? null : input);
+            assertThat(registered.phonePersonal()).isEqualTo(request.getPhonePersonal());
+
+            String existing = "02-000-0002";
+            var profile = User.builder().id(7L).nickname("incomplete").email("test@example.invalid")
+                    .phoneCompany(existing).userType(UserType.BUSINESS).build();
+            when(userRepository.findById(7L)).thenReturn(Optional.of(profile));
+            var complete = new CompleteProfileRequest();
+            complete.setUserType(UserType.BUSINESS);
+            complete.setNickname("complete");
+            complete.setPhonePersonal("010-0000-0003");
+            complete.setCompanyName("Business");
+            if (supplied) complete.setPhoneCompany(input);
+            userService.completeProfile(7L, complete);
+            assertThat(profile.getPhoneCompany()).isEqualTo(trialMode || !supplied ? existing : input);
+            assertThat(profile.getPhonePersonal()).isEqualTo(complete.getPhonePersonal());
+            assertThat(profile.isProfileComplete()).isTrue();
+
+            var update = new UpdateProfileRequest();
+            update.setPhonePersonal("010-0000-0004");
+            if (supplied) update.setPhoneCompany("02-000-0005");
+            userService.updateMyProfile(7L, update);
+            assertThat(profile.getPhoneCompany()).isEqualTo(trialMode || !supplied ? existing : update.getPhoneCompany());
+            assertThat(profile.getPhonePersonal()).isEqualTo(update.getPhonePersonal());
+        }
+    }
 
     @Test
     @DisplayName("withdraw() cancels local billing before publishing the ID-only cleanup event")

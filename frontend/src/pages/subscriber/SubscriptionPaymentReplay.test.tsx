@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,6 +31,8 @@ vi.mock('@/store/toastStore', () => ({
 }));
 
 vi.mock('@/store/authStore', () => ({
+  getAuthSessionGeneration: () => 1,
+  isAuthSessionCurrent: (generation: number) => generation === 1,
   useAuthStore: (selector: (state: { user: { userType: 'INDIVIDUAL' } }) => unknown) =>
     selector({ user: { userType: 'INDIVIDUAL' } }),
 }));
@@ -78,7 +81,11 @@ describe('SubscriptionPaymentPage callback history', () => {
       { initialEntries: ['/origin', callback], initialIndex: 1 },
     );
 
-    render(<RouterProvider router={router} />);
+    render(
+      <StrictMode>
+        <RouterProvider router={router} />
+      </StrictMode>,
+    );
 
     expect(await screen.findByText('manage')).toBeInTheDocument();
     expect(confirmBillingAgreementMock).toHaveBeenCalledTimes(1);
@@ -124,5 +131,40 @@ describe('SubscriptionPaymentPage callback history', () => {
       resolveConfirm({ orderStatus: 'DONE' });
     });
     expect(await screen.findByText('manage')).toBeInTheDocument();
+  });
+
+  it('does not announce success or change pages after leaving a pending agreement check', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fetchMyBillingAgreementMock.mockImplementationOnce(async () => {
+      await pending;
+      return {
+        status: 'ACTIVE',
+        subscription: { id: 100, subscription: { id: 1 }, billingCycle: 'MONTHLY' },
+      };
+    });
+    const router = createMemoryRouter(
+      [
+        { path: '/tracks', element: <p>tracks</p> },
+        { path: '/subscriptions/checkout/success', element: <SubscriptionPaymentPage /> },
+        { path: '/subscriptions/manage', element: <p>manage</p> },
+      ],
+      { initialEntries: ['/subscriptions/checkout/success?orderId=order-1'] },
+    );
+    render(
+      <StrictMode>
+        <RouterProvider router={router} />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(fetchMyBillingAgreementMock).toHaveBeenCalledOnce());
+    await act(async () => {
+      await router.navigate('/tracks');
+    });
+    await act(async () => release());
+    expect(router.state.location.pathname).toBe('/tracks');
+    expect(showToastMock).not.toHaveBeenCalled();
+    expect(confirmBillingAgreementMock).not.toHaveBeenCalled();
   });
 });

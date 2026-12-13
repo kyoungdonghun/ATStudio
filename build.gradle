@@ -154,6 +154,32 @@ tasks.named('bootJar') {
     mustRunAfter checkSalesCandidate
 }
 
+// Keep the incomplete one-off maintenance sources outside the public rehearsal.
+// The marker belongs only to the executable archive, never to the shared classpath.
+if (providers.gradleProperty('b2Test').isPresent()) {
+    if (providers.gradleProperty('b2Test').get() != 'true') {
+        throw new GradleException('Use -Pb2Test=true for the TEST-only rehearsal')
+    }
+    sourceSets.main.java.exclude 'com/atstudio/atstudio/service/maintenance/FixedTrack221*.java'
+    sourceSets.test.java.exclude 'com/atstudio/atstudio/service/maintenance/FixedTrack221*.java'
+    tasks.named('bootJar') {
+        archiveClassifier = 'b2-test'
+        bootInf {
+            from('src/b2Test/resources') { into 'classes' }
+        }
+        doLast {
+            new java.util.zip.ZipFile(archiveFile.get().asFile).withCloseable { jar ->
+                def classes = 'BOOT-INF/classes/'
+                if (!jar.getEntry(classes + 'atstudio-b2-test') ||
+                        !jar.getEntry(classes + 'com/atstudio/atstudio/config/B2TestRelease.class') ||
+                        jar.entries().any { it.name.contains('/FixedTrack221') }) {
+                    throw new GradleException('Unexpected contents in the B2 rehearsal archive')
+                }
+            }
+        }
+    }
+}
+
 tasks.register('prepareSalesCandidate') {
     group = 'distribution'
     description = 'Check the sales settings and prepare the local Spring Boot JAR.'

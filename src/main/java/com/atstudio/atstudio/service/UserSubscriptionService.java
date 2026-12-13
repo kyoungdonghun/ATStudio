@@ -59,6 +59,8 @@ import java.util.Objects;
 @RequiredArgsConstructor
 @Slf4j
 public class UserSubscriptionService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private B2TrialService trial;
 
     private static final PaymentProviderType RECURRING_PROVIDER = PaymentProviderType.TOSS;
     private static final int PAYMENT_EXPIRY_MINUTES = 10;
@@ -86,8 +88,12 @@ public class UserSubscriptionService {
     // 6.4 GET /api/user-subscriptions/me
     public UserSubscriptionResponse getMySubscription(CustomUserDetails userDetails) {
         User user = findUser(userDetails);
+        boolean b2 = com.atstudio.atstudio.config.B2TestRelease.packaged()
+                && user.getRole() != com.atstudio.atstudio.entity.enums.UserRole.ADMIN;
+        LocalDate today = b2 ? trial.today() : LocalDate.now();
+        if (b2) trial.requireDownload(user.getId(), today);
         UserSubscription userSubscription = userSubscriptionRepository
-                .findActiveByUser(user, LocalDate.now())
+                .findActiveByUser(user, today)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
         return UserSubscriptionResponse.from(userSubscription);
     }
@@ -114,6 +120,7 @@ public class UserSubscriptionService {
     public ChangeSubscriptionResponse changeSubscription(
             CustomUserDetails userDetails,
             ChangeSubscriptionRequest request) {
+        if (com.atstudio.atstudio.config.B2TestRelease.packaged()) trial.requireBilling(userDetails.getId());
         SubscriptionChangePlan plan = transactionTemplate.execute(
                 status -> planSubscriptionChange(userDetails, request));
         if (plan == null) {
@@ -222,6 +229,7 @@ public class UserSubscriptionService {
     // 6.10 DELETE /api/user-subscriptions/me
     @Transactional
     public void selfCancel(CustomUserDetails userDetails) {
+        if (com.atstudio.atstudio.config.B2TestRelease.packaged()) trial.requireBilling(userDetails.getId());
         User user = findUser(userDetails);
         BillingAgreement agreement = lockAgreementOrNull(user);
         UserSubscription userSubscription = userSubscriptionRepository
@@ -242,6 +250,7 @@ public class UserSubscriptionService {
     // 6.11 POST /api/user-subscriptions/me/reactivate
     @Transactional
     public UserSubscriptionResponse reactivate(CustomUserDetails userDetails) {
+        if (com.atstudio.atstudio.config.B2TestRelease.packaged()) trial.requireBilling(userDetails.getId());
         User user = findUser(userDetails);
         BillingAgreement agreement = lockAgreementOrNull(user);
         UserSubscription userSubscription = userSubscriptionRepository

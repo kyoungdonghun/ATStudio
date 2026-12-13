@@ -1,6 +1,7 @@
 import { type FormEvent, useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
+import { B2_RETENTION_NOTICE, isB2TestMode } from '@/config/appMode';
 import {
   register,
   checkEmailAvailability,
@@ -19,6 +20,7 @@ import {
   NICKNAME_MAX,
 } from '@/utils/validation';
 import Button from '@/components/ui/Button';
+import TrialPolicyLinks from '@/components/TrialPolicyLinks';
 import styles from './SignupPage.module.css';
 
 type UserType = 'INDIVIDUAL' | 'BUSINESS';
@@ -54,12 +56,22 @@ export default function SignupPage() {
   const [phoneCompany, setPhoneCompany] = useState('');
   const [job, setJob] = useState('');
   const [companyName, setCompanyName] = useState('');
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [termsConsent, setTermsConsent] = useState<string | null>(null);
   const [privacyConsent, setPrivacyConsent] = useState<string | null>(null);
   const [marketingConsent, setMarketingConsent] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const policies = capabilities?.signupPolicies;
+  const b2 = isB2TestMode();
+  const supplied = capabilities?.signupPolicies;
+  const policies =
+    !b2 ||
+    (supplied &&
+      [supplied.terms, supplied.privacy, supplied.marketing].every(
+        (document) => document?.version?.trim() && document?.text?.trim(),
+      ))
+      ? supplied
+      : undefined;
   const termsVersion = policies?.terms.version ?? 'legacy';
   const privacyVersion = policies?.privacy.version ?? 'legacy';
   const marketingVersion = policies?.marketing.version ?? 'legacy';
@@ -68,7 +80,8 @@ export default function SignupPage() {
   const marketingAgreed = marketingConsent === marketingVersion;
   const isPasswordLoginEnabled = capabilities?.passwordLoginEnabled === true;
   const isEmailVerificationAvailable = capabilities?.emailVerification.enabled === true;
-  const isSignupEnabled = isPasswordLoginEnabled && isEmailVerificationAvailable;
+  const isSignupEnabled =
+    isPasswordLoginEnabled && isEmailVerificationAvailable && (!b2 || !!policies);
   const isLocalMailMode = capabilities?.emailVerification.deliveryMode === 'LOCAL_SMTP';
 
   function validate(nicknameToValidate: string): boolean {
@@ -119,12 +132,16 @@ export default function SignupPage() {
         return false;
       }
     }
+    if (b2 && !ageConfirmed) {
+      setError('만 14세 이상인지 확인해 주세요.');
+      return false;
+    }
     if (!termsAgreed) {
       setError('이용약관에 동의해주세요.');
       return false;
     }
     if (!privacyAgreed) {
-      setError('개인정보 처리방침에 동의해주세요.');
+      setError(b2 ? '개인정보 수집·이용에 동의해 주세요.' : '개인정보 처리방침에 동의해주세요.');
       return false;
     }
     return true;
@@ -141,6 +158,10 @@ export default function SignupPage() {
 
     if (!isEmailVerificationAvailable) {
       setError('현재 이 환경에서는 이메일 인증 메일이 비활성화되어 가입을 진행할 수 없습니다.');
+      return;
+    }
+    if (b2 && !policies) {
+      setError('가입 정책을 불러오지 못했습니다. 다시 시도해 주세요.');
       return;
     }
 
@@ -175,10 +196,11 @@ export default function SignupPage() {
         email,
         password,
         phonePersonal,
-        phoneCompany: phoneCompany.trim() || null,
+        phoneCompany: b2 ? null : phoneCompany.trim() || null,
         job: userType === 'BUSINESS' ? null : job,
         companyName: userType === 'BUSINESS' ? companyName.trim() : undefined,
         userType,
+        ...(b2 && { ageConfirmed }),
         ...(policies && {
           termsVersion,
           privacyVersion,
@@ -239,7 +261,9 @@ export default function SignupPage() {
     <div className={styles.page}>
       <div className={styles.card}>
         <h1 className={styles.title}>회원가입</h1>
-        <p className={styles.subtitle}>AT.M에 가입하고 음악을 시작하세요</p>
+        <p className={styles.subtitle}>
+          {b2 ? B2_RETENTION_NOTICE : 'AT.M에 가입하고 음악을 시작하세요'}
+        </p>
 
         <form className={styles.form} onSubmit={handleSubmit} noValidate>
           {/* User Type Toggle */}
@@ -363,7 +387,7 @@ export default function SignupPage() {
           </div>
 
           {/* Company phone (business only) */}
-          {userType === 'BUSINESS' && (
+          {!b2 && userType === 'BUSINESS' && (
             <div className={styles.fieldGroup}>
               <label className={styles.label} htmlFor="signup-company-phone">
                 회사 연락처 (선택)
@@ -415,8 +439,21 @@ export default function SignupPage() {
             </div>
           )}
 
-          <fieldset className={styles.consentGroup}>
+          <fieldset className={styles.consentGroup} disabled={b2 && loading}>
             <legend className={styles.consentLegend}>약관 동의</legend>
+            {b2 && <TrialPolicyLinks label="가입 전 정책 및 사업자 정보" />}
+            {b2 && (
+              <label className={styles.consentOption} htmlFor="signup-age-confirmed">
+                <input
+                  id="signup-age-confirmed"
+                  type="checkbox"
+                  checked={ageConfirmed}
+                  onChange={(event) => setAgeConfirmed(event.target.checked)}
+                  required
+                />
+                <span>만 14세 이상입니다 (필수)</span>
+              </label>
+            )}
             {policies && (
               <details className={styles.policyText}>
                 <summary>이용약관 원문 ({policies.terms.version.split('@')[0]})</summary>
@@ -435,7 +472,10 @@ export default function SignupPage() {
             </label>
             {policies && (
               <details className={styles.policyText}>
-                <summary>개인정보 처리방침 원문 ({policies.privacy.version.split('@')[0]})</summary>
+                <summary>
+                  {b2 ? '개인정보 수집·이용 동의 원문' : '개인정보 처리방침 원문'} (
+                  {policies.privacy.version.split('@')[0]})
+                </summary>
                 <p>{policies.privacy.text}</p>
               </details>
             )}
@@ -449,7 +489,7 @@ export default function SignupPage() {
                 }
                 required
               />
-              <span>개인정보 처리방침 동의 (필수)</span>
+              <span>{b2 ? '개인정보 수집·이용 동의 (필수)' : '개인정보 처리방침 동의 (필수)'}</span>
             </label>
             {policies && (
               <details className={styles.policyText}>
@@ -475,6 +515,11 @@ export default function SignupPage() {
           <p className={styles.errorText} role="alert">
             {error}
           </p>
+          {b2 && !policies && !error && (
+            <p className={styles.noticeText}>
+              가입 정책을 불러오지 못했습니다. 다시 시도해 주세요.
+            </p>
+          )}
 
           {!capabilitiesLoading && capabilities && !isPasswordLoginEnabled ? (
             <p className={styles.noticeText}>

@@ -1,5 +1,6 @@
 package com.atstudio.atstudio.service;
 
+import com.atstudio.atstudio.config.B2TestRelease;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -18,6 +19,8 @@ public class WithdrawalBillingCleanupCoordinator {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void cleanupAfterCommit(WithdrawalBillingCleanupRequestedEvent event) {
+        // Trial erasure owns the explicitly verified key cleanup. Never retry it on a restored node.
+        if (B2TestRelease.packaged()) return;
         try {
             cleanupService.cleanup(event.billingAgreementID());
         } catch (RuntimeException exception) {
@@ -30,6 +33,7 @@ public class WithdrawalBillingCleanupCoordinator {
 
     @Scheduled(cron = "0 15 1 * * *", zone = "${app.payment.scheduler-zone:Asia/Seoul}")
     public RetryRunResult retryFailedCleanups() {
+        if (B2TestRelease.packaged()) return new RetryRunResult(0, 0, 0, 0, 0);
         int staleMarkedPending = cleanupService.detectStaleCleanupClaims();
         List<Long> candidateIDs = cleanupService.findRetryCandidateIDs();
         int succeeded = 0;

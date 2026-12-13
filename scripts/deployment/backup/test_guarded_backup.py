@@ -480,6 +480,25 @@ class RuntimeTests(unittest.TestCase):
                 self.fail("lock conflict admitted a run")
         close.assert_called_once_with(42)
 
+    def test_lock_descriptor_exposes_the_locked_handle_and_preserves_identity_api(self) -> None:
+        fake = MagicMock()
+        info = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=0, st_nlink=1, st_dev=8, st_ino=19)
+        path = Path("/synthetic/lock")
+        with patch.dict("sys.modules", {"fcntl": fake}), patch.object(runtime, "checked_path"), \
+                patch.object(runtime.os, "O_NOFOLLOW", 0, create=True), \
+                patch.object(runtime.os, "open", return_value=42) as opened, \
+                patch.object(runtime.os, "close") as close, patch.object(runtime.os, "fstat", return_value=info), \
+                patch.object(Path, "lstat", return_value=info):
+            with runtime.operations_lock_descriptor(path) as fd:
+                self.assertEqual(fd, 42)
+                self.assertEqual(opened.call_count, 1)
+                self.assertEqual(fake.flock.call_args.args[0], fd)
+                close.assert_not_called()
+            close.assert_called_once_with(42)
+            with runtime.operations_lock(path) as identity:
+                self.assertEqual(identity, (8, 19))
+            self.assertEqual(close.call_count, 2)
+
     def test_command_and_environment_cannot_inherit_insecure_flags(self) -> None:
         config = config_fixture()
         env = runtime.restic_environment(config)

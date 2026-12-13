@@ -101,6 +101,10 @@ class TrackAudioProcessingWorkerIsolationTest {
                 .thenReturn("tracks/audio/original-1.wav", "tracks/audio/original-2.wav");
         when(storage.generateKey("tracks/audio", "stream.mp3"))
                 .thenReturn("tracks/audio/stream-1.mp3", "tracks/audio/stream-2.mp3");
+        for (int i = 1; i <= 2; i++) {
+            when(storage.exists(StorageRoot.PUBLIC, "tracks/audio/original-" + i + ".wav")).thenReturn(true);
+            when(storage.exists(StorageRoot.PUBLIC, "tracks/audio/stream-" + i + ".mp3")).thenReturn(true);
+        }
         when(journal.prepare(anyList())).thenAnswer(invocation -> {
             List<StorageMutationDraft> batch = invocation.getArgument(0);
             return batch.stream().map(draft -> {

@@ -42,6 +42,7 @@ class StorageCleanupServiceTest {
                 StorageDomain.PLAYLIST,
                 "playlists/thumbnails/shared.jpg"))
                 .willReturn(true);
+        given(storageService.exists(StorageRoot.PUBLIC, "playlists/thumbnails/shared.jpg")).willReturn(true);
 
         assertThat(cleanupService.cleanupOld(
                 StorageDomain.PLAYLIST,

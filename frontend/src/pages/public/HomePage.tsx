@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, type KeyboardEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { fetchAlbums } from '@/api/albums';
+import { isB2TestMode } from '@/config/appMode';
 import { fetchTracks } from '@/api/tracks';
 import { fetchAvailableTags, fetchTags } from '@/api/tags';
 import type { Album, TagItem, TagType, TrackListItem } from '@/types';
@@ -302,7 +303,9 @@ export default function HomePage() {
           <p className={styles.heroSub}>
             {'창작자를 위한 고품질 라이선스 음악.'}
             <br />
-            {'구독 하나로 무제한 사용하세요.'}
+            {isB2TestMode()
+              ? '가오픈 기간에 구독을 체험해 보세요.'
+              : '구독 하나로 무제한 사용하세요.'}
           </p>
           <div className={styles.heroBtns}>
             <Link to="/subscriptions">

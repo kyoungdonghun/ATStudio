@@ -21,6 +21,7 @@ import {
   type BillingAgreementResponse,
 } from '@/api/payments';
 import { getApiErrorCode } from '@/api/client';
+import { isB2TestMode } from '@/config/appMode';
 import { formatDate } from '@/utils/format';
 import type { UserType } from '@/types';
 import Button from '@/components/ui/Button';
@@ -813,7 +814,9 @@ export default function SubscriptionManagePage() {
       if (res.changeType === 'UPGRADE') {
         const chargeMessage =
           res.proratedAmount > 0
-            ? `차액 ${formatAmount(res.proratedAmount)}원이 등록된 결제수단으로 결제되었고,`
+            ? isB2TestMode()
+              ? `차액 ${formatAmount(res.proratedAmount)}원은 모의 결제로 처리되어 실제 청구는 없고,`
+              : `차액 ${formatAmount(res.proratedAmount)}원이 등록된 결제수단으로 결제되었고,`
             : '즉시 결제할 차액은 없고,';
         const nextCycleMessage =
           res.billingCycle !== sub?.billingCycle
@@ -1429,6 +1432,9 @@ export default function SubscriptionManagePage() {
         {upgradeConfirmation && (
           <>
             <div className={styles.modalBody}>
+              {isB2TestMode() && (
+                <p>가오픈 중에는 차액과 다음 구독료가 실제로 청구되지 않습니다.</p>
+              )}
               <p>대상 플랜: {getDisplayName(upgradeConfirmation.preview.newPlanName)}</p>
               <p>
                 현재 유지 결제 주기:{' '}
@@ -1505,7 +1511,9 @@ export default function SubscriptionManagePage() {
               {formatDate(reactivationBillingDate)}
               {'에 '}
               {formatAmount(reactivationAmount)}
-              {'원이 결제되며 자동 갱신이 재개됩니다.'}
+              {isB2TestMode()
+                ? '원으로 자동 갱신을 시험합니다. 실제 청구는 없습니다.'
+                : '원이 결제되며 자동 갱신이 재개됩니다.'}
             </p>
           ) : null}
         </div>

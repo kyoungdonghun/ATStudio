@@ -178,6 +178,9 @@ export default function LoginPage() {
             email: me.email,
             nickname: me.nickname,
             role: me.role,
+            ...(typeof me.trialConsentRequired === 'boolean' && {
+              trialConsentRequired: me.trialConsentRequired,
+            }),
             phonePersonal: me.phonePersonal,
             phoneCompany: me.phoneCompany,
             job: me.job as import('@/types').UserJob | null,

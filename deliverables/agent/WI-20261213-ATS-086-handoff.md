@@ -1,0 +1,40 @@
+[WI HEADER]
+WI ID: WI-20261213-ATS-086
+REQ: REQ-20261213-ATS-008
+Agent: cr
+Depends On: 084,085
+Blocks: -
+Session: none
+
+[WI SUMMARY]
+Why: Independent review of card notice and server reconciliation
+Scope (in/out): Audit WI084/085 real sources and mocks incl duplicated, invalid or stale query, pending, failure, done, retry outcomes. No product edits. Disposable local checks only.
+DoD: Assess concrete failure conditions and regressions. Report confirmed issues immediately with repro. Re-check any fix and report residual limits.
+Constraints/Forbidden: MA only for remote access and runtime decisions. No live or private credentials, outside contact, Git writes, operational changes, original evidence edits or tests against real users. No further delegation. Preserve worktree and existing application artifacts.
+
+[ACCEPTANCE CRITERIA]
+Functional:
+- [ ] Assess concrete failure conditions and regressions. Report confirmed issues immediately with repro. Re-check any fix and report residual limits.
+Performance:
+- [ ] Bound tests to disposable local inputs. Retire owned temporary services.
+Quality:
+- [ ] Verify positive and fail-closed cases as applicable, identify unknowns, prove no unrelated changes and retain sanitized evidence.
+
+[INPUT POINTERS]
+Tier 0 (ordered)
+docs/standards/core-principles.md, docs/standards/development-standards.md, docs/standards/documentation-standards.md, docs/standards/glossary.md
+Tier 1
+docs/policies/security-policy.md, docs/policies/quality-gates.md, docs/policies/access-control-policy.md
+Tier 2
+AGENTS.md, .claude/config/context-injection-rules.json, docs/index.md, .agents/skills/react-best-practices/AGENTS.md, docs/adr/ADR-20261212-001-b2-trial-membership.md
+deliverables/user/REQ-20261213-ATS-008.md, deliverables/user/REQ-20261213-ATS-{003,004,005}.md, deliverables/agent/WI-20261213-ATS-{029,032,033,038}-evidence-pack.md
+deliverables/agent/WI-20261213-ATS-{084,085}-evidence-pack.md, frontend/src/{store/subscriptionInvalidation.ts,layouts/PlayerBar.tsx,pages/subscriber/SubscriptionPaymentPage.tsx,test/b2CheckoutPlayer.integration.test.tsx}, docs/ui/screen-flow.md, docs/design/index.md, frontend/package.json
+Repro/Logs: build/WI-20261213-ATS-086/ (local only); test and create-wi-evidence-pack per REQ.
+
+[OUTPUT CONTRACT]
+User-facing -> deliverables/user/WI-20261213-ATS-086-summary.md (Korean summary, risks, approval points)
+Agent-facing -> deliverables/agent/WI-20261213-ATS-086-evidence-pack.md (English evidence, reproducibility, provenance, tests, rollback)
+Handoff Packet -> deliverables/agent/WI-20261213-ATS-086-handoff.md
+
+[TRACEABILITY REQUIREMENTS]
+Record evidence pointers, commands, outcomes, test bounds, rollback, current open conditions. No private identities or raw production material. Report findings to MA immediately.

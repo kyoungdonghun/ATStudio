@@ -434,7 +434,7 @@ class RetainedHistoryStorageIntegrationTest {
 
     private StorageMutationRecoveryService recovery(StorageService target) {
         StorageMutationRecoveryService recovery = new StorageMutationRecoveryService(journalService,
-                new StorageCleanupService(target, references), references);
+                new StorageCleanupService(target, references), references, target);
         ReflectionTestUtils.setField(recovery, "batchSize", 50);
         ReflectionTestUtils.setField(recovery, "maxAttempts", 8);
         ReflectionTestUtils.setField(recovery, "staleSeconds", 300L);

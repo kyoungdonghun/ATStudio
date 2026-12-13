@@ -37,6 +37,8 @@ import java.util.UUID;
 
 @Service
 public class BillingAgreementPrepareTransactionService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private B2TrialService trial;
 
     private static final PaymentProviderType PROVIDER = PaymentProviderType.TOSS;
     private static final DateTimeFormatter ORDER_DATE = DateTimeFormatter.BASIC_ISO_DATE;
@@ -326,6 +328,7 @@ public class BillingAgreementPrepareTransactionService {
     }
 
     private User findUser(Long userID) {
+        if (com.atstudio.atstudio.config.B2TestRelease.packaged()) trial.requireBilling(userID);
         return userRepository.findById(userID)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
     }

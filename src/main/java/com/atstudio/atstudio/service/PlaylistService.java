@@ -284,14 +284,13 @@ public class PlaylistService {
                 oldThumbnail);
     }
 
-    // ── Default playlist on signup ──────────────────────────────────────────
-
-    /**
-     * Creates a default playlist for a newly registered user.
-     * Bypasses subscription validation and playlist count limit.
-     */
+    /** Seed an empty library on subscription while preserving active playlists on resubscription. */
     @Transactional
     public void createDefaultPlaylist(User user) {
+        if (playlistRepository.countByUserAndIsActiveTrue(user) > 0) {
+            return;
+        }
+
         Playlist playlist = Playlist.builder()
                 .title("내 재생목록")
                 .user(user)

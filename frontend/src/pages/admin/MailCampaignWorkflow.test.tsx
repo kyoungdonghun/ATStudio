@@ -37,6 +37,34 @@ describe('campaign entry points', () => {
     vi.resetAllMocks();
     window.history.replaceState(null, '', '/');
   });
+  it('keeps policy publishing and blocks new and previously drafted B2 ads', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const ad: api.Campaign = { ...draft, id: 7, kind: 'MARKETING', title: '광고 초안' };
+    vi.mocked(api.listCampaigns).mockResolvedValue([ad, draft]);
+    vi.mocked(api.previewCampaign).mockResolvedValueOnce(ad).mockResolvedValueOnce(draft);
+    vi.mocked(api.publishCampaign).mockResolvedValue({ ...draft, state: 'PUBLISHED' });
+    render(
+      <MemoryRouter>
+        <MailCampaignsPage />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('option', { name: '광고성 행사' })).not.toBeInTheDocument();
+    expect(screen.getByText(/광고 메일은 보내지 않습니다/)).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: /광고 초안 · demo1/ }));
+    expect(await screen.findByText(/광고 초안을 승인하거나/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /발송 예약/ })).not.toBeInTheDocument();
+    expect(api.publishCampaign).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /합성 변경 · demo1/ }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: '정책 공지 게시 및 개별 발송 예약' }),
+    );
+    await waitFor(() => expect(api.publishCampaign).toHaveBeenCalledWith(draft.id));
+  });
   it('previews a saved draft before a separate publish action and shows accepted versus unknown', async () => {
     vi.mocked(api.listCampaigns).mockResolvedValue([draft]);
     vi.mocked(api.previewCampaign).mockResolvedValue(draft);
@@ -55,6 +83,7 @@ describe('campaign entry points', () => {
       </MemoryRouter>,
     );
     fireEvent.click(await screen.findByRole('button', { name: /합성 변경 · demo1/ }));
+    expect(screen.getByRole('option', { name: '광고성 행사' })).toBeInTheDocument();
     expect(await screen.findByText('현재 예상 수신자 2명')).toBeVisible();
     expect(api.publishCampaign).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '정책 공지 게시 및 개별 발송 예약' }));

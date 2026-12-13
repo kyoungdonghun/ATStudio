@@ -61,6 +61,31 @@ describe('LicenseListPage load ownership', () => {
     });
   });
 
+  it('labels trial licenses in B2 list and detail dialog', async ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    fetchMyLicenses.mockResolvedValue({
+      dataList: [
+        {
+          id: 1,
+          track: { id: 10, title: 'Trial track' },
+          licenseCode: 'TEST-CODE',
+          issuedAt: '2026-08-13T00:00:00Z',
+        },
+      ],
+      pageInfo,
+    });
+    render(<LicenseListPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '상세' }));
+    expect(screen.getByText('내 시험용 라이선스')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '정식 판매용 라이선스로 전환되지 않습니다.',
+    );
+    expect(screen.getByRole('dialog')).toHaveTextContent('시험 제작과 내부 확인에만');
+  });
+
   it('aborts the retired StrictMode load and suppresses its stale completion', async () => {
     const retired = deferred<{
       dataList: Array<{

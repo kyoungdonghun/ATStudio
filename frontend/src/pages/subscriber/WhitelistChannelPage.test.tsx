@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WhitelistChannelPage from '@/pages/subscriber/WhitelistChannelPage';
 
 const fetchWhitelistChannels = vi.fn();
@@ -76,10 +76,14 @@ const subscription = {
   subscription: { maxWhitelistChannels: 3 },
 };
 
+const trial = import.meta.env.VITE_APP_MODE === 'b2-test';
+const requestLabel = trial ? '내부 확인 요청' : '등록 요청';
+const removalTitle = trial ? '내부 확인 해제 요청' : '등록 해제 요청';
+
 const actionMatrix = [
   {
     status: 'DRAFT',
-    actions: ['대표 설정', '등록 요청', '수정', '삭제'],
+    actions: ['대표 설정', requestLabel, '수정', '삭제'],
   },
   {
     status: 'PENDING',
@@ -99,7 +103,7 @@ const actionMatrix = [
   },
   {
     status: 'REJECTED',
-    actions: ['대표 설정', '등록 요청', '수정', '삭제'],
+    actions: ['대표 설정', requestLabel, '수정', '삭제'],
   },
   {
     status: 'CANCELLED',
@@ -131,6 +135,58 @@ function deferred<T>() {
 }
 
 describe('WhitelistChannelPage load states', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('describes a B2 request as internal and keeps the existing request API', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    mockLoadedChannel('DRAFT');
+    render(<WhitelistChannelPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '내부 확인 요청' }));
+    expect(
+      await screen.findByText('관리자에게 채널 내부 확인을 요청했습니다.'),
+    ).toBeInTheDocument();
+    expectOnlyMutationCall(requestWhitelistRegistration, channel.id);
+  });
+
+  it.each([
+    ['PENDING', '내부 확인 요청'],
+    ['EXPORTED', '내부 검토용 CSV 생성'],
+    ['REGISTERED', '내부 확인 완료'],
+  ] as const)('keeps B2 channel status %s internal', async (status, label) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    fetchWhitelistChannels.mockResolvedValue({
+      dataList: [
+        {
+          ...channelWithStatus(status),
+          exportedAt: status === 'PENDING' ? null : channel.createdAt,
+        },
+      ],
+    });
+    fetchMySubscription.mockResolvedValue(subscription);
+    render(<WhitelistChannelPage />);
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(
+      screen.getByText(/외부 Content ID 업체에 보내거나 등록하지 않습니다/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/외부 처리 중|외부 전달|등록 완료|YouTube에서 음원을 사용할/),
+    ).not.toBeInTheDocument();
+    if (status !== 'PENDING') {
+      expect(screen.getByText(/내부 검토용 CSV 생성 2026/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '해제 요청' }));
+      expect(screen.getByRole('dialog')).toHaveTextContent('관리자에게 해제를 요청할까요?');
+      fireEvent.click(screen.getByRole('button', { name: '취소' }));
+      fireEvent.click(screen.getByRole('button', { name: '수정' }));
+      fireEvent.click(screen.getByRole('button', { name: '수정 저장' }));
+      expect(screen.getByRole('dialog')).toHaveTextContent(
+        '관리자에게 내부 확인을 다시 요청할까요?',
+      );
+    }
+    expectNoMutationCalls();
+  });
+
   beforeEach(() => {
     vi.restoreAllMocks();
     fetchWhitelistChannels.mockReset();
@@ -160,6 +216,7 @@ describe('WhitelistChannelPage load states', () => {
       const allActionLabels = [
         '대표 설정',
         '등록 요청',
+        '내부 확인 요청',
         '수정 후 재요청',
         '수정',
         '삭제',
@@ -204,7 +261,7 @@ describe('WhitelistChannelPage load states', () => {
       mockLoadedChannel(status);
       render(<WhitelistChannelPage />);
       const card = (await screen.findByText(channel.channelName)).closest('article');
-      const label = status === 'REVISION_REQUESTED' ? '수정 후 재요청' : '등록 요청';
+      const label = status === 'REVISION_REQUESTED' ? '수정 후 재요청' : requestLabel;
       const requestButton = within(card as HTMLElement).queryByRole('button', { name: label });
 
       if (!actions.includes(label as never)) {
@@ -240,11 +297,18 @@ describe('WhitelistChannelPage load states', () => {
       );
 
       if (requiresConfirmation) {
-        expect(screen.getByText(/저장하면.*등록 요청.*관리자 재처리/)).toBeInTheDocument();
+        const notice = trial
+          ? '저장하면 관리자에게 내부 확인을 다시 요청합니다.'
+          : /저장하면.*등록 요청.*관리자 재처리/;
+        expect(screen.getByText(notice)).toBeInTheDocument();
         fireEvent.click(saveButton);
         expectNoMutationCalls();
-        const dialog = screen.getByRole('dialog', { name: '채널 재처리 확인' });
-        const confirm = within(dialog).getByRole('button', { name: '저장 후 재처리 요청' });
+        const dialog = screen.getByRole('dialog', {
+          name: trial ? '채널 내부 확인 재요청' : '채널 재처리 확인',
+        });
+        const confirm = within(dialog).getByRole('button', {
+          name: trial ? '저장 후 내부 확인 요청' : '저장 후 재처리 요청',
+        });
         fireEvent.click(confirm);
         fireEvent.click(confirm);
       } else {
@@ -281,7 +345,7 @@ describe('WhitelistChannelPage load states', () => {
       fireEvent.click(within(card as HTMLElement).getByRole('button', { name: actionLabel }));
       expectNoMutationCalls();
       const dialog = screen.getByRole('dialog', {
-        name: removalFlow ? '등록 해제 요청' : '채널 삭제',
+        name: removalFlow ? removalTitle : '채널 삭제',
       });
       const confirm = within(dialog).getByRole('button', { name: actionLabel });
       fireEvent.click(confirm);
@@ -478,7 +542,7 @@ describe('WhitelistChannelPage load states', () => {
     expect(firstCard).not.toBeNull();
     expect(secondCard).not.toBeNull();
 
-    fireEvent.click(within(firstCard as HTMLElement).getByRole('button', { name: '등록 요청' }));
+    fireEvent.click(within(firstCard as HTMLElement).getByRole('button', { name: requestLabel }));
     fireEvent.click(within(secondCard as HTMLElement).getByRole('button', { name: '대표 설정' }));
     await waitFor(() => expect(requestWhitelistRegistration).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(setPrimaryWhitelistChannel).toHaveBeenCalledTimes(1));

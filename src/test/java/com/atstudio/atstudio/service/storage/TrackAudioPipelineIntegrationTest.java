@@ -7,10 +7,14 @@ import com.atstudio.atstudio.controller.TrackController;
 import com.atstudio.atstudio.dto.track.TrackCreateRequest;
 import com.atstudio.atstudio.dto.track.TrackUpdateRequest;
 import com.atstudio.atstudio.entity.License;
+import com.atstudio.atstudio.entity.Subscription;
 import com.atstudio.atstudio.entity.Track;
 import com.atstudio.atstudio.entity.User;
+import com.atstudio.atstudio.entity.UserSubscription;
 import com.atstudio.atstudio.entity.enums.AudioProcessingState;
+import com.atstudio.atstudio.entity.enums.BillingCycle;
 import com.atstudio.atstudio.entity.enums.UserRole;
+import com.atstudio.atstudio.entity.enums.UserType;
 import com.atstudio.atstudio.repository.*;
 import com.atstudio.atstudio.security.CustomUserDetails;
 import com.atstudio.atstudio.service.DownloadService;
@@ -42,8 +46,11 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.file.Files;
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
@@ -91,7 +98,8 @@ class TrackAudioPipelineIntegrationTest {
     @AfterEach
     void cleanH2Only() {
         tx().executeWithoutResult(status -> {
-            for (String entity : List.of("License", "TrackDownload", "TrackTag", "Track", "User", "StorageMutation")) {
+            for (String entity : List.of("License", "TrackDownload", "TrackTag", "Track", "UserSubscription",
+                    "Subscription", "User", "StorageMutation")) {
                 entityManager.createQuery("DELETE FROM " + entity).executeUpdate();
             }
         });
@@ -113,9 +121,17 @@ class TrackAudioPipelineIntegrationTest {
         activate(id);
         byte[] stream = tracks.getStreamResource(id).resource().getContentAsByteArray();
         assertThat(stream).isEqualTo(SyntheticAudioFixtures.mp3Cbr(128, 77));
+        licenses.save(License.builder().user(user).track(track(id)).licenseCode(UUID.randomUUID().toString()).build());
         assertThatThrownBy(() -> downloads.download(id, principal)).isInstanceOfSatisfying(BusinessException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
-        licenses.save(License.builder().user(user).track(track(id)).licenseCode(UUID.randomUUID().toString()).build());
+        tx().executeWithoutResult(status -> {
+            Subscription plan = Subscription.builder().name("Audio fixture").userType(UserType.INDIVIDUAL)
+                    .priceMonthly(BigDecimal.ONE).priceYearly(BigDecimal.TEN).downloadPerDay(1).build();
+            entityManager.persist(plan);
+            LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+            entityManager.persist(UserSubscription.builder().user(user).subscription(plan).billingCycle(BillingCycle.MONTHLY)
+                    .startedAt(today).expiresAt(today.plusDays(1)).build());
+        });
         assertThat(downloads.download(id, principal).getContentAsByteArray()).isEqualTo(originalBytes);
         var mvc = MockMvcBuilders.standaloneSetup(new TrackController(tracks, mock(PlayableTrackService.class), downloads)).build();
         mvc.perform(get("/api/tracks/" + id + "/stream").header("Range", "bytes=10-99"))

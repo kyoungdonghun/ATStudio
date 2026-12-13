@@ -17,6 +17,8 @@ import {
 import { classifyLoadError, getLoadErrorMessage } from '@/api/loadError';
 import Button from '@/components/ui/Button';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import { isB2TestMode } from '@/config/appMode';
+import { channelStatus, TRIAL_CHANNEL_NOTICE } from '@/config/whitelistCopy';
 import { formatDate, formatDateTime } from '@/utils/format';
 import { getSafeYoutubeUrl } from '@/utils/safeYoutubeUrl';
 import type { WhitelistChannel, WhitelistChannelStatus } from '@/types';
@@ -33,17 +35,6 @@ import {
   isWhitelistChannelPrimaryEligible,
   requiresWhitelistReprocessingConfirmation,
 } from './whitelistChannelPolicy';
-
-const STATUS_LABELS: Record<WhitelistChannelStatus, string> = {
-  DRAFT: '저장됨',
-  PENDING: '등록 요청',
-  EXPORTED: '외부 처리 중',
-  REGISTERED: '등록 완료',
-  REVISION_REQUESTED: '수정 요청',
-  REJECTED: '반려',
-  CANCELLED: '해제 완료',
-  REMOVAL_REQUESTED: '해제 요청',
-};
 
 const LIMIT_COUNT_STATUSES = new Set<WhitelistChannelStatus>([
   'PENDING',
@@ -84,6 +75,7 @@ const EMPTY_FORM: FormState = {
 };
 
 export default function WhitelistChannelPage() {
+  const trial = isB2TestMode();
   const [channels, setChannels] = useState<WhitelistChannel[]>([]);
   const [mySub, setMySub] = useState<MySubscription | null>(null);
   const [loading, setLoading] = useState(true);
@@ -224,7 +216,11 @@ export default function WhitelistChannelPage() {
         setMessage('채널 정보가 저장되었습니다.');
       } else {
         await registerChannel(request);
-        setMessage('채널이 저장되었습니다. 필요하면 화이트리스트 등록 요청을 진행해주세요.');
+        setMessage(
+          trial
+            ? '채널을 저장했습니다. 구독 후 내부 확인을 요청할 수 있습니다.'
+            : '채널이 저장되었습니다. 필요하면 화이트리스트 등록 요청을 진행해주세요.',
+        );
       }
       resetForm();
       await load();
@@ -244,7 +240,11 @@ export default function WhitelistChannelPage() {
       setError(null);
       setMessage(null);
       await updateChannel(confirmation.channelId, confirmation.request);
-      setMessage('채널 정보가 저장되어 등록 요청 상태로 돌아갔습니다. 관리자 재처리가 필요합니다.');
+      setMessage(
+        trial
+          ? '채널 정보를 저장하고 관리자에게 내부 확인을 다시 요청했습니다.'
+          : '채널 정보가 저장되어 등록 요청 상태로 돌아갔습니다. 관리자 재처리가 필요합니다.',
+      );
       setRequeueConfirmation(null);
       resetForm();
       await load();
@@ -269,7 +269,11 @@ export default function WhitelistChannelPage() {
 
   async function handleRequest(channel: WhitelistChannel) {
     if (!hasSubscription) {
-      setError('화이트리스트 등록 요청은 구독 후 이용할 수 있습니다.');
+      setError(
+        trial
+          ? '채널 내부 확인은 구독 후 요청할 수 있습니다.'
+          : '화이트리스트 등록 요청은 구독 후 이용할 수 있습니다.',
+      );
       return;
     }
     try {
@@ -277,10 +281,16 @@ export default function WhitelistChannelPage() {
       setError(null);
       setMessage(null);
       await requestWhitelistRegistration(channel.id);
-      setMessage('화이트리스트 등록 요청이 접수되었습니다.');
+      setMessage(
+        trial
+          ? '관리자에게 채널 내부 확인을 요청했습니다.'
+          : '화이트리스트 등록 요청이 접수되었습니다.',
+      );
       await load();
     } catch (err) {
-      setError(errorMessage(err, '등록 요청에 실패했습니다.'));
+      setError(
+        errorMessage(err, trial ? '내부 확인 요청에 실패했습니다.' : '등록 요청에 실패했습니다.'),
+      );
     } finally {
       setBusyKey(null);
     }
@@ -317,7 +327,13 @@ export default function WhitelistChannelPage() {
       setError(null);
       setMessage(null);
       await deleteChannel(channel.id);
-      setMessage(removalFlow ? '등록 해제 요청이 접수되었습니다.' : '채널이 삭제되었습니다.');
+      setMessage(
+        removalFlow
+          ? trial
+            ? '내부 확인 해제 요청이 접수되었습니다.'
+            : '등록 해제 요청이 접수되었습니다.'
+          : '채널이 삭제되었습니다.',
+      );
       await load();
     } catch (err) {
       setError(errorMessage(err, '채널 삭제에 실패했습니다.'));
@@ -367,13 +383,13 @@ export default function WhitelistChannelPage() {
         <div>
           <h1 className={styles.pageTitle}>{'화이트리스트 채널'}</h1>
           <p className={styles.subtitle}>
-            {
-              'YouTube에서 음원을 사용할 채널 정보를 저장하고, 구독 플랜 한도 안에서 등록 요청을 진행합니다.'
-            }
+            {trial
+              ? TRIAL_CHANNEL_NOTICE
+              : 'YouTube에서 음원을 사용할 채널 정보를 저장하고, 구독 플랜 한도 안에서 등록 요청을 진행합니다.'}
           </p>
         </div>
         <div className={styles.limitBox}>
-          <span>{'등록 슬롯'}</span>
+          <span>{trial ? '확인 요청 한도' : '등록 슬롯'}</span>
           <strong>{hasSubscription ? `${usedSlots}/${maxSlots}` : '구독 필요'}</strong>
         </div>
       </div>
@@ -426,7 +442,9 @@ export default function WhitelistChannelPage() {
             channels.find((channel) => channel.id === editId)?.status ?? 'DRAFT',
           ) && (
             <p className={styles.requeueNotice}>
-              {'저장하면 채널이 등록 요청 상태로 돌아가며 관리자 재처리가 필요합니다.'}
+              {trial
+                ? '저장하면 관리자에게 내부 확인을 다시 요청합니다.'
+                : '저장하면 채널이 등록 요청 상태로 돌아가며 관리자 재처리가 필요합니다.'}
             </p>
           )}
         <div className={styles.formActions}>
@@ -455,7 +473,7 @@ export default function WhitelistChannelPage() {
                     <strong>{channel.channelName}</strong>
                     {channel.primary && <span className={styles.primaryBadge}>{'대표'}</span>}
                     <span className={`${styles.statusBadge} ${styles[`status${channel.status}`]}`}>
-                      {STATUS_LABELS[channel.status]}
+                      {channelStatus(channel.status)}
                     </span>
                   </div>
                   <div className={styles.channelMeta}>
@@ -476,7 +494,7 @@ export default function WhitelistChannelPage() {
                       <span>{`요청 ${formatDateTime(channel.requestedAt)}`}</span>
                     )}
                     {channel.exportedAt && (
-                      <span>{`외부 전달 ${formatDateTime(channel.exportedAt)}`}</span>
+                      <span>{`${trial ? '내부 검토용 CSV 생성' : '외부 전달'} ${formatDateTime(channel.exportedAt)}`}</span>
                     )}
                   </div>
                 </div>
@@ -502,7 +520,9 @@ export default function WhitelistChannelPage() {
                         !LIMIT_COUNT_STATUSES.has(channel.status)
                       }
                     >
-                      {channel.status === 'REVISION_REQUESTED' ? '수정 후 재요청' : '등록 요청'}
+                      {channel.status === 'REVISION_REQUESTED'
+                        ? '수정 후 재요청'
+                        : channelStatus('PENDING')}
                     </Button>
                   )}
                   {isWhitelistChannelEditable(channel.status) && (
@@ -533,10 +553,18 @@ export default function WhitelistChannelPage() {
 
       <ConfirmDialog
         open={deleteConfirmation !== null}
-        title={deleteConfirmation?.removalFlow ? '등록 해제 요청' : '채널 삭제'}
+        title={
+          deleteConfirmation?.removalFlow
+            ? trial
+              ? '내부 확인 해제 요청'
+              : '등록 해제 요청'
+            : '채널 삭제'
+        }
         message={
           deleteConfirmation?.removalFlow
-            ? '이미 외부 처리 중이거나 등록 완료된 채널입니다. 삭제 대신 등록 해제를 요청할까요?'
+            ? trial
+              ? '내부 검토용 CSV를 생성했거나 내부 확인을 마친 채널입니다. 관리자에게 해제를 요청할까요?'
+              : '이미 외부 처리 중이거나 등록 완료된 채널입니다. 삭제 대신 등록 해제를 요청할까요?'
             : '이 채널을 삭제할까요?'
         }
         confirmLabel={deleteConfirmation?.removalFlow ? '해제 요청' : '삭제'}
@@ -547,9 +575,13 @@ export default function WhitelistChannelPage() {
       />
       <ConfirmDialog
         open={requeueConfirmation !== null}
-        title="채널 재처리 확인"
-        message="이 채널은 외부 처리 이력이 있습니다. 저장하면 등록 요청 상태로 돌아가며 관리자 재처리가 필요합니다. 계속할까요?"
-        confirmLabel="저장 후 재처리 요청"
+        title={trial ? '채널 내부 확인 재요청' : '채널 재처리 확인'}
+        message={
+          trial
+            ? '수정한 채널 정보를 저장하고 관리자에게 내부 확인을 다시 요청할까요?'
+            : '이 채널은 외부 처리 이력이 있습니다. 저장하면 등록 요청 상태로 돌아가며 관리자 재처리가 필요합니다. 계속할까요?'
+        }
+        confirmLabel={trial ? '저장 후 내부 확인 요청' : '저장 후 재처리 요청'}
         busy={busyKey === 'save'}
         onConfirm={() => void confirmRequeueUpdate()}
         onCancel={() => setRequeueConfirmation(null)}

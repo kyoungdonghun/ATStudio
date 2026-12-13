@@ -5,6 +5,7 @@ import tempfile
 import os
 import sys
 import threading
+import zipfile
 from contextlib import closing
 from email.message import EmailMessage
 from pathlib import Path
@@ -97,7 +98,7 @@ class BillingRelayTests(TestCase):
         self.assertEqual(self.worker.calls, [10])
 
 
-def journey():
+def journey(*, b2=False):
     with tempfile.TemporaryDirectory() as tmp, relay.SMTPServer(("127.0.0.1", 0), relay.SMTP) as server:
         directory = Path(tmp)
         classes = directory / "classes"
@@ -105,6 +106,25 @@ def journey():
                         str(HERE / "SensTrialSubmit.java"), str(HERE / "SalesMailSubmit.java")], check=True)
         account_tests.CLASSES = classes
         worker = FakeProvider(True)
+        options = []
+        if b2:
+            jar = account_tests.ROOT / "build/libs/ATStudio-0.0.1-SNAPSHOT-b2-test.jar"
+            with zipfile.ZipFile(jar) as archive:
+                marker = archive.read("BOOT-INF/classes/atstudio-b2-test")
+            (classes / "atstudio-b2-test").write_bytes(marker)
+            init = directory / "rehearsal.gradle"
+            init.write_text("allprojects { afterEvaluate { tasks.named('test') { "
+                            "classpath = project.files(System.getenv('B2_TEST_CLASSPATH')) + classpath "
+                            "} } }", encoding="utf-8")
+            options = ["-Pb2Test=true", "-I", str(init)]
+
+            class RehearsalProvider(FakeProvider):
+                def validate(self, stage, fields):
+                    relay.require(stage == 15 and "[가오픈 시험 결제] 실제 청구나 환불은 발생하지 않습니다.<br>" in fields[2],
+                                  "B2_DISCLAIMER_MISSING")
+                    super().validate(stage, fields)
+
+            worker = RehearsalProvider(True, jar=jar)
         ledger = directory / "relay.sqlite"
         policy = dict(activation="SALES_MAIL_APPROVED", recipientPolicy="allowlist", recipientHashes=[relay.sha(ADDRESS)],
                       monthlyLimit=1, recipientDailyLimit=1, minimumIntervalSeconds=60, billingNotices=True)
@@ -115,10 +135,11 @@ def journey():
         try:
             root = account_tests.ROOT
             wrapper = root / ("gradlew.bat" if os.name == "nt" else "gradlew")
-            subprocess.run([str(wrapper), "test", "--rerun", "--offline", "--tests", "*BillingMailRelayJourneyTest",
+            subprocess.run([str(wrapper), *options, "test", "--rerun", "--offline", "--tests", "*BillingMailRelayJourneyTest",
                             "--tests", "*BillingMailOutboxIntegrationTest", "--tests", "*RecurringRenewalCommandIntegrationTest",
                             "--tests", "*PaymentReconciliationIncidentServiceTest"], cwd=root,
-                           env=dict(os.environ, ATSTUDIO_DRY_RELAY_PORT=str(server.server_address[1])), check=True)
+                           env=dict(os.environ, ATSTUDIO_DRY_RELAY_PORT=str(server.server_address[1]),
+                                    B2_TEST_CLASSPATH=str(classes)), check=True)
             assert worker.calls == [15]
             assert relay.sales_report(ledger)["counts"] == {"accepted": 1}
             print("PASS: committed cancellation -> outbox -> authenticated SMTP -> native validator -> dry acceptance")
@@ -130,5 +151,7 @@ def journey():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--journey"]:
         journey()
+    elif sys.argv[1:] == ["--b2-journey"]:
+        journey(b2=True)
     else:
         main()

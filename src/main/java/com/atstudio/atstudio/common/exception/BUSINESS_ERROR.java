@@ -29,6 +29,26 @@ public enum BUSINESS_ERROR {
             "가입 약관이 변경되었습니다. 새로고침 후 다시 확인해 주세요.",
             "가입 약관 버전이 일치하지 않습니다."),
 
+    TRIAL_CONSENT_REQUIRED(
+            HttpStatus.FORBIDDEN,
+            "가오픈 이용 조건을 확인해 주세요.",
+            "Current trial consent required."),
+
+    TRIAL_CLOSED(
+            HttpStatus.FORBIDDEN,
+            "가오픈 이용이 종료되었습니다.",
+            "Trial admission closed."),
+
+    TRIAL_ERASURE_PENDING(
+            HttpStatus.CONFLICT,
+            "계정 이용은 중지되었습니다. 남은 정보의 파기를 확인하고 있습니다.",
+            "Trial erasure pending."),
+
+    TRIAL_GRANT_PROTECTED(
+            HttpStatus.CONFLICT,
+            "기존 시험 이용권이 만료된 후 새 구독을 신청해 주세요.",
+            "The nonrenewing grant cannot be replaced while valid."),
+
     INVALID_ARGUMENT(
             HttpStatus.BAD_REQUEST,
             "입력값이 올바르지 않습니다. 다시 확인해주세요.",

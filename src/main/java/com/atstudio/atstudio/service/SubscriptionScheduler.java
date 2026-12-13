@@ -13,7 +13,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -22,7 +21,7 @@ import java.util.List;
 
 @Slf4j
 @Service
-public class SubscriptionScheduler {
+public class SubscriptionScheduler extends B2TrialWorker.TransactionalWorker {
 
     private static final List<PaymentOrderStatus> EXPIRABLE_ORDER_STATUSES = List.of(
             PaymentOrderStatus.READY,
@@ -68,18 +67,24 @@ public class SubscriptionScheduler {
     }
 
     @Scheduled(cron = "0 10 0 * * *", zone = "${app.payment.scheduler-zone:Asia/Seoul}")
-    @Transactional
     public void processExpiredPaymentOrders() {
+        writeWhileOpen(this::expireOrders);
+    }
+
+    private void expireOrders() {
         List<PaymentOrder> expiredOrders = paymentOrderRepository.findByStatusInAndExpiresAtBefore(
                 EXPIRABLE_ORDER_STATUSES,
                 LocalDateTime.now(paymentClock));
 
+        int count = 0;
         for (PaymentOrder order : expiredOrders) {
+            if (!currentMember(order.getUser() == null ? null : order.getUser().getId())) continue;
             order.markExpired();
+            count++;
         }
 
-        if (!expiredOrders.isEmpty()) {
-            log.info("Expired stale payment orders: count={}", expiredOrders.size());
+        if (count > 0) {
+            log.info("Expired stale payment orders: count={}", count);
         }
     }
 
@@ -89,14 +94,18 @@ public class SubscriptionScheduler {
      * pending 변경은 결제 성공 갱신 경로에서만 적용하며, 결제 없이 만료된 구독은 EXPIRED로 닫는다.
      */
     @Scheduled(cron = "0 30 0 * * *", zone = "${app.payment.scheduler-zone:Asia/Seoul}")
-    @Transactional
     public void processExpiredSubscriptions() {
+        writeWhileOpen(this::expireSubscriptions);
+    }
+
+    private void expireSubscriptions() {
         LocalDate today = LocalDate.now(paymentClock);
         List<UserSubscription> expired = userSubscriptionRepository.findExpired(today);
 
         int expiredCount = 0;
 
         for (UserSubscription sub : expired) {
+            if (!currentMember(sub.getUser() == null ? null : sub.getUser().getId())) continue;
             if (billingMailEnabled && sub.getStatus() == SubscriptionStatus.ACTIVE) {
                 // Downtime may consume the remaining retry window before the next renewal scan.
                 paymentOrderRepository.findFailedRenewalAtGraceExpiry(sub,

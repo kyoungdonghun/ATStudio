@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchSubscriptionPlans, type SubscriptionPlan } from '@/api/subscriptions';
 import { getApiErrorCode } from '@/api/client';
+import { B2_LICENSE_NOTICE, B2_USAGE_NOTICE, isB2TestMode } from '@/config/appMode';
 import {
   confirmBillingAgreement,
   fetchMyBillingAgreement,
@@ -20,7 +21,8 @@ import {
   isNewCheckoutPrepareAttemptRequired,
 } from '@/utils/checkoutPrepareAttempt';
 import { loadTossPaymentsSdk } from '@/utils/tossPayments';
-import { useAuthStore } from '@/store/authStore';
+import { getAuthSessionGeneration, isAuthSessionCurrent, useAuthStore } from '@/store/authStore';
+import { invalidateSubscription } from '@/store/subscriptionInvalidation';
 import { useToastStore } from '@/store/toastStore';
 import type { UserType } from '@/types';
 import styles from './SubscriptionPaymentPage.module.css';
@@ -39,6 +41,8 @@ const purchaseConfirmations = [
 ];
 
 interface BillingCallbackContext {
+  session: number;
+  route: string;
   orderId: string | null;
   authKey: string | null;
   customerKey: string | null;
@@ -65,12 +69,24 @@ const UNKNOWN_MESSAGE =
 const FAILED_MESSAGE =
   '\uC694\uCCAD\uC774 \uC644\uB8CC\uB418\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4.';
 
+function reportedCardHint(code: string | null): string | null {
+  switch (code) {
+    case 'INVALID_CARD_NUMBER':
+      return '카드 등록 화면에서 카드번호 오류가 전달되었습니다. 입력한 카드번호를 확인해주세요. 결제 완료 여부는 상태 확인이 필요합니다.';
+    case 'NOT_SUPPORTED_CARD_TYPE':
+      return '토스 안내에 따르면 이 상점에서 지원하지 않는 카드 종류입니다. 결제가 완료됐는지 주문 상태를 확인해 주세요.';
+    default:
+      return null;
+  }
+}
+
 export default function SubscriptionPaymentPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const showToast = useToastStore((s) => s.show);
   const authenticatedUserType = useAuthStore((s) => s.user?.userType);
   const authenticatedUserId = useAuthStore((s) => s.user?.id);
+  const session = useAuthStore(() => getAuthSessionGeneration());
   const [searchParams] = useSearchParams();
   const purposeParam = getSingleSearchParam(searchParams, 'purpose');
   const isSuccessRedirect = location.pathname === '/subscriptions/checkout/success';
@@ -84,6 +100,11 @@ export default function SubscriptionPaymentPage() {
     ? toBillingPurpose(purposeParam)
     : 'SUBSCRIBE';
   const callbackContextRef = useRef<BillingCallbackContext | null>(null);
+  const sanitized = new URLSearchParams(location.search);
+  sanitized.delete('authKey');
+  sanitized.delete('customerKey');
+  const query = sanitized.toString();
+  const callbackRoute = location.pathname + (query ? '?' + query : '') + location.hash;
   if (isRedirect && callbackContextRef.current === null) {
     const orderIdParam = getSingleSearchParam(searchParams, 'orderId');
     const authKeyParam = getSingleSearchParam(searchParams, 'authKey');
@@ -91,15 +112,16 @@ export default function SubscriptionPaymentPage() {
     const amountParam = getSingleSearchParam(searchParams, 'amount');
     const hasAuthenticationContext = searchParams.has('authKey') || searchParams.has('customerKey');
     callbackContextRef.current = {
+      session,
+      route: callbackRoute,
       orderId: toNonBlankString(orderIdParam),
       authKey: toNonBlankString(authKeyParam),
       customerKey: toNonBlankString(customerKeyParam),
       amount: parseCallbackAmount(amountParam, callbackPurpose),
       hasAuthenticationContext,
-      reportedCardHint:
-        isFailRedirect && getSingleSearchParam(searchParams, 'code') === 'INVALID_CARD_NUMBER'
-          ? '카드 등록 화면에서 카드번호 오류가 전달되었습니다. 입력한 카드번호를 확인해주세요. 결제 완료 여부는 상태 확인이 필요합니다.'
-          : null,
+      reportedCardHint: isFailRedirect
+        ? reportedCardHint(getSingleSearchParam(searchParams, 'code'))
+        : null,
       isMalformed:
         callbackPurpose === null ||
         ['orderId', 'authKey', 'customerKey', 'amount', 'purpose'].some(
@@ -139,24 +161,41 @@ export default function SubscriptionPaymentPage() {
   const [prepareRetryVersion, setPrepareRetryVersion] = useState(0);
   const [canStartNewAttempt, setCanStartNewAttempt] = useState(false);
   const [recoveryState, setRecoveryState] = useState<RecoveryState>('CHECKING');
-  const [hasDoneOutcome, setHasDoneOutcome] = useState(false);
+  const [suppressCardHint, setSuppressCardHint] = useState(false);
+
+  // Replacing the sensitive URL keeps ownership. A different order or login never inherits it.
+  const ownsCallback =
+    isRedirect &&
+    callbackContextRef.current?.session === session &&
+    callbackContextRef.current.route === callbackRoute;
+  const callbackActive = useRef(false);
+  useLayoutEffect(() => {
+    callbackActive.current = ownsCallback;
+    return () => {
+      callbackActive.current = false;
+    };
+  }, [ownsCallback]);
+  // While the user browses elsewhere, finish the original read-only checks for the player.
+  const ownsSession = useCallback(
+    () => callbackContextRef.current?.session === session && isAuthSessionCurrent(session),
+    [session],
+  );
 
   useLayoutEffect(() => {
     if (!isRedirect || (!searchParams.has('authKey') && !searchParams.has('customerKey'))) {
       return;
     }
-    const sanitized = new URLSearchParams(location.search);
-    sanitized.delete('authKey');
-    sanitized.delete('customerKey');
-    const query = sanitized.toString();
-    navigate(`${location.pathname}${query ? `?${query}` : ''}${location.hash}`, {
-      replace: true,
-    });
-  }, [isRedirect, location.hash, location.pathname, location.search, navigate, searchParams]);
+    navigate(callbackRoute, { replace: true });
+  }, [callbackRoute, isRedirect, navigate, searchParams]);
 
   const completeCommitted = useCallback(() => {
-    if (committedRef.current) return;
+    if (committedRef.current || !ownsSession()) return;
     committedRef.current = true;
+    if (callbackPurpose === 'SUBSCRIBE' && authenticatedUserId != null) {
+      invalidateSubscription(authenticatedUserId);
+    }
+    // A late canonical success still updates the same user's persistent player.
+    if (!callbackActive.current) return;
     showToast(
       'success',
       callbackPurpose === 'BILLING_AGREEMENT'
@@ -169,12 +208,14 @@ export default function SubscriptionPaymentPage() {
         : null;
     navigate(returnUrl ?? '/subscriptions/manage', { replace: true });
   }, [
+    authenticatedUserId,
     authenticatedUserType,
     callbackPurpose,
     navigate,
     returnCycle,
     returnPlanId,
     returnUserType,
+    ownsSession,
     showToast,
   ]);
 
@@ -207,56 +248,60 @@ export default function SubscriptionPaymentPage() {
 
   const reconcileCallback = useCallback(
     async (orderId: string) => {
-      if (recoveryInFlightRef.current || committedRef.current) return;
+      if (!ownsSession() || recoveryInFlightRef.current || committedRef.current) return;
       recoveryInFlightRef.current = true;
       const version = ++recoveryVersionRef.current;
-      setLoading(true);
-      setRecoveryState('CHECKING');
+      if (callbackActive.current) {
+        setLoading(true);
+        setRecoveryState('CHECKING');
+      }
       try {
         const outcome = await fetchPaymentCommandOutcome(orderId);
-        if (version !== recoveryVersionRef.current) return;
+        if (!ownsSession() || version !== recoveryVersionRef.current) return;
         if (outcome.purpose !== callbackPurpose) {
+          if (!callbackActive.current) return;
+          setSuppressCardHint(true);
           setRecoveryState('UNKNOWN');
           setErrorMessage(UNKNOWN_MESSAGE);
-          return;
-        }
-        if (['FAILED', 'CANCELLED', 'EXPIRED'].includes(outcome.orderStatus)) {
-          setRecoveryState('FAILED');
-          setErrorMessage(FAILED_MESSAGE);
           return;
         }
         if (outcome.orderStatus !== 'DONE') {
-          setRecoveryState('UNKNOWN');
-          setErrorMessage(UNKNOWN_MESSAGE);
+          if (!callbackActive.current) return;
+          const failed = ['FAILED', 'CANCELLED', 'EXPIRED'].includes(outcome.orderStatus);
+          setRecoveryState(failed ? 'FAILED' : 'UNKNOWN');
+          setErrorMessage(failed ? FAILED_MESSAGE : UNKNOWN_MESSAGE);
           return;
         }
-        setHasDoneOutcome(true);
-        try {
-          if (await canonicalStateMatches(outcome)) {
-            if (version === recoveryVersionRef.current) completeCommitted();
-            return;
-          }
-          setRecoveryState('UNKNOWN');
-          setErrorMessage(UNKNOWN_MESSAGE);
-        } catch {
-          const state = mutationSucceededRef.current ? 'RELOAD_FAILED' : 'UNKNOWN';
-          setRecoveryState(state);
-          setErrorMessage(state === 'RELOAD_FAILED' ? RELOAD_FAILED_MESSAGE : UNKNOWN_MESSAGE);
+        if (callbackActive.current) setSuppressCardHint(true);
+        if (await canonicalStateMatches(outcome)) {
+          if (version === recoveryVersionRef.current) completeCommitted();
+          return;
         }
+        if (!callbackActive.current || !ownsSession()) return;
+        setRecoveryState('UNKNOWN');
+        setErrorMessage(UNKNOWN_MESSAGE);
       } catch {
+        if (!callbackActive.current || !ownsSession()) return;
         const state = mutationSucceededRef.current ? 'RELOAD_FAILED' : 'UNKNOWN';
         setRecoveryState(state);
         setErrorMessage(state === 'RELOAD_FAILED' ? RELOAD_FAILED_MESSAGE : UNKNOWN_MESSAGE);
       } finally {
-        if (version === recoveryVersionRef.current && !committedRef.current) setLoading(false);
+        if (
+          callbackActive.current &&
+          ownsSession() &&
+          version === recoveryVersionRef.current &&
+          !committedRef.current
+        )
+          setLoading(false);
         recoveryInFlightRef.current = false;
       }
     },
-    [callbackPurpose, canonicalStateMatches, completeCommitted],
+    [callbackPurpose, ownsSession, canonicalStateMatches, completeCommitted],
   );
 
   useEffect(() => {
-    if (!isRedirect || redirectHandledRef.current) return;
+    if (!isRedirect || redirectHandledRef.current || !callbackActive.current || !ownsSession())
+      return;
     redirectHandledRef.current = true;
 
     async function handleRedirect() {
@@ -277,7 +322,9 @@ export default function SubscriptionPaymentPage() {
           await reconcileCallback(orderId);
         } else {
           setRecoveryState('UNKNOWN');
-          setErrorMessage(UNKNOWN_MESSAGE);
+          setErrorMessage(
+            '주문번호가 없습니다. 작업을 다시 실행하지 말고 내 구독에서 결제 상태를 확인해 주세요.',
+          );
           setLoading(false);
         }
         return;
@@ -312,15 +359,24 @@ export default function SubscriptionPaymentPage() {
           customerKey,
           amount,
         });
+        if (!ownsSession()) return;
         mutationSucceededRef.current = response.orderStatus === 'DONE';
-        await reconcileCallback(orderId);
       } catch {
-        await reconcileCallback(orderId);
+        // A failed response may still mean success. Only read back in the original session.
       }
+      await reconcileCallback(orderId);
     }
 
     void handleRedirect();
-  }, [isFailRedirect, callbackPurpose, isRedirect, reconcileCallback, searchParams, showToast]);
+  }, [
+    ownsSession,
+    isFailRedirect,
+    callbackPurpose,
+    isRedirect,
+    reconcileCallback,
+    searchParams,
+    showToast,
+  ]);
 
   useEffect(() => {
     if (isRedirect) return;
@@ -401,6 +457,12 @@ export default function SubscriptionPaymentPage() {
               : found.priceMonthly
             : 0;
         const mode = getCheckoutMode(prepared?.checkout?.clientKey);
+        if (isB2TestMode() && mode === 'live') {
+          setErrorMessage(
+            '가오픈 중에는 실제 결제를 진행할 수 없습니다. 운영자에게 문의해 주세요.',
+          );
+          return;
+        }
         if (
           !mode ||
           !isValidPreparedOrder(prepared, found.id, routeCycle, routePurpose, expectedAmount)
@@ -524,6 +586,15 @@ export default function SubscriptionPaymentPage() {
     }
   };
 
+  if (isRedirect && !ownsCallback) {
+    return (
+      <div className={styles.page}>
+        <div className={styles.pgNotice} role="alert">
+          로그인 또는 주문 정보가 변경되었습니다. 결제한 계정의 내 구독에서 상태를 확인해 주세요.
+        </div>
+      </div>
+    );
+  }
   if (loading) {
     return (
       <div className={styles.page}>
@@ -537,6 +608,8 @@ export default function SubscriptionPaymentPage() {
   }
 
   if (isRedirect) {
+    const callback = callbackContextRef.current;
+    const recheckId = callback && !callback.isMalformed ? callback.orderId : null;
     return (
       <div className={styles.page}>
         <h1 className={styles.pageTitle}>{isFailRedirect ? '결제 상태 확인' : '자동결제 확인'}</h1>
@@ -546,20 +619,14 @@ export default function SubscriptionPaymentPage() {
           </div>
         </div>
         {isFailRedirect &&
-          !hasDoneOutcome &&
+          !suppressCardHint &&
           !callbackContextRef.current?.isMalformed &&
           callbackContextRef.current?.reportedCardHint && (
             <p className={styles.pgText}>{callbackContextRef.current.reportedCardHint}</p>
           )}
         <div className={styles.btnGroup}>
-          {(recoveryState === 'RELOAD_FAILED' || recoveryState === 'UNKNOWN') && (
-            <button
-              className={styles.btnPay}
-              onClick={() => {
-                const orderId = callbackContextRef.current?.orderId;
-                if (orderId) void reconcileCallback(orderId);
-              }}
-            >
+          {recheckId && (recoveryState === 'RELOAD_FAILED' || recoveryState === 'UNKNOWN') && (
+            <button className={styles.btnPay} onClick={() => void reconcileCallback(recheckId)}>
               {'\uC0C1\uD0DC \uB2E4\uC2DC \uD655\uC778'}
             </button>
           )}
@@ -688,12 +755,20 @@ export default function SubscriptionPaymentPage() {
       {paymentOrder && (
         <div className={styles.pgNotice}>
           <div className={styles.pgText}>{getCheckoutNotice(paymentOrder)}</div>
+          {isB2TestMode() && (
+            <div className={styles.pgText}>
+              가오픈 종료 후 시험 구독과 라이선스는 초기화됩니다. {B2_LICENSE_NOTICE}{' '}
+              {B2_USAGE_NOTICE} 정식 판매 조건의 기존 게시물 유지 조항은 가오픈에 적용되지 않습니다.
+            </div>
+          )}
         </div>
       )}
 
       {paymentOrder?.purpose === 'SUBSCRIBE' && (
         <fieldset className={styles.confirmations} disabled={submitting}>
-          <legend className={styles.cardTitle}>결제 전 필수 확인</legend>
+          <legend className={styles.cardTitle}>
+            {isB2TestMode() ? '결제 전 필수 확인 (정식 판매 조건 미리보기)' : '결제 전 필수 확인'}
+          </legend>
           {purchaseConfirmations.map((item) => (
             <label key={item} className={styles.confirmation}>
               <input

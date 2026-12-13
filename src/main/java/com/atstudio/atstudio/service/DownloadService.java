@@ -42,6 +42,8 @@ public class DownloadService {
 
     @Autowired
     private PilotAccess pilot;
+    @Autowired(required = false)
+    private B2TrialService trial;
 
     @Transactional
     public Resource download(Long trackId, CustomUserDetails userDetails) {
@@ -50,6 +52,9 @@ public class DownloadService {
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
 
         boolean pilotMode = pilot != null && pilot.enabled();
+        boolean trialMode = com.atstudio.atstudio.config.B2TestRelease.packaged() && user.getRole() != UserRole.ADMIN;
+        LocalDate accessDate = trialMode ? trial.today() : LocalDate.now(PilotAccess.SEOUL);
+        if (trialMode) trial.requireDownload(user.getId(), accessDate);
         // Publication writers lock the catalog before tracks. Use the same order.
         UserSubscription pilotGrant = null;
         if (pilotMode) {
@@ -65,15 +70,14 @@ public class DownloadService {
 
         boolean isRedownload = licenseRepository.findByUserAndTrack(user, track).isPresent();
         if (user.getRole() != UserRole.ADMIN) {
-            LocalDate accessDate = LocalDate.now(PilotAccess.SEOUL);
             UserSubscription subscription = pilotMode ? pilotGrant : userSubscriptionRepository
                     .findActiveByUser(user, accessDate)
                     .filter(grant -> !grant.getStartedAt().isAfter(accessDate))
                     .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
 
             if (!isRedownload) {
-                LocalDate today = pilotMode ? accessDate : LocalDate.now();
-                long todayCount = pilotMode ? PilotAccess.dayCount(trackDownloadRepository, user, today)
+                LocalDate today = pilotMode || trialMode ? accessDate : LocalDate.now();
+                long todayCount = pilotMode || trialMode ? PilotAccess.dayCount(trackDownloadRepository, user, today)
                         : trackDownloadRepository.countByUserAndDownloadedAtBetween(user,
                                 today.atStartOfDay(), today.plusDays(1).atStartOfDay());
                 int downloadPerDay = subscription.getSubscription().getDownloadPerDay();

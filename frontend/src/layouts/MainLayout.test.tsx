@@ -62,6 +62,33 @@ function renderMainLayout() {
 }
 
 describe('MainLayout playback shortcut safety', () => {
+  it('keeps the full policy and business disclosures in the B2 footer', ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    renderMainLayout();
+    expect(screen.getByRole('contentinfo')).toBeVisible();
+    expect(screen.getByText(/외부 게시·납품·광고에는 정식 이용권이 필요합니다/)).toBeVisible();
+    for (const [name, href] of [
+      ['이용약관', '/trial/terms'],
+      ['개인정보처리방침', '/trial/privacy'],
+      ['사업자 정보', '/trial/terms#business'],
+    ]) {
+      const link = screen.getByRole('link', { name });
+      expect(link).toHaveAttribute('href', href);
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    }
+  });
+
+  it('keeps the trial footer out of the selling site', ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', '');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    renderMainLayout();
+    expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     player.getState.mockReturnValue({

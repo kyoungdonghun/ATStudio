@@ -27,6 +27,7 @@ class StorageMutationRecoveryServiceTest {
     @Mock StorageMutationJournalService journalService;
     @Mock StorageCleanupService cleanupService;
     @Mock StorageReferenceChecker referenceChecker;
+    @Mock StorageService storage;
 
     @InjectMocks StorageMutationRecoveryService recoveryService;
 
@@ -94,6 +95,7 @@ class StorageMutationRecoveryServiceTest {
                 .willReturn(List.of(snapshot));
         given(referenceChecker.isReferenced(StorageDomain.NOTICE, snapshot.newKey()))
                 .willReturn(true);
+        given(storage.exists(snapshot.storageRoot(), snapshot.newKey())).willReturn(true);
         given(cleanupService.cleanupOld(
                 StorageDomain.NOTICE,
                 StorageRoot.PUBLIC,
@@ -149,6 +151,7 @@ class StorageMutationRecoveryServiceTest {
                 .willReturn(List.of(snapshot));
         given(referenceChecker.isReferenced(StorageDomain.NOTICE, snapshot.oldKey()))
                 .willReturn(true);
+        given(storage.exists(snapshot.storageRoot(), snapshot.oldKey())).willReturn(true);
 
         StorageMutationRecoveryService.RecoveryResult result = recoveryService.recoverBatch();
 

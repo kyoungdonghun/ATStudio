@@ -122,6 +122,34 @@ describe('SocialCompleteProfilePage', () => {
     });
   });
 
+  it('omits company phone entry on the B2 completion path', async ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    fetchMeMock
+      .mockResolvedValueOnce(buildIncompleteProfile())
+      .mockResolvedValueOnce(
+        buildProfile({ userType: 'BUSINESS', companyName: '테스트 기업', job: null }),
+      );
+    clientPutMock.mockResolvedValue({ data: {} });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '기업' }));
+    expect(screen.queryByLabelText(/회사 연락처/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('닉네임'), { target: { value: 'bizcreator' } });
+    fireEvent.change(screen.getByLabelText('연락처'), { target: { value: '01012345678' } });
+    fireEvent.change(screen.getByLabelText('회사명 또는 업종'), {
+      target: { value: '테스트 기업' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '완료' }));
+    await waitFor(() =>
+      expect(clientPutMock).toHaveBeenCalledWith(
+        '/users/me/complete-profile',
+        expect.objectContaining({ phoneCompany: null, companyName: '테스트 기업' }),
+      ),
+    );
+  });
+
   it('submits the business complete-profile payload with companyName and no job', async () => {
     fetchMeMock.mockResolvedValueOnce(buildIncompleteProfile()).mockResolvedValueOnce(
       buildProfile({

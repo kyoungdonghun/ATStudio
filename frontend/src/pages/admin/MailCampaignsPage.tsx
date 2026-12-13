@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { isB2TestMode } from '@/config/appMode';
 import {
   createCampaign,
   listCampaigns,
@@ -109,6 +110,7 @@ function DeliveryAudit({ id }: { id: number }) {
 }
 
 export default function MailCampaignsPage() {
+  const trial = isB2TestMode();
   const [kind, setKind] = useState<Kind>('TERMS');
   const [audience, setAudience] = useState<Audience>('MEMBERS');
   const [list, setList] = useState<Campaign[]>([]);
@@ -150,6 +152,7 @@ export default function MailCampaignsPage() {
   }
   function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (trial && kind === 'MARKETING') return;
     const values = new FormData(event.currentTarget);
     const field = (name: string) => String(values.get(name) ?? '').trim();
     const draft: Draft = {
@@ -170,16 +173,30 @@ export default function MailCampaignsPage() {
 
   return (
     <main className={styles.page}>
-      <h1 className={styles.title}>정책·광고 메일</h1>
+      <h1 className={styles.title}>{trial ? '정책 메일' : '정책·광고 메일'}</h1>
+      {trial && <p>가오픈 기간에는 정책 안내만 발송하며 광고 메일은 보내지 않습니다.</p>}
       <form onSubmit={create} className={styles.form}>
         <label className={styles.formGroup}>
           종류
-          <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
-            {Object.entries(kinds).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
+          <select
+            value={kind}
+            onChange={(e) => {
+              const next = e.target.value as Kind;
+              if (
+                Object.prototype.hasOwnProperty.call(kinds, next) &&
+                !(trial && next === 'MARKETING')
+              ) {
+                setKind(next);
+              }
+            }}
+          >
+            {Object.entries(kinds)
+              .filter(([key]) => !trial || key !== 'MARKETING')
+              .map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
           </select>
         </label>
         <label className={styles.formGroup}>
@@ -267,7 +284,9 @@ export default function MailCampaignsPage() {
           </p>
           <p>발송 시작일 {selected.sendOn}</p>
           <p style={{ whiteSpace: 'pre-wrap' }}>{selected.details}</p>
-          {selected.state === 'DRAFT' ? (
+          {selected.state === 'DRAFT' && trial && selected.kind === 'MARKETING' ? (
+            <p>가오픈 기간에는 광고 초안을 승인하거나 발송 예약할 수 없습니다.</p>
+          ) : selected.state === 'DRAFT' ? (
             <>
               <p>현재 예상 수신자 {selected.eligibleNow}명</p>
               <button

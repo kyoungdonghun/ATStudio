@@ -130,6 +130,7 @@ vi.mock('@/utils/validation', async () => {
 });
 
 vi.mock('@/store/authStore', () => ({
+  getAuthSessionGeneration: () => 1,
   UNCONFIRMED_LOGOUT_WARNING: 'server logout warning',
   useAuthStore: Object.assign(
     (selector: (state: typeof states.auth) => unknown) => selector(states.auth),

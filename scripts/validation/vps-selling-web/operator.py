@@ -1,11 +1,14 @@
-"""Pinned SSH and CurrentUser DPAPI for the backup operator on Windows."""
-
+"""Windows operator for the tunnel-only WI005 TEST storefront."""
 import argparse
+import base64
 import contextlib
 import ctypes
 from ctypes import wintypes
+import getpass
 import hashlib
 import ipaddress
+import http.client
+import json
 import msvcrt
 import os
 from pathlib import Path
@@ -14,13 +17,19 @@ import secrets
 import subprocess
 import sys
 import time
+import webbrowser
+
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+ZIP = ROOT / "build/WI-20261203-ATS-005/sale-web.zip"
 PRIVATE = Path(os.environ["LOCALAPPDATA"]) / "ATStudio/Private"
 STATE = PRIVATE / "wi005-sale-vps"
 PINS = PRIVATE / "routing-pins"
 KEYS = Path.home() / ".ssh/atstudio-iwinv"
 GIT = Path(os.environ["ProgramFiles"]) / "Git"
+PORT = 19415
+NO_WINDOW = subprocess.CREATE_NO_WINDOW
 
 
 class Hold(Exception):
@@ -81,6 +90,32 @@ def lock(name):
             msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+def merchant():
+    vault = STATE / "merchant.dpapi"
+    if vault.exists():
+        values = json.loads(dpapi(vault.read_bytes(), True))
+    else:
+        require(sys.stdin.isatty() and sys.stderr.isatty(), "Use a private operator console")
+        webbrowser.open("https://developers.tosspayments.com/my/api-keys")
+        values = {}
+        for role, tag in (("clientKey", "client"), ("secretKey", "secret")):
+            while True:
+                value = getpass.getpass("Paste matching Toss TEST " + tag + " key (hidden), then Enter: ").strip()
+                require(value, "Input cancelled")
+                try:
+                    check_pin("toss-test-" + tag, value.encode())
+                    break
+                except Hold:
+                    print("Different merchant fingerprint. Please use the designated TEST billing store.")
+            values[role] = value
+    for role, tag, prefix in (("clientKey", "client", "ck"), ("secretKey", "secret", "sk")):
+        require(re.fullmatch("test_" + prefix + "_[A-Za-z0-9_-]+", values[role]), "TEST billing pair required")
+        check_pin("toss-test-" + tag, values[role].encode())
+    if not vault.exists():
+        write_new(vault, dpapi(json.dumps(values).encode()))
+    return values
+
+
 def window():
     with lock("launch.lock"), lock("agent.lock"):
         for name in ("agent-socket", "agent-bootstrap"):
@@ -124,6 +159,7 @@ def agent_holder():
         finally:
             bootstrap.unlink(missing_ok=True)
             (STATE / "agent-socket").unlink(missing_ok=True)
+            (STATE / "merchant.dpapi").unlink(missing_ok=True)
 
 
 def valid_agent_socket(sock):
@@ -141,18 +177,20 @@ def key_window():
         sock = (STATE / "agent-bootstrap").read_text().strip()
         os.environ["SSH_AUTH_SOCK"] = sock
         require(valid_agent_socket(sock), "Missing private session agent")
-        ctypes.windll.kernel32.SetConsoleTitleW("ATStudio - Backup SSH key (private)")
+        ctypes.windll.kernel32.SetConsoleTitleW("ATStudio - VPS TEST keys (private)")
         (STATE / "session-end").unlink(missing_ok=True)
         ssh_add = GIT / "usr/bin/ssh-add.exe"
-        print("ATStudio backup operation. Enter your existing SSH key passphrase.", flush=True)
+        print("ATStudio private sales rehearsal. Enter your existing SSH key passphrase.", flush=True)
         require(subprocess.run([str(ssh_add), "-t", "2700", (KEYS / "id_ed25519").as_posix()]).returncode == 0,
                 "SSH unlock failed")
+        if not (STATE / "start.claim").exists():
+            merchant()
         write_new(STATE / "agent-socket", sock.encode())
         print("KEY READY. You may close this window.", flush=True)
         input("Press Enter to close: ")
 
 
-def ssh():
+def ssh(forward=False):
     pin = KEYS / "known_hosts.first-host"
     check_pin("ssh-host-file", pin.read_bytes())
     entry = re.fullmatch(r"([0-9.]+) ssh-ed25519 [A-Za-z0-9+/]+=*", pin.read_text().strip())
@@ -163,19 +201,128 @@ def ssh():
     opts = ["BatchMode=yes", "IdentitiesOnly=yes", "StrictHostKeyChecking=yes", "GlobalKnownHostsFile=/dev/null",
             "UserKnownHostsFile=" + pin.as_posix(), "UpdateHostKeys=no", "HostKeyAlgorithms=ssh-ed25519",
             "ForwardAgent=no", "ConnectTimeout=12", "ServerAliveInterval=15", "ServerAliveCountMax=3",
-            "ClearAllForwardings=yes"]
+            "ExitOnForwardFailure=yes" if forward else "ClearAllForwardings=yes"]
     args = [str(GIT / "usr/bin/ssh.exe"), "-F", "/dev/null", "-T", "-i", (KEYS / "id_ed25519").as_posix()]
     for opt in opts:
         args.extend(["-o", opt])
+    if forward:
+        args.extend(["-N", "-L", f"127.0.0.1:{PORT}:127.0.0.1:{PORT}"])
     return args + ["atadmin@" + str(addr)], dict(os.environ, SSH_AUTH_SOCK=sock)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("window","agent-holder","key-window","close-session"))
-    action = parser.parse_args().action
-    STATE.mkdir(parents=True,exist_ok=True)
-    if action == "close-session":
-        (STATE/"session-end").touch()
+def open_tunnel(ready):
+    with lock("tunnel.lock"):
+        args, env = ssh(True)
+        proc = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        try:
+            deadline = time.monotonic() + 15
+            while proc.poll() is None and time.monotonic() < deadline:
+                try:
+                    ready_http = http.client.HTTPConnection("127.0.0.1", PORT, timeout=1)
+                    try:
+                        ready_http.request("GET", "/login")
+                        response = ready_http.getresponse()
+                        if (response.status == 200 and "text/html" in response.getheader("Content-Type", "")
+                                and b'<div id="root"></div>' in response.read(32768)):
+                            require(proc.poll() is None, "SSH could not bind private forward")
+                            write_new(ready, b"ready")
+                            break
+                    finally:
+                        ready_http.close()
+                except (OSError, http.client.HTTPException):
+                    time.sleep(.2)
+            require(ready.exists(), "SSH forward not ready")
+            while (proc.poll() is None and (STATE / "agent-socket").exists()
+                   and not (STATE / "session-end").exists() and not (STATE / "tunnel-end").exists()
+                   and time.time() < (STATE / "forward-deadline").stat().st_mtime + 30 * 60):
+                time.sleep(1)
+        finally:
+            ready.unlink(missing_ok=True)
+            if proc.poll() is None:
+                proc.terminate()
+            proc.wait(timeout=10)
+
+
+def control(mode, digest, control_digest):
+    require(mode in ("stage", "start", "status", "stop"), "Unsupported remote action")
+    script = (HERE / "control.sh").read_bytes().replace(b"\r\n", b"\n")
+    require(re.fullmatch("[a-f0-9]{64}", digest) and sha(ZIP.read_bytes()) == digest, "ZIP identity mismatch")
+    require(re.fullmatch("[a-f0-9]{64}", control_digest) and sha(script) == control_digest, "Control identity mismatch")
+    data = b""
+    args, env = ssh()
+    if mode == "stage":
+        data = ZIP.read_bytes()
+    if mode == "start":
+        require(not (STATE / "start.claim").exists(), "Startup previously claimed. Inspect status before further action")
+        keys = merchant()
+        password_file = STATE / "browser-password.dpapi"
+        if password_file.exists():
+            password = dpapi(password_file.read_bytes(), True).decode()
+        else:
+            password = secrets.token_urlsafe(24) + "Aa1!"
+            write_new(password_file, dpapi(password.encode()))
+        data = json.dumps(dict(keys, password=password), separators=(",", ":")).encode()
+    command = 'sh -c "$(printf %s ' + base64.b64encode(script).decode() + ' | base64 -d)" ats ' + mode
+    command += " " + digest + " " + str(ZIP.stat().st_size)
+    if mode == "start":
+        write_new(STATE / "start.claim", digest.encode())
+    proc = subprocess.run(args + [command], env=env, input=data, capture_output=True, timeout=360)
+    # Remote entries may carry private credentials in provider or Spring exceptions.
+    for raw in proc.stdout.splitlines():
+        line = raw.decode("ascii", "replace")
+        if (re.fullmatch(r"[A-Z][A-Z0-9_]{1,64}(?:=[0-9]{1,8})?", line)
+                or line in ("active", "inactive", "failed", "activating", "deactivating")
+                or re.fullmatch(r"(?:prepared|completed|paid|active_grants|active_agreements)=[0-9]{1,8}", line)):
+            print(line)
+    require(proc.returncode == 0, "Remote " + mode + " returned " + str(proc.returncode) + ". Inspect status")
+    if mode == "start":
+        (STATE / "merchant.dpapi").unlink(missing_ok=True)
+    print("REMOTE_" + mode.upper() + "_EXIT_0")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("window", "key-window", "agent-holder", "stage", "start", "status", "stop", "tunnel", "serve-tunnel", "close-session"))
+    parser.add_argument("--zip-sha256")
+    parser.add_argument("--control-sha256")
+    parser.add_argument("--instance")
+    args = parser.parse_args()
+    require(PRIVATE.is_dir(), "Existing private operator directory required")
+    STATE.mkdir(exist_ok=True)
+    if args.action == "window":
+        window()
+    elif args.action == "agent-holder":
+        agent_holder()
+    elif args.action == "key-window":
+        key_window()
+    elif args.action == "close-session":
+        (STATE / "session-end").touch()
+    elif args.action == "serve-tunnel":
+        require(re.fullmatch("[a-f0-9]{32}", args.instance or ""), "Tunnel instance missing")
+        open_tunnel(STATE / ("tunnel-" + args.instance + ".ready"))
+    elif args.action == "tunnel":
+        require((STATE / "forward-deadline").exists(), "Approved forward window missing")
+        (STATE / "tunnel-end").unlink(missing_ok=True)
+        instance = secrets.token_hex(16)
+        ready = STATE / ("tunnel-" + instance + ".ready")
+        p = subprocess.Popen([sys.executable, "-I", "-B", str(Path(__file__).resolve()),
+                              "serve-tunnel", "--instance", instance], creationflags=NO_WINDOW,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 18
+        while p.poll() is None and not ready.exists() and time.monotonic() < deadline:
+            time.sleep(.2)
+        require(p.poll() is None and ready.exists(), "Tunnel failed. Inspect agent, port and existing tunnel")
+        print("LOOPBACK_SSH_TUNNEL_READY")
     else:
-        {"window":window,"agent-holder":agent_holder,"key-window":key_window}[action]()
+        with lock("command.lock"):
+            control(args.action, args.zip_sha256, args.control_sha256)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Hold as error:
+        sys.exit(str(error))
+    except (Exception, KeyboardInterrupt) as error:
+        sys.exit("Stopped (" + type(error).__name__ + "); inspect session and remote status")

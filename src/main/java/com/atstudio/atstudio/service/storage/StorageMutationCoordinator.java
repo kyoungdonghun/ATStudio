@@ -260,6 +260,10 @@ public class StorageMutationCoordinator {
         for (int index = 0; index < drafts.size(); index++) {
             Long mutationId = mutationIds.get(index);
             StorageMutationDraft draft = drafts.get(index);
+            if (draft.newKey() != null && !storageService.exists(draft.storageRoot(), draft.newKey())) {
+                recordRetry(mutationId, "NEW_MEDIA_UNAVAILABLE");
+                continue;
+            }
             if (draft.oldKey() == null) {
                 journalService.transition(mutationId, StorageMutationState.DONE, "CREATE_COMMITTED");
                 continue;
@@ -328,6 +332,7 @@ public class StorageMutationCoordinator {
                     StorageMutationState.DONE,
                     "SHARED_REFERENCE_RETAINED");
             case FAILED -> recordRetry(mutationId, "OLD_DELETE_FAILED");
+            case REFERENCED_MEDIA_UNAVAILABLE -> recordRetry(mutationId, "REFERENCED_MEDIA_UNAVAILABLE");
             case DEFERRED -> journalService.deferPreserved(mutationId, false);
         }
     }

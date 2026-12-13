@@ -1,6 +1,7 @@
 package com.atstudio.atstudio.config;
 
 import com.atstudio.atstudio.service.ListeningCatalogService;
+import com.atstudio.atstudio.service.storage.StorageMutationJournalService;
 import com.atstudio.atstudio.service.storage.StorageReferenceMutation;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.springframework.aop.support.AopUtils;
@@ -48,6 +49,9 @@ public class ListeningCatalogWriteConfiguration {
             ObjectProvider<PlatformTransactionManager> managers) {
         var pointcut = new StaticMethodMatcherPointcut() {
             @Override public boolean matches(Method method, Class<?> type) {
+                // Journal metadata has its own REQUIRES_NEW transaction and storage admission.
+                // During completion the caller's physical transaction has already ended.
+                if (StorageMutationJournalService.class.isAssignableFrom(type)) return false;
                 return AnnotatedElementUtils.hasAnnotation(AopUtils.getMostSpecificMethod(method, type), StorageReferenceMutation.class);
             }
         };

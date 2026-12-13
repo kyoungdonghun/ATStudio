@@ -25,6 +25,7 @@ class StorageMutationRecoveryVerificationTest {
     @Mock StorageMutationJournalService journalService;
     @Mock StorageCleanupService cleanupService;
     @Mock StorageReferenceChecker referenceChecker;
+    @Mock StorageService storage;
 
     @InjectMocks StorageMutationRecoveryService recoveryService;
 

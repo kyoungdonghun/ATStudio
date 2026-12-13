@@ -72,6 +72,28 @@ class PaymentReconciliationIncidentServiceTest {
     }
 
     @Test
+    void b2WithdrawalDeletionFailureAndUnknownOutcomeKeepIncidentWithoutMail() {
+        try (var mode = org.mockito.Mockito.mockStatic(com.atstudio.atstudio.config.B2TestRelease.class)) {
+            mode.when(com.atstudio.atstudio.config.B2TestRelease::packaged).thenReturn(true);
+            var b2 = new PaymentReconciliationIncidentService(incidentRepository, paymentOrderRepository,
+                    billingAgreementRepository, userRepository, paymentProperties, emailService,
+                    auditLogServiceProvider, mailEvents);
+            ReflectionTestUtils.setField(b2,"billingMailEnabled",true);
+            given(incidentRepository.save(any(PaymentReconciliationIncident.class))).willAnswer(call -> {
+                PaymentReconciliationIncident created = call.getArgument(0);
+                ReflectionTestUtils.setField(created, "id", 35L);
+                return created;
+            });
+            b2.recordBillingCleanupFailure(billingAgreement(81L), "DELETE_FAILED", "delete failed");
+            b2.recordBillingCleanupFailure(billingAgreement(82L), "DELETE_EXCEPTION", "unknown");
+            var logged = ArgumentCaptor.forClass(PaymentReconciliationIncident.class);
+            verify(incidentRepository, org.mockito.Mockito.times(2)).save(logged.capture());
+            assertThat(logged.getAllValues()).allMatch(PaymentReconciliationIncident::shouldNotify);
+            org.mockito.Mockito.verifyNoInteractions(mailEvents, emailService);
+        }
+    }
+
+    @Test
     void optedInIncidentQueuesOnlyOperatorNoticeWithInternalId() {
         ReflectionTestUtils.setField(service, "billingMailEnabled", true);
         given(incidentRepository.save(any(PaymentReconciliationIncident.class))).willAnswer(call -> {

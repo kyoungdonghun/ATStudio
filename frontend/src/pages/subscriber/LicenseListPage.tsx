@@ -1,4 +1,5 @@
 import { isPilotMode } from '@/config/pilotMode';
+import { B2_LICENSE_NOTICE, B2_USAGE_NOTICE, isB2TestMode } from '@/config/appMode';
 import { Link } from 'react-router-dom';
 import { useState, useEffect, useRef } from 'react';
 import { fetchMyLicenses, type LicenseListItem } from '@/api/licenses';
@@ -177,7 +178,7 @@ export default function LicenseListPage() {
       {/* Header */}
       <div className={styles.pageHeader}>
         <div className={styles.pageTitle}>
-          {'내 라이선스'}
+          {isB2TestMode() ? '내 시험용 라이선스' : '내 라이선스'}
           {currentPageInfo && (
             <span className={styles.pageTitleCount}>
               {'총 '}
@@ -258,11 +259,16 @@ export default function LicenseListPage() {
       <Modal
         open={currentModalLicense !== null}
         onClose={() => setModalLicense(null)}
-        title="라이선스 상세"
+        title={isB2TestMode() ? '시험용 라이선스 상세' : '라이선스 상세'}
       >
         {currentModalLicense && (
           <>
             <div className={styles.modalBody}>
+              {isB2TestMode() && (
+                <p>
+                  {B2_LICENSE_NOTICE} {B2_USAGE_NOTICE}
+                </p>
+              )}
               <div className={styles.modalRow}>
                 <span className={styles.modalLabel}>{'곡명'}</span>
                 <span className={styles.modalValue}>{currentModalLicense.track.title}</span>

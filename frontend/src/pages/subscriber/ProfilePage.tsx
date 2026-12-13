@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { isListeningMode } from '@/config/appMode';
+import { isB2TestMode, isListeningMode } from '@/config/appMode';
+import TrialWithdrawal from '@/pages/auth/TrialWithdrawal';
 import {
   checkNicknameAvailability,
   checkPhoneAvailability,
@@ -241,7 +242,7 @@ export default function ProfilePage() {
   const isProfileDirty = profile
     ? normalizedNickname !== profile.nickname ||
       phonePersonal !== originalPhonePersonal ||
-      normalizedPhoneCompany !== originalPhoneCompany ||
+      (!isB2TestMode() && normalizedPhoneCompany !== originalPhoneCompany) ||
       job !== originalJob ||
       normalizedCompanyName !== originalCompanyName
     : false;
@@ -303,7 +304,7 @@ export default function ProfilePage() {
       const response = await client.put<ApiResponse<MeResponse>>('/users/me', {
         nickname: normalizedNickname,
         phonePersonal,
-        phoneCompany: isBusinessUser ? normalizedPhoneCompany || null : null,
+        phoneCompany: isBusinessUser && !isB2TestMode() ? normalizedPhoneCompany || null : null,
         job: isBusinessUser ? null : job,
         companyName: isBusinessUser ? normalizedCompanyName : null,
       });
@@ -446,10 +447,12 @@ export default function ProfilePage() {
                     <span className={styles.infoLabel}>{'회사명 또는 업종'}</span>
                     <span className={styles.infoValue}>{profile.companyName ?? '-'}</span>
                   </div>
-                  <div className={styles.infoRow}>
-                    <span className={styles.infoLabel}>{'회사 연락처'}</span>
-                    <span className={styles.infoValue}>{profile.phoneCompany ?? '-'}</span>
-                  </div>
+                  {!isB2TestMode() && (
+                    <div className={styles.infoRow}>
+                      <span className={styles.infoLabel}>{'회사 연락처'}</span>
+                      <span className={styles.infoValue}>{profile.phoneCompany ?? '-'}</span>
+                    </div>
+                  )}
                 </>
               ) : (
                 <div className={styles.infoRow}>
@@ -482,6 +485,7 @@ export default function ProfilePage() {
               {!isListeningMode && profile.role === 'USER' && (
                 <Link to="/marketing/preferences">광고 이메일 수신 설정</Link>
               )}
+              {isB2TestMode() && profile.role === 'USER' && <TrialWithdrawal />}
               {profile.userType === 'BUSINESS' && (
                 <div className={styles.infoRow}>
                   <span className={styles.infoLabel}>{'기업 인증'}</span>
@@ -617,7 +621,7 @@ export default function ProfilePage() {
                     placeholder="010-0000-0000"
                   />
                 </div>
-                {isBusinessUser && (
+                {isBusinessUser && !isB2TestMode() && (
                   <div className={styles.formGroup}>
                     <label className={styles.formLabel} htmlFor="profile-phone-company">
                       {'회사 연락처'}

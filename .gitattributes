@@ -20,3 +20,18 @@
 *.woff2 binary
 *.ttf binary
 *.otf binary
+
+# Preserve B2 byte-pinned inputs for deployment, backup and restore checks.
+deploy/single-vps/nginx/listening-authenticated-admin-https.conf.template -text !eol whitespace=cr-at-eol
+scripts/database/manual-wi007-billing-mail.sql -text !eol whitespace=cr-at-eol
+scripts/database/manual-wi20261203-001-subscription-pricing.sql -text !eol whitespace=cr-at-eol
+scripts/deployment/backup/b2_field_payload/roundtrip.py -text !eol whitespace=cr-at-eol
+scripts/deployment/backup/b2_field_payload/seal.py -text !eol whitespace=cr-at-eol
+scripts/deployment/backup/b2_native/b2_witness.py -text !eol whitespace=cr-at-eol
+scripts/deployment/backup/b2_native/test_b2_receipt.py -text !eol whitespace=cr-at-eol
+scripts/deployment/backup/host_adapter.py -text !eol whitespace=cr-at-eol
+scripts/deployment/backup/live_service_capture.py -text !eol whitespace=cr-at-eol
+scripts/deployment/backup/online_capture.py -text !eol whitespace=cr-at-eol
+scripts/validation/verify_b2_wi020.py -text !eol whitespace=cr-at-eol
+scripts/validation/vps-selling-web/operator.py -text !eol whitespace=cr-at-eol
+src/main/resources/schema.sql -text !eol whitespace=cr-at-eol

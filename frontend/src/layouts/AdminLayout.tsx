@@ -1,4 +1,4 @@
-import { isListeningMode } from '@/config/appMode';
+import { isB2TestMode, isListeningMode } from '@/config/appMode';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { UNCONFIRMED_LOGOUT_WARNING, useAuthStore } from '@/store/authStore';
@@ -329,7 +329,7 @@ export default function AdminLayout() {
               {user && (
                 <span>
                   <span className={styles.userName}>{user.nickname}</span>
-                  {' (Admin)'}
+                  {isB2TestMode() ? ' (Admin · 가오픈)' : ' (Admin)'}
                 </span>
               )}
             </div>

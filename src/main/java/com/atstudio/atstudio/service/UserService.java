@@ -4,6 +4,7 @@ import com.atstudio.atstudio.common.dto.PageInfo;
 import com.atstudio.atstudio.common.dto.ResponseDTO;
 import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
 import com.atstudio.atstudio.common.exception.BusinessException;
+import com.atstudio.atstudio.config.B2TestRelease;
 import com.atstudio.atstudio.config.ConsentPolicyProperties;
 import com.atstudio.atstudio.dto.user.*;
 import com.atstudio.atstudio.entity.BillingAgreement;
@@ -41,6 +42,11 @@ import static com.atstudio.atstudio.common.validation.ValidationConstants.normal
 public class UserService {
     @org.springframework.beans.factory.annotation.Autowired
     private ListeningCatalogService listeningCatalog;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private B2TrialService trial;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private B2TrialErasureService trialErasure;
 
 
     private static final int MAX_ADMIN_OPERATION_REASON_LENGTH = 500;
@@ -82,6 +88,7 @@ public class UserService {
         String nickname = normalizeNickname(request.getNickname());
         passwordLoginPolicy.ensureEnabled();
         validateRequiredConsents(request);
+        if (B2TestRelease.packaged()) trial.lockOpen();
         validateRegisterProfileFields(
                 request.getPhonePersonal(),
                 request.getJob(),
@@ -100,7 +107,7 @@ public class UserService {
                 .email(request.getEmail())
                 .password(passwordEncoder.encode(request.getPassword()))
                 .phonePersonal(request.getPhonePersonal())
-                .phoneCompany(request.getPhoneCompany())
+                .phoneCompany(companyPhoneForWrite(request.getPhoneCompany()))
                 .job(request.getJob())
                 .companyName(request.getCompanyName())
                 .userType(request.getUserType())
@@ -109,6 +116,7 @@ public class UserService {
 
         user = userRepository.save(user);
         recordAcceptedConsents(user, request);
+        if (B2TestRelease.packaged()) trial.register(user);
         emailService.sendVerificationEmail(user);
         return toResponse(user);
     }
@@ -116,6 +124,16 @@ public class UserService {
     public UserResponse getMyProfile(Long userID) {
         User user = userRepository.findById(userID)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
+        return toResponse(user);
+    }
+
+    @Transactional
+    public UserResponse acceptTrial(Long userID, TrialConsentRequest request) {
+        if (!B2TestRelease.packaged()) throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND);
+        trial.lockOpen();
+        User user = userRepository.findByIdForUpdate(userID)
+                .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
+        trial.accept(user, request);
         return toResponse(user);
     }
 
@@ -152,7 +170,7 @@ public class UserService {
         validateUpdateProfileFields(phonePersonal, job, user.getUserType(), companyName);
 
         user.updateProfile(nickname, request.getPhonePersonal(),
-                request.getPhoneCompany(), request.getJob(), companyName);
+                companyPhoneForWrite(request.getPhoneCompany()), request.getJob(), companyName);
         return toResponse(user);
     }
 
@@ -163,6 +181,11 @@ public class UserService {
         User authenticationSnapshot = userRepository.findById(userID)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
         validateWithdrawalPassword(authenticationSnapshot, request);
+        if (B2TestRelease.packaged() && authenticationSnapshot.getRole() == UserRole.USER) {
+            trial.requireSession(authenticationSnapshot);
+            trialErasure.withdraw(userID, authenticationSnapshot.getPassword());
+            return;
+        }
 
         BillingAgreement billingAgreement = billingAgreementRepository
                 .findByUserIDAndProviderForUpdate(userID, PaymentProviderType.TOSS)
@@ -258,7 +281,7 @@ public class UserService {
         ensurePhoneAvailable(request.getPhonePersonal(), userID);
 
         user.completeProfile(nickname, request.getPhonePersonal(),
-                request.getPhoneCompany(), request.getJob(), request.getUserType(), request.getCompanyName());
+                companyPhoneForWrite(request.getPhoneCompany()), request.getJob(), request.getUserType(), request.getCompanyName());
         return toResponse(user);
     }
 
@@ -323,6 +346,8 @@ public class UserService {
         UserRole previousRole = target.getRole();
         UserRole requestedRole = request.getRole();
         boolean roleChanged = requestedRole != null && requestedRole != previousRole;
+        if (roleChanged && B2TestRelease.packaged() && trial.enrolled(targetUserID))
+            throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS);
         String reasonNote = normalizeOptionalAdminOperationReason(request.getReason());
         boolean demotingActiveAdmin = previousRole == UserRole.ADMIN
                 && requestedRole == UserRole.USER
@@ -445,6 +470,11 @@ public class UserService {
                 });
     }
 
+    // B2 omits the optional field. Null preserves an existing value on both profile update paths.
+    private static String companyPhoneForWrite(String supplied) {
+        return B2TestRelease.packaged() ? null : supplied;
+    }
+
     private void validateRegisterProfileFields(String phonePersonal, com.atstudio.atstudio.entity.enums.UserJob job,
                                                UserType userType, String companyName) {
         if (phonePersonal == null || phonePersonal.isBlank()) {
@@ -465,7 +495,8 @@ public class UserService {
     }
 
     private void validateRequiredConsents(RegisterRequest request) {
-        if (!Boolean.TRUE.equals(request.getTermsAgreed())
+        if ((B2TestRelease.packaged() && !Boolean.TRUE.equals(request.getAgeConfirmed()))
+                || !Boolean.TRUE.equals(request.getTermsAgreed())
                 || !Boolean.TRUE.equals(request.getPrivacyAgreed())) {
             throw new BusinessException(BUSINESS_ERROR.INVALID_ARGUMENT);
         }
@@ -543,6 +574,11 @@ public class UserService {
     }
 
     private UserResponse toResponse(User user) {
+        Boolean pending = null;
+        if (B2TestRelease.packaged()) {
+            if (user.isVerified()) trial.requireSession(user);
+            pending = user.isVerified() && trial.session(user.getId(), user.getRole()) == B2TrialService.Access.PENDING;
+        }
         return new UserResponse(
                 user.getId(),
                 user.getNickname(),
@@ -554,6 +590,6 @@ public class UserService {
                 user.getUserType().name(),
                 user.getRole().name(),
                 user.isVerified(),
-                user.getCreatedAt());
+                user.getCreatedAt(), pending);
     }
 }

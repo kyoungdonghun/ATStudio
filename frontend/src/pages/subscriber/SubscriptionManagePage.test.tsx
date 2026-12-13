@@ -980,6 +980,38 @@ describe('SubscriptionManagePage', () => {
     },
   );
 
+  it('makes clear the next renewal is simulated in B2', async ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    fetchMySubscriptionMock.mockResolvedValue(subscriptionState(1, 'CANCELLED'));
+    fetchMyBillingAgreementMock.mockResolvedValue(billingState('CANCELLED'));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '구독 유지하기' }));
+    const dialog = screen.getByRole('dialog', { name: '구독 유지 확인' });
+    expect(dialog).toHaveTextContent('자동 갱신을 시험합니다. 실제 청구는 없습니다.');
+    expect(dialog).not.toHaveTextContent('원이 결제되며');
+    expect(reactivateMySubscriptionMock).not.toHaveBeenCalled();
+  });
+
+  it('qualifies both charges in the B2 upgrade dialog', async ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    configureChargedUpgrade();
+    fetchMySubscriptionMock.mockResolvedValue(subscriptionState(1, 'ACTIVE'));
+    fetchMyBillingAgreementMock.mockResolvedValue(billingState('ACTIVE'));
+    renderPage();
+    fireEvent.click(await screen.findByText('디럭스'));
+    fireEvent.click(await screen.findByRole('button', { name: '차액 결제 후 변경' }));
+    const dialog = screen.getByRole('dialog', { name: '업그레이드 결제 확인' });
+    expect(dialog).toHaveTextContent('차액과 다음 구독료가 실제로 청구되지 않습니다.');
+    expect(dialog).toHaveTextContent('오늘 결제: 5,000원');
+    expect(changeMySubscriptionMock).not.toHaveBeenCalled();
+  });
+
   it('quotes the embedded current plan when a cycle-only target is absent from active plans', async () => {
     fetchSubscriptionPlansMock.mockResolvedValue([plan(2, 'DELUXE', 19900)]);
     fetchMySubscriptionMock.mockResolvedValue({

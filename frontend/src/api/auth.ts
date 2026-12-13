@@ -21,6 +21,7 @@ export interface RegisterRequest {
   termsVersion?: string;
   privacyVersion?: string;
   marketingVersion?: string;
+  ageConfirmed?: boolean;
   termsAgreed: boolean;
   privacyAgreed: boolean;
   marketingAgreed: boolean;
@@ -51,6 +52,7 @@ export interface RegisterResponse {
 
 export interface MeResponse {
   id: number;
+  trialConsentRequired?: boolean;
   nickname: string;
   email: string;
   phonePersonal: string | null;
@@ -120,6 +122,27 @@ export async function fetchMe(accessToken?: string): Promise<MeResponse> {
     ...(accessToken && { skipAuthReplay: true }),
   });
   return data.data;
+}
+
+export interface TrialConsentRequest {
+  ageConfirmed: boolean;
+  termsAgreed: boolean;
+  privacyAgreed: boolean;
+  marketingAgreed: boolean;
+  termsVersion: string;
+  privacyVersion: string;
+  marketingVersion?: string;
+}
+
+export async function acceptTrialConsent(request: TrialConsentRequest): Promise<MeResponse> {
+  const { data } = await client.post<ApiResponse<MeResponse>>('/users/me/trial-consent', request, {
+    skipAuthReplay: true,
+  });
+  return data.data;
+}
+
+export async function withdrawTrial(password: string): Promise<void> {
+  await client.delete('/users/me', { data: { password }, skipAuthReplay: true });
 }
 
 export async function checkEmailAvailability(email: string): Promise<CheckAvailabilityResponse> {

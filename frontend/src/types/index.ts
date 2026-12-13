@@ -41,6 +41,7 @@ export type UserType = 'INDIVIDUAL' | 'BUSINESS';
 
 export interface User {
   id: number;
+  trialConsentRequired?: boolean;
   email: string;
   nickname: string;
   role: UserRole;

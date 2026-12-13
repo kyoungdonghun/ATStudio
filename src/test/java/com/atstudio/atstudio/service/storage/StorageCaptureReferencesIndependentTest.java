@@ -35,7 +35,7 @@ class StorageCaptureReferencesIndependentTest {
         when(documents.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
         when(notices.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
         when(questions.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
-        when(mutations.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
+        when(mutations.findByStateNot(eq(StorageMutationState.DONE), any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
         return new StorageCaptureReferences(guard, storage, tracks, albums, playlists,
                 documents, notices, questions, mutations);
     }
@@ -105,7 +105,7 @@ class StorageCaptureReferencesIndependentTest {
             var source = source(guard, storage);
             String operation = UUID.randomUUID().toString();
             storage.stage(StorageRoot.PUBLIC, operation, "tracks/new.wav", new MockMultipartFile("file", new byte[]{4}));
-            when(mutations.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of(StorageMutation.prepared(
+            when(mutations.findByStateNot(eq(StorageMutationState.DONE), any(Pageable.class))).thenReturn(new PageImpl<>(List.of(StorageMutation.prepared(
                     operation, StorageDomain.TRACK, StorageMutationType.CREATE, StorageRoot.PUBLIC, "tracks/new.wav", null))));
             guard.freeze(Duration.ZERO);
             assertThat(source.snapshot()).containsExactlyInAnyOrder(

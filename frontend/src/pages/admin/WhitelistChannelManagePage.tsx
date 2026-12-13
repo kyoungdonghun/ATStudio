@@ -12,6 +12,8 @@ import {
 import Button from '@/components/ui/Button';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Pagination from '@/components/ui/Pagination';
+import { isB2TestMode } from '@/config/appMode';
+import { channelStatus, TRIAL_CHANNEL_NOTICE } from '@/config/whitelistCopy';
 import type { PageInfo, WhitelistChannelStatus } from '@/types';
 import { formatDateTime } from '@/utils/format';
 import { getSafeYoutubeUrl } from '@/utils/safeYoutubeUrl';
@@ -31,17 +33,6 @@ const STATUSES: Array<WhitelistChannelStatus | ''> = [
 ];
 
 const ADMIN_NOTE_MAX = 500;
-
-const STATUS_LABELS: Record<WhitelistChannelStatus, string> = {
-  DRAFT: '저장됨',
-  PENDING: '등록 요청',
-  EXPORTED: '외부 처리 중',
-  REGISTERED: '등록 완료',
-  REVISION_REQUESTED: '수정 요청',
-  REJECTED: '반려',
-  CANCELLED: '해제 완료',
-  REMOVAL_REQUESTED: '해제 요청',
-};
 
 interface StatusEdit {
   status: WhitelistChannelStatus;
@@ -68,10 +59,18 @@ function downloadBlob(blob: Blob, fileName: string) {
 }
 
 function exportConfirmationMessage(status: WhitelistChannelStatus | '', keyword: string): string {
-  const statusScope = status ? `${STATUS_LABELS[status]}(${status})` : '전체(모든 상태)';
+  const statusScope = status ? `${channelStatus(status)}(${status})` : '전체(모든 상태)';
   const keywordScope = keyword ? `"${keyword}"` : '적용 안 함';
   const scope = `적용 범위는 상태: ${statusScope}, 검색어: ${keywordScope}입니다.`;
 
+  if (isB2TestMode()) {
+    const change = !status
+      ? '내부 확인 요청(PENDING) 채널만 내부 검토용 CSV 생성(EXPORTED) 상태로 바뀝니다.'
+      : status === 'PENDING'
+        ? '대상 채널은 모두 내부 검토용 CSV 생성(EXPORTED) 상태로 바뀝니다.'
+        : '채널 상태는 변경되지 않습니다.';
+    return `${scope} ${change} 회원 이메일과 채널 정보가 포함된 CSV를 내려받습니다. 외부에 전달하지 마세요.`;
+  }
   if (!status) {
     return `${scope} 일치하는 모든 상태의 채널을 CSV로 내보냅니다. 그중 등록 요청(PENDING) 채널은 외부 처리 중(EXPORTED)으로 전환되고, 다른 상태는 변경되지 않습니다.`;
   }
@@ -87,6 +86,7 @@ function isDefinitiveClientFailure(error: unknown): boolean {
 }
 
 export default function WhitelistChannelManagePage() {
+  const trial = isB2TestMode();
   const [channels, setChannels] = useState<AdminWhitelistChannel[]>([]);
   const [pageInfo, setPageInfo] = useState<PageInfo | null>(null);
   const [page, setPage] = useState(1);
@@ -186,7 +186,9 @@ export default function WhitelistChannelManagePage() {
     };
     requestConfirmation({
       title: '채널 상태 변경',
-      message: `${channel.channelName} 상태를 ${STATUS_LABELS[edit.status]}(으)로 변경할까요?`,
+      message: trial
+        ? `${channel.channelName} 채널의 내부 검토 상태를 ‘${channelStatus(edit.status)}’로 변경할까요? 외부 등록은 진행되지 않습니다.`
+        : `${channel.channelName} 상태를 ${channelStatus(edit.status)}(으)로 변경할까요?`,
       confirmLabel: '변경',
       confirmVariant: 'danger',
       action: async () => {
@@ -195,7 +197,7 @@ export default function WhitelistChannelManagePage() {
           setError(null);
           setMessage(null);
           await updateAdminWhitelistChannelStatus(channel.id, request);
-          setMessage('상태가 저장되었습니다.');
+          setMessage(trial ? '내부 검토 상태가 저장되었습니다.' : '상태가 저장되었습니다.');
           await load();
         } catch {
           setError('상태 저장에 실패했습니다.');
@@ -217,9 +219,9 @@ export default function WhitelistChannelManagePage() {
       keyword: keyword || undefined,
     };
     requestConfirmation({
-      title: '화이트리스트 CSV 내보내기',
+      title: trial ? '내부 검토용 CSV 받기' : '화이트리스트 CSV 내보내기',
       message: exportConfirmationMessage(statusFilter, keyword),
-      confirmLabel: '내보내기',
+      confirmLabel: trial ? 'CSV 받기' : '내보내기',
       action: async () => {
         try {
           setBusy('export');
@@ -230,11 +232,15 @@ export default function WhitelistChannelManagePage() {
           const { batchId, blob, fileName } = await exportAdminWhitelistChannels(request);
           downloadBlob(blob, fileName);
           setBatchIDInput(String(batchId));
-          setMessage(`CSV export가 완료되었습니다. Batch ${batchId}`);
+          setMessage(
+            trial
+              ? `내부 검토용 CSV를 생성했습니다. 외부에 전달하지 마세요. Batch ${batchId}`
+              : `CSV export가 완료되었습니다. Batch ${batchId}`,
+          );
           await load();
         } catch (exportError) {
           if (isDefinitiveClientFailure(exportError)) {
-            setError('CSV export에 실패했습니다.');
+            setError(trial ? '내부 검토용 CSV 요청에 실패했습니다.' : 'CSV export에 실패했습니다.');
             return;
           }
 
@@ -248,12 +254,16 @@ export default function WhitelistChannelManagePage() {
             const candidates = await fetchRecentAdminWhitelistExports(request);
             setRecentExports(candidates);
             setError(
-              'CSV 내보내기 결과를 확인할 수 없습니다. 같은 범위의 최근 batch를 확인했습니다.',
+              trial
+                ? '내부 검토용 CSV 생성 여부가 불확실합니다. 같은 범위의 최근 내역을 확인하세요.'
+                : 'CSV 내보내기 결과를 확인할 수 없습니다. 같은 범위의 최근 batch를 확인했습니다.',
             );
           } catch {
             setRecentExports([]);
             setError(
-              'CSV 내보내기 결과를 확인할 수 없습니다. 같은 범위의 최근 batch 조회도 실패했습니다.',
+              trial
+                ? '내부 검토용 CSV 생성 여부가 불확실하고 최근 내역 조회도 실패했습니다.'
+                : 'CSV 내보내기 결과를 확인할 수 없습니다. 같은 범위의 최근 batch 조회도 실패했습니다.',
             );
           }
         } finally {
@@ -277,7 +287,11 @@ export default function WhitelistChannelManagePage() {
       const { blob, fileName } = await downloadAdminWhitelistExportBatch(batchID);
       downloadBlob(blob, fileName);
       setBatchIDInput(String(batchID));
-      setMessage(`Batch ${batchID} CSV를 다시 내려받았습니다.`);
+      setMessage(
+        trial
+          ? `내부 검토용 CSV를 다시 요청했습니다. 외부에 전달하지 마세요. Batch ${batchID}`
+          : `Batch ${batchID} CSV를 다시 내려받았습니다.`,
+      );
     } catch {
       setError('Export batch 재다운로드에 실패했습니다.');
     } finally {
@@ -291,7 +305,9 @@ export default function WhitelistChannelManagePage() {
         <div>
           <h1 className={styles.title}>{'화이트리스트 운영'}</h1>
           <p className={styles.subtitle}>
-            {'사용자가 요청한 YouTube 채널을 확인하고, 외부 등록 처리용 CSV를 내보냅니다.'}
+            {trial
+              ? TRIAL_CHANNEL_NOTICE
+              : '사용자가 요청한 YouTube 채널을 확인하고, 외부 등록 처리용 CSV를 내보냅니다.'}
           </p>
         </div>
         <Button
@@ -299,7 +315,7 @@ export default function WhitelistChannelManagePage() {
           loading={busy === 'export'}
           disabled={!statusFilter && !keyword}
         >
-          {'CSV 내보내기'}
+          {trial ? '내부 검토용 CSV 받기' : 'CSV 내보내기'}
         </Button>
       </div>
 
@@ -315,7 +331,7 @@ export default function WhitelistChannelManagePage() {
           >
             {STATUSES.map((status) => (
               <option key={status || 'ALL'} value={status}>
-                {status ? STATUS_LABELS[status] : '전체'}
+                {status ? channelStatus(status) : '전체'}
               </option>
             ))}
           </select>
@@ -367,7 +383,7 @@ export default function WhitelistChannelManagePage() {
                     <strong>{batch.fileName}</strong>
                     <span>{`Batch ${batch.batchId}`}</span>
                     <span>{`${batch.itemCount}건`}</span>
-                    <span>{`상태: ${batch.status ? `${STATUS_LABELS[batch.status]}(${batch.status})` : '전체'}`}</span>
+                    <span>{`상태: ${batch.status ? `${channelStatus(batch.status)}(${batch.status})` : '전체'}`}</span>
                     <span>{`검색어: ${batch.keyword ? `"${batch.keyword}"` : '적용 안 함'}`}</span>
                     <time dateTime={batch.createdAt}>{formatDateTime(batch.createdAt)}</time>
                   </div>
@@ -440,7 +456,7 @@ export default function WhitelistChannelManagePage() {
                       <span
                         className={`${styles.statusBadge} ${styles[`status${channel.status}`]}`}
                       >
-                        {STATUS_LABELS[channel.status]}
+                        {channelStatus(channel.status)}
                       </span>
                       {channel.primary && <span className={styles.primaryBadge}>{'대표'}</span>}
                     </td>
@@ -452,7 +468,7 @@ export default function WhitelistChannelManagePage() {
                       {channel.requestedAt ? formatDateTime(channel.requestedAt) : '-'}
                       {channel.exportedAt && (
                         <span className={styles.subText}>
-                          {`export ${formatDateTime(channel.exportedAt)}`}
+                          {`${trial ? '내부 검토용 CSV 생성' : 'export'} ${formatDateTime(channel.exportedAt)}`}
                         </span>
                       )}
                     </td>
@@ -472,7 +488,7 @@ export default function WhitelistChannelManagePage() {
                       >
                         {[channel.status, ...statusTargets].map((status) => (
                           <option key={status} value={status}>
-                            {STATUS_LABELS[status]}
+                            {channelStatus(status)}
                           </option>
                         ))}
                       </select>

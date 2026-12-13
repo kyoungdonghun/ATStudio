@@ -1,6 +1,8 @@
 package com.atstudio.atstudio.service;
 
 import com.atstudio.atstudio.config.PaymentProperties;
+import com.atstudio.atstudio.config.B2TestRelease;
+import com.atstudio.atstudio.entity.enums.UserRole;
 import com.atstudio.atstudio.entity.BillingAgreement;
 import com.atstudio.atstudio.entity.PaymentOrder;
 import com.atstudio.atstudio.entity.PaymentReconciliationIncident;
@@ -34,7 +36,7 @@ import java.util.List;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class PaymentReconciliationIncidentService {
+public class PaymentReconciliationIncidentService extends B2TrialWorker {
 
     private static final int MAX_FAILURE_MESSAGE_LENGTH = 500;
     private static final int MAX_FAILURE_CODE_LENGTH = 100;
@@ -366,6 +368,11 @@ public class PaymentReconciliationIncidentService {
         if (!operations.isReconciliationNotificationEnabled() || !incident.shouldNotify()) {
             return;
         }
+        // A failed key cleanup can create a fresh incident after trial mail was erased.
+        // Keep the incident for manual reconciliation without re-enqueuing its notice.
+        var owner = incident.getUser();
+        if (B2TestRelease.packaged() && owner != null && owner.getRole() != UserRole.ADMIN
+                && (owner.isDeleted() || !currentMember(owner.getId()))) return;
         if (billingMailEnabled) {
             mailEvents.publishEvent(BillingMailEvent.operatorIncident(incident.getId(), incident.getOccurrenceCount()));
             incident.markNotified(LocalDateTime.now());

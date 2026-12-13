@@ -5,6 +5,7 @@ import com.atstudio.atstudio.common.dto.ResponseDTO;
 import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
 import com.atstudio.atstudio.common.exception.BusinessException;
 import com.atstudio.atstudio.config.WhitelistExportProperties;
+import com.atstudio.atstudio.config.B2TestRelease;
 import com.atstudio.atstudio.dto.whitelist.AdminWhitelistChannelResponse;
 import com.atstudio.atstudio.dto.whitelist.AdminWhitelistExportFile;
 import com.atstudio.atstudio.dto.whitelist.AdminWhitelistExportRequest;
@@ -187,9 +188,9 @@ public class AdminWhitelistChannelService {
                 .fileName(fileName)
                 .itemCount(channels.size())
                 .exportedBy(admin)
-                .note(normalizeBlank(request.note()))
+                .note(B2TestRelease.packaged() ? null : normalizeBlank(request.note()))
                 .statusFilter(request.status())
-                .keywordFilter(keyword)
+                .keywordFilter(B2TestRelease.packaged() ? B2TrialExports.scope(admin.getId(), keyword) : keyword)
                 .build());
 
         List<WhitelistExportItem> items = new ArrayList<>(channels.size());
@@ -240,16 +241,27 @@ public class AdminWhitelistChannelService {
         String normalizedScopeKeyword = normalizedKeyword == null
                 ? null
                 : normalizedKeyword.toLowerCase(Locale.ROOT);
-        return whitelistExportBatchRepository.findRecentSummariesByOwnerAndExactScope(
+        var result = whitelistExportBatchRepository.findRecentSummariesByOwnerAndExactScope(
                 userDetails.getId(),
                 status,
-                normalizedScopeKeyword,
+                B2TestRelease.packaged() ? B2TrialExports.scope(userDetails.getId(), normalizedScopeKeyword)
+                        : normalizedScopeKeyword,
                 PageRequest.of(0, RECENT_EXPORT_MAX_ITEMS));
+        if (!B2TestRelease.packaged()) return result;
+        return result.stream().map(row -> new AdminWhitelistExportSummaryResponse(row.batchId(),row.fileName(),
+                row.itemCount(),row.status(),normalizedKeyword,row.createdAt())).toList();
     }
 
     public AdminWhitelistExportFile downloadExportBatch(Long batchID) {
+        return downloadExportBatch(batchID,null);
+    }
+
+    public AdminWhitelistExportFile downloadExportBatch(Long batchID, CustomUserDetails owner) {
         WhitelistExportBatch batch = whitelistExportBatchRepository.findById(batchID)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
+        if (B2TestRelease.packaged() && (owner == null || batch.getExportedBy() == null
+                || !owner.getId().equals(batch.getExportedBy().getId())))
+            throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS);
         int maxItems = whitelistExportProperties.getMaxItems();
         if (batch.getItemCount() > maxItems) {
             throw new BusinessException(BUSINESS_ERROR.INVALID_ARGUMENT);

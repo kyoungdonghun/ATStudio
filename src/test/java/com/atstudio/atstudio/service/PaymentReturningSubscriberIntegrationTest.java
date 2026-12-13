@@ -183,17 +183,19 @@ class PaymentReturningSubscriberIntegrationTest extends BillingAgreementCommandI
         prepare(fixture);
         String baseKey = keyFactory.billingAgreementPrepare(fixture.userID(), PREPARE_KEY);
         replaceSource(fixture, false);
-        UserSubscription changed = source(fixture);
-        PaymentOrder conflicting = PaymentOrder.builder().orderId("RETURN-CONFLICTING-SNAPSHOT")
-                .commandKey(keyFactory.bindSubscriptionSource(baseKey, changed))
-                .user(userRepository.findById(fixture.userID()).orElseThrow())
-                .subscription(subscriptionRepository.findById(fixture.planID()).orElseThrow())
-                .userSubscription(changed)
-                .billingAgreement(billingAgreementRepository.findById(fixture.agreementID()).orElseThrow())
-                .purpose(PaymentPurpose.SUBSCRIBE).provider(PaymentProviderType.TOSS)
-                .billingCycle(BillingCycle.MONTHLY).amount(AMOUNT)
-                .expiresAt(LocalDateTime.now().plusMinutes(10)).build();
-        paymentOrderRepository.saveAndFlush(conflicting);
+        transactions.executeWithoutResult(ignored -> {
+            UserSubscription changed = source(fixture);
+            PaymentOrder conflicting = PaymentOrder.builder().orderId("RETURN-CONFLICTING-SNAPSHOT")
+                    .commandKey(keyFactory.bindSubscriptionSource(baseKey, changed))
+                    .user(userRepository.findById(fixture.userID()).orElseThrow())
+                    .subscription(subscriptionRepository.findById(fixture.planID()).orElseThrow())
+                    .userSubscription(changed)
+                    .billingAgreement(billingAgreementRepository.findById(fixture.agreementID()).orElseThrow())
+                    .purpose(PaymentPurpose.SUBSCRIBE).provider(PaymentProviderType.TOSS)
+                    .billingCycle(BillingCycle.MONTHLY).amount(AMOUNT)
+                    .expiresAt(LocalDateTime.now().plusMinutes(10)).build();
+            paymentOrderRepository.saveAndFlush(conflicting);
+        });
 
         assertThatThrownBy(() -> paymentOrderRepository.findRecoveryByCommandKeyAndUserID(baseKey, fixture.userID()))
                 .isInstanceOf(DataIntegrityViolationException.class).hasMessage("Ambiguous payment command identity.");

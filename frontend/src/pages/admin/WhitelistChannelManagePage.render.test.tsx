@@ -1,7 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WhitelistChannelManagePage from '@/pages/admin/WhitelistChannelManagePage';
 import type { AdminWhitelistChannel } from '@/api/admin';
+
+const trial = import.meta.env.VITE_APP_MODE === 'b2-test';
+const exportButton = trial ? '내부 검토용 CSV 받기' : 'CSV 내보내기';
+const exportTitle = trial ? '내부 검토용 CSV 받기' : '화이트리스트 CSV 내보내기';
+const confirmExport = trial ? 'CSV 받기' : '내보내기';
+const unknownExport = trial ? /CSV 생성 여부가 불확실/ : /내보내기 결과를 확인할 수 없습니다/;
 
 const mocks = vi.hoisted(() => ({
   fetchChannels: vi.fn(),
@@ -66,6 +72,50 @@ function deferred<T>() {
 }
 
 describe('WhitelistChannelManagePage persisted URL defense', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('explains B2 internal CSV scope and state transitions before any export', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    mocks.fetchChannels.mockResolvedValue(channelPage(unsafeChannel));
+    render(<WhitelistChannelManagePage />);
+    await screen.findByText(unsafeChannel.channelName);
+    expect(
+      screen.getByText(/외부 Content ID 업체에 보내거나 등록하지 않습니다/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/외부 처리 중|외부 등록 처리용|등록 완료/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '내부 검토용 CSV 받기' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('내부 확인 요청(PENDING)');
+    expect(dialog).toHaveTextContent('내부 검토용 CSV 생성(EXPORTED)');
+    expect(dialog).toHaveTextContent('회원 이메일과 채널 정보');
+    expect(dialog).toHaveTextContent('외부에 전달하지 마세요.');
+    fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+    expect(mocks.exportChannels).not.toHaveBeenCalled();
+    expect(mocks.downloadBatch).not.toHaveBeenCalled();
+  });
+
+  it('changes only the B2 review label for the existing REGISTERED mutation', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    mocks.fetchChannels.mockResolvedValue(channelPage(unsafeChannel));
+    render(<WhitelistChannelManagePage />);
+    await screen.findByText(unsafeChannel.channelName);
+    fireEvent.change(screen.getAllByRole('combobox')[1], { target: { value: 'REGISTERED' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('내부 확인 완료');
+    expect(dialog).toHaveTextContent('외부 등록은 진행되지 않습니다.');
+    fireEvent.click(within(dialog).getByRole('button', { name: '변경' }));
+    expect(await screen.findByText('내부 검토 상태가 저장되었습니다.')).toBeInTheDocument();
+    expect(mocks.updateChannelStatus).toHaveBeenCalledWith(unsafeChannel.id, {
+      status: 'REGISTERED',
+      adminNote: undefined,
+    });
+    expect(mocks.updateChannelStatus).toHaveBeenCalledTimes(1);
+    expect(mocks.exportChannels).not.toHaveBeenCalled();
+  });
+
   beforeEach(() => {
     mocks.fetchChannels.mockReset();
     mocks.fetchRecentExports.mockReset();
@@ -246,11 +296,17 @@ describe('WhitelistChannelManagePage persisted URL defense', () => {
 
     render(<WhitelistChannelManagePage />);
     await screen.findByText(unsafeChannel.channelName);
-    fireEvent.click(screen.getByRole('button', { name: 'CSV 내보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: exportButton }));
 
-    const dialog = screen.getByRole('dialog', { name: '화이트리스트 CSV 내보내기' });
-    expect(dialog).toHaveTextContent('상태: 등록 요청(PENDING)');
-    expect(dialog).toHaveTextContent('모두 외부 처리 중(EXPORTED)으로 전환');
+    const dialog = screen.getByRole('dialog', { name: exportTitle });
+    expect(dialog).toHaveTextContent(
+      trial ? '상태: 내부 확인 요청(PENDING)' : '상태: 등록 요청(PENDING)',
+    );
+    expect(dialog).toHaveTextContent(
+      trial
+        ? '모두 내부 검토용 CSV 생성(EXPORTED) 상태로 바뀝니다'
+        : '모두 외부 처리 중(EXPORTED)으로 전환',
+    );
     fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
 
     expect(mocks.exportChannels).not.toHaveBeenCalled();
@@ -275,13 +331,20 @@ describe('WhitelistChannelManagePage persisted URL defense', () => {
       ),
     );
     fireEvent.change(searchInput, { target: { value: 'draft scope' } });
-    fireEvent.click(screen.getByRole('button', { name: 'CSV 내보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: exportButton }));
 
-    const dialog = screen.getByRole('dialog', { name: '화이트리스트 CSV 내보내기' });
+    const dialog = screen.getByRole('dialog', { name: exportTitle });
     expect(dialog).toHaveTextContent('상태: 전체');
     expect(dialog).toHaveTextContent('검색어: "applied scope"');
-    expect(dialog).toHaveTextContent('등록 요청(PENDING) 채널은 외부 처리 중(EXPORTED)으로 전환');
-    expect(dialog).toHaveTextContent('다른 상태는 변경되지 않습니다');
+    if (trial) {
+      expect(dialog).toHaveTextContent(
+        '내부 확인 요청(PENDING) 채널만 내부 검토용 CSV 생성(EXPORTED) 상태로 바뀝니다',
+      );
+      expect(dialog).toHaveTextContent('외부에 전달하지 마세요.');
+    } else {
+      expect(dialog).toHaveTextContent('등록 요청(PENDING) 채널은 외부 처리 중(EXPORTED)으로 전환');
+      expect(dialog).toHaveTextContent('다른 상태는 변경되지 않습니다');
+    }
     expect(dialog).not.toHaveTextContent('draft scope');
   });
 
@@ -296,10 +359,12 @@ describe('WhitelistChannelManagePage persisted URL defense', () => {
         expect.objectContaining({ status: 'REGISTERED' }),
       ),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'CSV 내보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: exportButton }));
 
-    const dialog = screen.getByRole('dialog', { name: '화이트리스트 CSV 내보내기' });
-    expect(dialog).toHaveTextContent('상태: 등록 완료(REGISTERED)');
+    const dialog = screen.getByRole('dialog', { name: exportTitle });
+    expect(dialog).toHaveTextContent(
+      trial ? '상태: 내부 확인 완료(REGISTERED)' : '상태: 등록 완료(REGISTERED)',
+    );
     expect(dialog).toHaveTextContent('검색어: 적용 안 함');
     expect(dialog).toHaveTextContent('채널 상태는 변경되지 않습니다');
   });
@@ -325,10 +390,12 @@ describe('WhitelistChannelManagePage persisted URL defense', () => {
 
     render(<WhitelistChannelManagePage />);
     await screen.findByText(unsafeChannel.channelName);
-    fireEvent.click(screen.getByRole('button', { name: 'CSV 내보내기' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '내보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: exportButton }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: confirmExport }),
+    );
 
-    expect(await screen.findByText(/내보내기 결과를 확인할 수 없습니다/)).toBeInTheDocument();
+    expect(await screen.findByText(unknownExport)).toBeInTheDocument();
     expect(mocks.exportChannels).toHaveBeenCalledTimes(1);
     expect(mocks.fetchRecentExports).toHaveBeenCalledTimes(1);
     expect(mocks.fetchRecentExports).toHaveBeenCalledWith({
@@ -350,11 +417,16 @@ describe('WhitelistChannelManagePage persisted URL defense', () => {
 
     render(<WhitelistChannelManagePage />);
     await screen.findByText(unsafeChannel.channelName);
-    fireEvent.click(screen.getByRole('button', { name: 'CSV 내보내기' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '내보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: exportButton }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: confirmExport }),
+    );
 
-    expect(await screen.findByText('CSV export에 실패했습니다.')).toBeInTheDocument();
+    const failure = trial ? '내부 검토용 CSV 요청에 실패했습니다.' : 'CSV export에 실패했습니다.';
+    expect(await screen.findByText(failure)).toBeInTheDocument();
     expect(mocks.fetchRecentExports).not.toHaveBeenCalled();
-    expect(screen.queryByText(/결과를 확인할 수 없습니다/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(trial ? /생성 여부가 불확실/ : /결과를 확인할 수 없습니다/),
+    ).not.toBeInTheDocument();
   });
 });

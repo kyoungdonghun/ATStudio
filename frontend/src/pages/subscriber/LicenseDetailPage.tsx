@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { fetchLicenseDetail, type LicenseDetail } from '@/api/licenses';
 import { classifyLoadError } from '@/api/loadError';
 import { isPilotMode } from '@/config/pilotMode';
+import { B2_LICENSE_NOTICE, isB2TestMode } from '@/config/appMode';
 import { useAuthStore } from '@/store/authStore';
 import { useToastStore } from '@/store/toastStore';
 import { formatDate } from '@/utils/format';
@@ -130,9 +131,12 @@ export default function LicenseDetailPage() {
         {'\u2190 라이선스 목록으로'}
       </Link>
 
-      <h1 className={styles.pageTitle}>{'라이선스 상세'}</h1>
+      <h1 className={styles.pageTitle}>
+        {isB2TestMode() ? '시험용 라이선스 상세' : '라이선스 상세'}
+      </h1>
 
       <div className={styles.card}>
+        {isB2TestMode() && <p>{B2_LICENSE_NOTICE}</p>}
         <div className={styles.infoRow}>
           <span className={styles.infoLabel}>{'곡명'}</span>
           <span className={styles.infoValue}>{currentDetail.track.title}</span>

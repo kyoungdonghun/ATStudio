@@ -103,6 +103,33 @@ describe('SubscriptionPlanPage', () => {
     fetchMySubscriptionMock.mockRejectedValue(noActiveSubscriptionError());
   });
 
+  it('qualifies B2 license scope, expiry and all tiers without claiming support guarantees', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    fetchSubscriptionPlansMock.mockResolvedValue([
+      plan(1, 'STANDARD', 'INDIVIDUAL'),
+      plan(2, 'DELUXE', 'INDIVIDUAL'),
+      plan(3, 'PREMIUM', 'INDIVIDUAL'),
+    ]);
+    renderPage();
+    expect(await screen.findAllByText('시험 제작·내부 확인 전용')).toHaveLength(3);
+    expect(screen.getAllByText('시험 제작·내부 확인')).toHaveLength(3);
+    expect(screen.queryByText(/우선 지원|72시간|상업 채널 라이선스/)).not.toBeInTheDocument();
+    expect(screen.getByText(/가오픈 음원은 시험 제작/)).toHaveTextContent(
+      '외부 게시·납품·광고에는 정식 이용권이 필요합니다.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: /이용 기간이 끝나면/ }));
+    expect(screen.getByText(/이전에 받은 곡도 다시 다운로드할 수 없습니다/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /정식 판매 시 이용 범위/ }));
+    expect(screen.getByText(/기업 인증을 받아도/)).toHaveTextContent('같은 시험용 조건');
+    fireEvent.click(screen.getByRole('button', { name: /정식 구독을 종료해도/ }));
+    expect(screen.getByText(/적법하게 게시한/)).toHaveTextContent('가오픈에는 적용되지 않습니다.');
+  });
+
   it('starts new subscriptions through Toss recurring billing after documented absence', async () => {
     renderPage();
 

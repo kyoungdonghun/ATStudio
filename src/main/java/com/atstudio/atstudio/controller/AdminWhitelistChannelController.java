@@ -71,7 +71,10 @@ public class AdminWhitelistChannelController {
 
     @GetMapping("/exports/{batchID}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<byte[]> downloadExportBatch(@PathVariable Long batchID) {
+    public ResponseEntity<byte[]> downloadExportBatch(@PathVariable Long batchID,
+            @AuthenticationPrincipal CustomUserDetails userDetails) {
+        if (com.atstudio.atstudio.config.B2TestRelease.packaged())
+            return exportResponse(adminWhitelistChannelService.downloadExportBatch(batchID, userDetails));
         return exportResponse(adminWhitelistChannelService.downloadExportBatch(batchID));
     }
 

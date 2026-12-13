@@ -32,7 +32,7 @@ import java.util.stream.Collectors;
 
 @Slf4j
 @Service
-public class RecurringRenewalService {
+public class RecurringRenewalService extends B2TrialWorker {
 
     private static final PaymentProviderType RECURRING_PROVIDER = PaymentProviderType.TOSS;
     private static final int DUE_SCAN_PAGE_SIZE = 100;
@@ -106,7 +106,8 @@ public class RecurringRenewalService {
 
             for (Long billingAgreementID : dueAgreementIDs) {
                 lastSeenID = billingAgreementID;
-                RenewalOutcome outcome = processAgreement(billingAgreementID, today);
+                RenewalOutcome outcome = forAgreement(billingAgreementID,
+                        () -> processAgreement(billingAgreementID, today), RenewalOutcome.skip());
                 attempted += outcome.attempted();
                 succeeded += outcome.succeeded();
                 failed += outcome.failed();

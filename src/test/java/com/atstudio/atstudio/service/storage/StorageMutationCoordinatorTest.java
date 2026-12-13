@@ -75,6 +75,7 @@ class StorageMutationCoordinatorTest {
         MockMultipartFile file = file("new.jpg");
         given(storageService.generateKey("albums/thumbnails", "new.jpg"))
                 .willReturn("albums/thumbnails/generated.jpg");
+        given(storageService.exists(StorageRoot.PUBLIC, "albums/thumbnails/generated.jpg")).willReturn(true);
         given(journalService.prepare(anyList())).willReturn(List.of(21L));
         given(cleanupService.cleanupOld(
                 StorageDomain.ALBUM,

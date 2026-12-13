@@ -1,0 +1,79 @@
+"""WI056. Inserted into WI052 by the byte-pinned builder. Read-only admission."""
+from pathlib import Path
+import hashlib
+import os
+import stat
+
+PUBLIC = Path('/srv/atstudio-b2/public')
+PRIVATE = Path('/srv/atstudio-b2/private')
+BRIDGE_PARENT = Path('/var/lib/atstudio-online-trial')
+OLD_BRIDGE = BRIDGE_PARENT / '@B1@'
+BRIDGE = BRIDGE_PARENT / '@B2@'
+
+
+def binding_bytes():
+    return f'{BRIDGE}/continuity\n{PUBLIC}\n{PRIVATE}\n'.encode()
+
+
+def empty_bytes():
+    body = b'ATS-CONTINUITY-1\n-\nEMPTY\n'
+    return body + b'SHA256:' + hashlib.sha256(body).hexdigest().encode() + b'\nEND\n'
+
+
+def owned(path, directory):
+    s = path.lstat()
+    require((s.st_uid,s.st_gid) == (UID,GID))
+    require(path.resolve(strict=True) == path and not any(
+        x.startswith('system.posix_acl') for x in os.listxattr(path)))
+    require(stat.S_IMODE(s.st_mode) == (0o700 if directory else 0o600))
+    if directory:
+        require(stat.S_ISDIR(s.st_mode) and os.access(path,os.R_OK|os.W_OK|os.X_OK))
+    else:
+        require(stat.S_ISREG(s.st_mode) and s.st_nlink == 1 and os.access(path,os.R_OK|os.W_OK))
+    return [s.st_dev,s.st_ino]
+
+
+def exact_file(path, expected):
+    ident = owned(path,False)
+    with os.fdopen(os.open(path,os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW),'rb') as stream:
+        observed = os.fstat(stream.fileno())
+        require(ident == [observed.st_dev,observed.st_ino] and stream.read(len(expected)+1) == expected)
+
+
+def identifiers(table, keys):
+    require(type(table) is dict and set(table) == keys)
+    require(all(type(x) is list and len(x)==2 and all(type(y) is int and y>0 for y in x)
+                for x in table.values()))
+    result = {tuple(x) for x in table.values()}
+    require(len(result)==len(table))
+    return result
+
+
+def storage_command(argv, context, identities, ledger):
+    require(OLD_BRIDGE != BRIDGE and context['bridge'] == str(BRIDGE/'mailbox')
+            and context['continuity'] == str(BRIDGE/'continuity'))
+    require(not any(os.access(path,flag) for flag in (os.R_OK,os.W_OK,os.X_OK) for path in
+                    (Path('/srv/atstudio/public'),Path('/srv/atstudio/private'),OLD_BRIDGE)))
+    roots = {'public': PUBLIC,'private': PRIVATE,'mailbox': BRIDGE/'mailbox',
+             'continuity': BRIDGE/'continuity','ledger': Path(ledger)}
+    require(type(identities) is dict and set(identities)=={'b1','b2'})
+    previous = identifiers(identities['b1'],set(roots)-{'ledger'})
+    current = identifiers(identities['b2'],set(roots))
+    require(previous.isdisjoint(current))
+    for name,path in roots.items():
+        protected_tree(path.parent)
+        require(owned(path,name!='ledger') == identities['b2'][name])
+    exact_file(PRIVATE/'.continuity-owner',binding_bytes())
+    exact_file(BRIDGE/'continuity'/'capture.state',empty_bytes())
+    exact_file(BRIDGE/'continuity'/'owner.lock',b'')
+    for name in ('requests','claims','responses','captures'):
+        owned(BRIDGE/'mailbox'/name,True)
+    requests = [set(os.listdir(BRIDGE/'mailbox'/part)) for part in ('requests','claims','responses')]
+    require(requests[0] == requests[1] == requests[2] and len(requests[0]) < 4096)
+    result = list(argv)
+    for role,path in (('public',PUBLIC),('private',PRIVATE)):
+        key = '--app.storage.'+role+'-path='
+        indices = [i for i,arg in enumerate(argv) if arg.startswith(key)]
+        require(len(indices)==1 and argv[indices[0]] == key+'/srv/atstudio/'+role)
+        result[indices[0]] = key + str(path)
+    return tuple(result)

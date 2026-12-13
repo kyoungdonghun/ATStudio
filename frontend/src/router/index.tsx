@@ -1,5 +1,5 @@
 import { isPilotMode } from '@/config/pilotMode';
-import { isListeningMode } from '@/config/appMode';
+import { isB2TestMode, isListeningMode } from '@/config/appMode';
 import { createBrowserRouter, Navigate, redirect, type RouteObject } from 'react-router-dom';
 import { type ReactNode } from 'react';
 import ProtectedRoute from '@/router/ProtectedRoute';
@@ -21,8 +21,12 @@ const AlbumDetailPage = createLazyPage(() => import('@/pages/public/AlbumDetailP
 const SubscriptionPlanPage = createLazyPage(() => import('@/pages/public/SubscriptionPlanPage'));
 const NoticeListPage = createLazyPage(() => import('@/pages/public/NoticeListPage'));
 const NoticeDetailPage = createLazyPage(() => import('@/pages/public/NoticeDetailPage'));
-const MarketingUnsubscribePage = createLazyPage(() => import('@/pages/public/MarketingUnsubscribePage'));
-const MarketingPreferencesPage = createLazyPage(() => import('@/pages/subscriber/MarketingPreferencesPage'));
+const MarketingUnsubscribePage = createLazyPage(
+  () => import('@/pages/public/MarketingUnsubscribePage'),
+);
+const MarketingPreferencesPage = createLazyPage(
+  () => import('@/pages/subscriber/MarketingPreferencesPage'),
+);
 const MailCampaignsPage = createLazyPage(() => import('@/pages/admin/MailCampaignsPage'));
 
 // Auth
@@ -277,5 +281,10 @@ const listeningRoutes: RouteObject[] = [
   },
 ];
 
-export const routes = isListeningMode ? listeningRoutes : sellingRoutes;
+const TrialSessionBoundary = createLazyPage(() => import('./TrialSessionBoundary'));
+export const routes: RouteObject[] = isListeningMode
+  ? listeningRoutes
+  : isB2TestMode()
+    ? [{ element: <TrialSessionBoundary />, children: sellingRoutes }]
+    : sellingRoutes;
 export const router = createBrowserRouter(routes);

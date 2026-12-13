@@ -341,8 +341,11 @@ class ListeningDatabaseCatalogTest {
         }
         @Bean LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource data) {
             var factory = new LocalContainerEntityManagerFactoryBean(); factory.setDataSource(data);
-            factory.setPackagesToScan("com.atstudio.atstudio.entity"); factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
-            factory.setJpaPropertyMap(Map.of("hibernate.hbm2ddl.auto", "create-drop")); return factory;
+            factory.setPackagesToScan("com.atstudio.atstudio");
+            factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
+            factory.setJpaPropertyMap(Map.of("hibernate.hbm2ddl.auto", "create-drop",
+                    "hibernate.physical_naming_strategy", "org.hibernate.boot.model.naming.PhysicalNamingStrategySnakeCaseImpl"));
+            return factory;
         }
         @Bean PlatformTransactionManager transactionManager(EntityManagerFactory factory) { return new JpaTransactionManager(factory); }
         @Bean ListeningProperties listeningProperties() {

@@ -13,7 +13,7 @@ import java.util.List;
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "app.mail.billing.enabled", havingValue = "true")
-class RenewalNoticeScheduler {
+class RenewalNoticeScheduler extends B2TrialWorker {
     private final BillingAgreementRepository agreements;
     private final RenewalNoticeService notices;
 
@@ -25,7 +25,7 @@ class RenewalNoticeScheduler {
         do {
             page = agreements.findReminderIds(due, cursor, PageRequest.of(0, 100));
             for (long id : page) {
-                notices.capture(id, due);
+                forAgreement(id, () -> { notices.capture(id, due); return null; }, null);
                 cursor = id;
             }
         } while (page.size() == 100);

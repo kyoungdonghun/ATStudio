@@ -32,7 +32,8 @@ public class StorageCleanupService {
         }
         try {
             if (referenceChecker.isReferenced(domain, oldKey)) {
-                return CleanupOutcome.SHARED_REFERENCE;
+                return storageService.exists(root, oldKey)
+                        ? CleanupOutcome.SHARED_REFERENCE : CleanupOutcome.REFERENCED_MEDIA_UNAVAILABLE;
             }
             StorageDeleteResult result = storageService.delete(root, oldKey);
             if (result == StorageDeleteResult.DEFERRED) return CleanupOutcome.DEFERRED;
@@ -47,6 +48,7 @@ public class StorageCleanupService {
     public enum CleanupOutcome {
         DONE,
         SHARED_REFERENCE,
+        REFERENCED_MEDIA_UNAVAILABLE,
         DEFERRED,
         FAILED
     }

@@ -1,5 +1,5 @@
 import { isPilotMode } from '@/config/pilotMode';
-import { isListeningMode } from '@/config/appMode';
+import { B2_LICENSE_NOTICE, isB2TestMode, isListeningMode } from '@/config/appMode';
 /** Screen B-1: Track detail */
 import { useEffect, useRef, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
@@ -317,7 +317,13 @@ export default function TrackDetailPage() {
           {track.description && <p className={styles.desc}>{track.description}</p>}
 
           {/* License info */}
-          {!isListeningMode && (
+          {isB2TestMode() && (
+            <div className={styles.licenseSection}>
+              <h2 className={styles.sectionLabel}>시험용 라이선스 안내</h2>
+              <p className={styles.licenseDesc}>{B2_LICENSE_NOTICE}</p>
+            </div>
+          )}
+          {!isListeningMode && !isB2TestMode() && (
             <div className={styles.licenseSection}>
               <h2 className={styles.sectionLabel}>라이선스 안내</h2>
               <div className={styles.licenseCards}>

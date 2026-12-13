@@ -13,6 +13,14 @@ public record UserResponse(
         String userType,
         String role,
         boolean isVerified,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        Boolean trialConsentRequired
 ) {
+    public UserResponse(Long id, String nickname, String email, String phonePersonal, String phoneCompany,
+                        String job, String companyName, String userType, String role, boolean isVerified,
+                        LocalDateTime createdAt) {
+        this(id, nickname, email, phonePersonal, phoneCompany, job, companyName, userType, role,
+                isVerified, createdAt, null);
+    }
 }

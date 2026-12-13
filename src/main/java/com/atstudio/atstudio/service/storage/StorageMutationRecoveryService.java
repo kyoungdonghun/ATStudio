@@ -19,6 +19,7 @@ public class StorageMutationRecoveryService {
     private final StorageMutationJournalService journalService;
     private final StorageCleanupService cleanupService;
     private final StorageReferenceChecker referenceChecker;
+    private final StorageService storage;
 
     @Value("${app.background-tasks.enabled:true}")
     private boolean backgroundTasksEnabled = true;
@@ -89,38 +90,31 @@ public class StorageMutationRecoveryService {
 
     private RecoveryOutcome recover(StorageMutationSnapshot mutation, LocalDateTime now) {
         try {
+            boolean newReferenced = mutation.newKey() != null && referenceChecker.isReferenced(mutation.domain(), mutation.newKey());
+            boolean oldReferenced = mutation.oldKey() != null && referenceChecker.isReferenced(mutation.domain(), mutation.oldKey());
+            // A committed pointer with unavailable bytes is not proof that the other copy is disposable.
+            if ((newReferenced && !storage.exists(mutation.storageRoot(), mutation.newKey()))
+                    || (oldReferenced && !storage.exists(mutation.storageRoot(), mutation.oldKey()))) {
+                scheduleRetry(mutation, "REFERENCED_MEDIA_UNAVAILABLE", now);
+                return RecoveryOutcome.RETRIED;
+            }
             return switch (mutation.mutationType()) {
-                case CREATE -> recoverCreate(mutation, now);
-                case REPLACE -> recoverReplace(mutation, now);
-                case DELETE -> recoverDelete(mutation, now);
+                case CREATE -> {
+                    if (!newReferenced) yield cleanupNew(mutation, now);
+                    complete(mutation, "RECOVERED_CREATE_COMMIT");
+                    yield RecoveryOutcome.COMPLETED;
+                }
+                case REPLACE -> newReferenced ? cleanupOld(mutation, now) : cleanupNew(mutation, now);
+                case DELETE -> {
+                    if (!oldReferenced) yield cleanupOld(mutation, now);
+                    complete(mutation, "RECOVERED_DELETE_ROLLBACK");
+                    yield RecoveryOutcome.RETAINED;
+                }
             };
         } catch (RuntimeException exception) {
             scheduleRetry(mutation, "RECOVERY_EXCEPTION", now);
             return RecoveryOutcome.RETRIED;
         }
-    }
-
-    private RecoveryOutcome recoverCreate(StorageMutationSnapshot mutation, LocalDateTime now) {
-        if (referenceChecker.isReferenced(mutation.domain(), mutation.newKey())) {
-            complete(mutation, "RECOVERED_CREATE_COMMIT");
-            return RecoveryOutcome.COMPLETED;
-        }
-        return cleanupNew(mutation, now);
-    }
-
-    private RecoveryOutcome recoverReplace(StorageMutationSnapshot mutation, LocalDateTime now) {
-        if (referenceChecker.isReferenced(mutation.domain(), mutation.newKey())) {
-            return cleanupOld(mutation, now);
-        }
-        return cleanupNew(mutation, now);
-    }
-
-    private RecoveryOutcome recoverDelete(StorageMutationSnapshot mutation, LocalDateTime now) {
-        if (referenceChecker.isReferenced(mutation.domain(), mutation.oldKey())) {
-            complete(mutation, "RECOVERED_DELETE_ROLLBACK");
-            return RecoveryOutcome.RETAINED;
-        }
-        return cleanupOld(mutation, now);
     }
 
     private RecoveryOutcome cleanupNew(StorageMutationSnapshot mutation, LocalDateTime now) {
@@ -156,6 +150,10 @@ public class StorageMutationRecoveryService {
             }
             case FAILED -> {
                 scheduleRetry(mutation, "RECOVERY_OLD_DELETE_FAILED", now);
+                yield RecoveryOutcome.RETRIED;
+            }
+            case REFERENCED_MEDIA_UNAVAILABLE -> {
+                scheduleRetry(mutation, "REFERENCED_MEDIA_UNAVAILABLE", now);
                 yield RecoveryOutcome.RETRIED;
             }
             case DEFERRED -> {

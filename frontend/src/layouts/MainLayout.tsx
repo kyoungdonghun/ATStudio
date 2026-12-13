@@ -3,6 +3,8 @@ import { Outlet } from 'react-router-dom';
 import Header from '@/layouts/Header';
 import PlayerBar from '@/layouts/PlayerBar';
 import ToastContainer from '@/components/ui/ToastContainer';
+import TrialPolicyLinks from '@/components/TrialPolicyLinks';
+import { B2_USAGE_NOTICE, isB2TestMode } from '@/config/appMode';
 import { usePlayerStore } from '@/store/playerStore';
 import styles from './MainLayout.module.css';
 
@@ -64,6 +66,7 @@ function shouldIgnorePlaybackShortcut(event: KeyboardEvent): boolean {
 }
 
 export default function MainLayout() {
+  const trial = isB2TestMode();
   /* Global keyboard shortcuts:
      - Space  → play/pause current track
      - ↑↓     → prev/next (SR-87, delegates to trackListContext) */
@@ -104,9 +107,21 @@ export default function MainLayout() {
   return (
     <div className={styles.layout}>
       <Header />
-      <main className={styles.main}>
+      <main className={trial ? styles.trialMain : styles.main}>
+        {trial && (
+          <p className={styles.trialNotice}>
+            <strong>가오픈</strong> 실제 청구 없이 구독과 라이선스 발급을 체험할 수 있습니다.
+            <br />
+            {B2_USAGE_NOTICE}
+          </p>
+        )}
         <Outlet />
       </main>
+      {trial && (
+        <footer className={styles.trialFooter}>
+          <TrialPolicyLinks label="사이트 정책 및 사업자 정보" />
+        </footer>
+      )}
       <PlayerBar />
       <ToastContainer />
     </div>

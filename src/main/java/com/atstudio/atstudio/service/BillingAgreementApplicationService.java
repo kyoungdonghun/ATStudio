@@ -48,6 +48,8 @@ import java.util.stream.Collectors;
 @Service
 @Transactional(readOnly = true)
 public class BillingAgreementApplicationService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private B2TrialService trial;
 
     private static final PaymentProviderType RECURRING_PROVIDER = PaymentProviderType.TOSS;
     private static final int PREPARE_CLAIM_ATTEMPTS = 3;
@@ -97,6 +99,7 @@ public class BillingAgreementApplicationService {
             CustomUserDetails userDetails,
             BillingAgreementPrepareRequest request,
             String rawIdempotencyKey) {
+        if (com.atstudio.atstudio.config.B2TestRelease.packaged()) trial.requireBilling(userDetails.getId());
         String commandKey;
         try {
             commandKey = paymentCommandKeyFactory.billingAgreementPrepare(
@@ -195,6 +198,7 @@ public class BillingAgreementApplicationService {
     public BillingAgreementConfirmResponse confirmBillingAgreement(
             CustomUserDetails userDetails,
             BillingAgreementConfirmRequest request) {
+        if (com.atstudio.atstudio.config.B2TestRelease.packaged()) trial.requireBilling(userDetails.getId());
         PaymentCommandTransactionService.BillingConfirmClaim claim =
                 paymentCommandTransactionService.claimBillingConfirm(
                         userDetails.getId(),

@@ -169,6 +169,16 @@ async function clickPlay() {
 }
 
 describe('TrackDetailPage player mapping', () => {
+  it('shows trial terms instead of commercial promises in B2', async ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    renderPage();
+    expect(await screen.findByText(/가오픈 체험용 라이선스/)).toBeInTheDocument();
+    expect(screen.queryByText('상업 라이선스')).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     mocks.fetchTrackDetail.mockReset();
     mocks.fetchTrackDetail.mockResolvedValue(detail);

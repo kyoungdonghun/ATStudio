@@ -31,7 +31,7 @@ import java.util.Set;
 
 @Slf4j
 @Service
-public class PaymentReconciliationService {
+public class PaymentReconciliationService extends B2TrialWorker {
 
     private static final int MAX_RECONCILIATION_BATCH_SIZE = 1000;
     private static final int MAX_ISSUE_DETAIL_LIMIT = 500;
@@ -81,7 +81,7 @@ public class PaymentReconciliationService {
     @Scheduled(cron = "0 0 1 * * *", zone = "${app.payment.scheduler-zone:Asia/Seoul}")
     @Transactional(propagation = Propagation.NEVER)
     public void reconcilePaymentLedgersOnSchedule() {
-        reconcileLocalLedger(true);
+        whileOpen(() -> reconcileLocalLedger(true));
         reconcileProviderLedger();
     }
 
@@ -186,16 +186,16 @@ public class PaymentReconciliationService {
 
             for (Long candidateID : candidateIDs) {
                 lastSeenID = candidateID;
-                Optional<ProviderLookupClaim> claim =
-                        reconciliationTransactions.loadProviderLookup(candidateID, staleBefore);
-                if (claim.isEmpty()) {
+                OrderReconciliationOutcome outcome = forOrder(candidateID, () ->
+                        reconciliationTransactions.loadProviderLookup(candidateID, staleBefore)
+                                .map(claim -> diagnoseProviderOrder(claim)).orElse(null));
+                if (outcome == null) {
                     skipped++;
                     continue;
                 }
 
                 checked++;
                 providerOrdersCheckedThisRun.add(candidateID);
-                OrderReconciliationOutcome outcome = diagnoseProviderOrder(claim.get());
                 skipped += outcome.skipped() ? 1 : 0;
                 providerNotFound += outcome.providerNotFound() ? 1 : 0;
                 lookupFailures += outcome.lookupFailure() ? 1 : 0;
@@ -234,16 +234,16 @@ public class PaymentReconciliationService {
                     skipped++;
                     continue;
                 }
-                Optional<CompletedProviderLookupClaim> completedClaim =
-                        reconciliationTransactions.loadCompletedProviderLookup(
-                                candidateID, completedCreatedAfter);
-                if (completedClaim.isEmpty() || completedClaim.get().locallyRefundedOrCancelled()) {
+                OrderReconciliationOutcome outcome = forOrder(candidateID, () ->
+                        reconciliationTransactions.loadCompletedProviderLookup(candidateID, completedCreatedAfter)
+                                .filter(claim -> !claim.locallyRefundedOrCancelled())
+                                .map(this::diagnoseCompletedProviderOrder).orElse(null));
+                if (outcome == null) {
                     skipped++;
                     continue;
                 }
 
                 checked++;
-                OrderReconciliationOutcome outcome = diagnoseCompletedProviderOrder(completedClaim.get());
                 skipped += outcome.skipped() ? 1 : 0;
                 providerNotFound += outcome.providerNotFound() ? 1 : 0;
                 lookupFailures += outcome.lookupFailure() ? 1 : 0;
@@ -303,16 +303,16 @@ public class PaymentReconciliationService {
 
             for (Long candidateID : candidateIDs) {
                 lastSeenID = candidateID;
-                Optional<ProviderLookupClaim> claim =
-                        reconciliationTransactions.claimProviderLookup(candidateID, staleBefore);
-                if (claim.isEmpty()) {
+                OrderReconciliationOutcome outcome = forOrder(candidateID, () ->
+                        reconciliationTransactions.claimProviderLookup(candidateID, staleBefore)
+                                .map(claim -> reconcileProviderOrder(claim, staleBefore)).orElse(null));
+                if (outcome == null) {
                     skipped++;
                     continue;
                 }
 
                 checked++;
                 providerOrdersCheckedThisRun.add(candidateID);
-                OrderReconciliationOutcome outcome = reconcileProviderOrder(claim.get(), staleBefore);
                 skipped += outcome.skipped() ? 1 : 0;
                 providerNotFound += outcome.providerNotFound() ? 1 : 0;
                 lookupFailures += outcome.lookupFailure() ? 1 : 0;
@@ -352,16 +352,16 @@ public class PaymentReconciliationService {
                     skipped++;
                     continue;
                 }
-                Optional<CompletedProviderLookupClaim> completedClaim =
-                        reconciliationTransactions.loadCompletedProviderLookup(
-                                candidateID, completedCreatedAfter);
-                if (completedClaim.isEmpty() || completedClaim.get().locallyRefundedOrCancelled()) {
+                OrderReconciliationOutcome outcome = forOrder(candidateID, () ->
+                        reconciliationTransactions.loadCompletedProviderLookup(candidateID, completedCreatedAfter)
+                                .filter(claim -> !claim.locallyRefundedOrCancelled())
+                                .map(this::reconcileCompletedProviderOrder).orElse(null));
+                if (outcome == null) {
                     skipped++;
                     continue;
                 }
 
                 checked++;
-                OrderReconciliationOutcome outcome = reconcileCompletedProviderOrder(completedClaim.get());
                 skipped += outcome.skipped() ? 1 : 0;
                 providerNotFound += outcome.providerNotFound() ? 1 : 0;
                 lookupFailures += outcome.lookupFailure() ? 1 : 0;
@@ -418,7 +418,8 @@ public class PaymentReconciliationService {
             boolean persistIncidents,
             List<LocalReconciliationIssue> issues) {
         if (persistIncidents && !issues.isEmpty()) {
-            incidentService.recordLocalIssues(issues);
+            var current = issues.stream().filter(issue -> currentMember(issue.userId())).toList();
+            if (!current.isEmpty()) incidentService.recordLocalIssues(current);
         }
     }
 

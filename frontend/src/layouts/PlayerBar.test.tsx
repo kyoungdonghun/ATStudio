@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PlayerBar from '@/layouts/PlayerBar';
 import Header from '@/layouts/Header';
+import { invalidateSubscription } from '@/store/subscriptionInvalidation';
 import type { BinaryDownload } from '@/api/downloads';
 import type { Track } from '@/types';
 
@@ -645,6 +646,30 @@ describe('PlayerBar playback feedback', () => {
       '/login?returnTo=%2Ftracks%2F1%3Ffrom%3Dplayer%26view%3Dcompact',
     );
     view.unmount();
+  });
+
+  it('rechecks only the current subscriber and ignores the older in-flight response', async () => {
+    mocks.authState.authenticated = true;
+    mocks.authState.role = 'USER';
+    mocks.authState.user = { id: 1 };
+    const first = deferred<never>();
+    const fresh = deferred<{ id: number }>();
+    mocks.fetchMySubscription.mockReturnValueOnce(first.promise).mockReturnValueOnce(fresh.promise);
+
+    const view = renderPlayerBar();
+    act(() => invalidateSubscription(2));
+    expect(mocks.fetchMySubscription).toHaveBeenCalledTimes(1);
+    act(() => invalidateSubscription(1));
+    expect(mocks.fetchMySubscription).toHaveBeenCalledTimes(2);
+    expect(screen.queryAllByTitle('음원 다운로드')).toHaveLength(0);
+    await act(async () => fresh.resolve({ id: 1 }));
+    await act(async () =>
+      first.reject({ response: { status: 403, data: { errorCode: 'NO_ACTIVE_SUBSCRIPTION' } } }),
+    );
+    expect(screen.getAllByTitle('음원 다운로드')).not.toHaveLength(0);
+    view.unmount();
+    act(() => invalidateSubscription(1));
+    expect(mocks.fetchMySubscription).toHaveBeenCalledTimes(2);
   });
 
   it('enables subscriber actions only after an active subscription response', async () => {

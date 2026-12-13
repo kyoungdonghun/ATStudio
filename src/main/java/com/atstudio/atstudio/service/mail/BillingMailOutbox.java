@@ -4,6 +4,7 @@ import com.atstudio.atstudio.entity.BillingMailNotice;
 import com.atstudio.atstudio.entity.BillingMailNotice.Status;
 import com.atstudio.atstudio.repository.BillingMailNoticeRepository;
 import com.atstudio.atstudio.service.RenewalNoticeService;
+import com.atstudio.atstudio.service.B2TrialWorker;
 import com.atstudio.atstudio.service.PricingConsentService;
 import org.springframework.beans.factory.ObjectProvider;
 import jakarta.mail.internet.AddressException;
@@ -22,7 +23,7 @@ import java.util.Optional;
 @Service
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "app.mail.billing.enabled", havingValue = "true")
-public class BillingMailOutbox {
+public class BillingMailOutbox extends B2TrialWorker {
     private final JdbcTemplate jdbc;
     private final BillingMailNoticeRepository notices;
     private final RenewalNoticeService reminders;
@@ -61,6 +62,16 @@ public class BillingMailOutbox {
 
     public record Delivery(long id, String fingerprint, String recipient, BillingMailEvent.Kind kind, String details) {}
 
+    public java.util.List<Long> pendingTrialIds() {
+        return jdbc.queryForList("""
+                select n.id from billing_mail_notices n
+                where n.status='PENDING' and (
+                    (n.user_id is null and n.kind in ('OPERATOR_INQUIRY','OPERATOR_RECONCILIATION'))
+                    or exists (select 1 from b2_trial_members m where m.user_id=n.user_id))
+                order by n.id limit 32
+                """, Long.class);
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<Delivery> claim(long id) {
         var pending = notices.lockById(id).filter(row -> row.getStatus() == Status.PENDING);
@@ -70,6 +81,7 @@ public class BillingMailOutbox {
         boolean operatorNotice = row.getKind().operatorOnly();
         String recipient = operatorNotice ? operator : owner == null ? null : owner.getEmail();
         if (!singleMailbox(recipient) || (operatorNotice ? owner != null : owner.isDeleted())
+                || !operatorNotice && !currentMember(owner.getId())
                 || row.getKind() == BillingMailEvent.Kind.RENEWAL_REMINDER && !reminders.matchesCurrent(row.event())
                 || row.getKind() == BillingMailEvent.Kind.PRICE_CONSENT_REQUESTED && !currentPriceRequest(row.event())) {
             row.changeStatus(Status.SUPPRESSED);

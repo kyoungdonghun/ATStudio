@@ -1,5 +1,7 @@
 package com.atstudio.atstudio.service.mail;
 
+import com.atstudio.atstudio.config.B2TestRelease;
+import com.atstudio.atstudio.service.B2TrialWorker;
 import com.atstudio.atstudio.entity.BillingMailNotice.Status;
 import com.atstudio.atstudio.repository.BillingMailNoticeRepository;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,7 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @ConditionalOnProperty(prefix = "app.mail.billing", name = {"enabled", "dispatch-enabled"}, havingValue = "true")
-public class BillingMailDispatcher {
+public class BillingMailDispatcher extends B2TrialWorker {
     private final BillingMailNoticeRepository notices;
     private final BillingMailOutbox outbox;
     private final JavaMailSender smtp;
@@ -49,8 +51,9 @@ public class BillingMailDispatcher {
     @Scheduled(fixedDelayString = "${app.mail.billing.poll-ms:5000}")
     @Transactional(propagation = Propagation.NEVER)
     public void dispatch() {
-        for (long id : notices.findPendingIds(Status.PENDING, PageRequest.of(0, 32))) {
-            outbox.claim(id).ifPresent(delivery -> {
+        for (long id : B2TestRelease.packaged() ? outbox.pendingTrialIds()
+                : notices.findPendingIds(Status.PENDING, PageRequest.of(0, 32))) {
+            whileOpen(() -> outbox.claim(id).ifPresent(delivery -> {
                 Status outcome;
                 try {
                     var message = smtp.createMimeMessage();
@@ -58,7 +61,7 @@ public class BillingMailDispatcher {
                     helper.setFrom(from);
                     helper.setTo(delivery.recipient());
                     helper.setSubject(delivery.kind().subject());
-                    helper.setText(delivery.kind().html(delivery.details(), contact), true);
+                    helper.setText(delivery.kind().html(details(delivery, B2TestRelease.packaged()), contact), true);
                     message.setHeader("X-ATStudio-Billing-Event", delivery.fingerprint());
                     relay.send(message);
                     outcome = Status.ACCEPTED;
@@ -67,7 +70,16 @@ public class BillingMailDispatcher {
                     outcome = Status.UNKNOWN;
                 }
                 outbox.finish(id, outcome);
-            });
+            }));
         }
+    }
+
+    static String details(BillingMailOutbox.Delivery delivery, boolean rehearsal) {
+        if (!rehearsal) return delivery.details();
+        return switch (delivery.kind()) {
+            case INQUIRY_RECEIVED, INQUIRY_ANSWERED, OPERATOR_INQUIRY, OPERATOR_RECONCILIATION ->
+                    delivery.details();
+            default -> "[가오픈 시험 결제] 실제 청구나 환불은 발생하지 않습니다.\n" + delivery.details();
+        };
     }
 }

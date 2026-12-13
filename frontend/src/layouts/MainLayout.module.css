@@ -4,8 +4,36 @@
   min-height: 100vh;
 }
 
-.main {
+.main,
+.trialMain {
   margin-top: calc(var(--header-h) + env(safe-area-inset-top));
-  padding-bottom: calc(var(--player-h) + env(safe-area-inset-bottom));
   flex: 1;
+}
+
+.main {
+  padding-bottom: calc(var(--player-h) + env(safe-area-inset-bottom));
+}
+
+.trialNotice {
+  margin: 0;
+  padding: 8px var(--page-px);
+  background: var(--bg1);
+  border-bottom: 1px solid var(--border);
+  color: var(--text1);
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.6;
+  word-break: keep-all;
+  text-wrap: balance;
+}
+
+.trialNotice strong {
+  color: var(--accent);
+  margin-right: 6px;
+}
+
+.trialFooter {
+  padding: 12px var(--page-px) calc(12px + var(--player-h) + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--bg1);
 }

@@ -65,6 +65,23 @@ public class RegisterRequest {
 
     private Boolean marketingAgreed;
 
+    // Avoid Jackson coercing numbers and strings into affirmative consent in the trial.
+    public void setTermsAgreed(Object value) { this.termsAgreed = declaration(value); }
+    public void setPrivacyAgreed(Object value) { this.privacyAgreed = declaration(value); }
+    public void setMarketingAgreed(Object value) { this.marketingAgreed = declaration(value); }
+
+    private static Boolean declaration(Object value) {
+        if (value == null || value instanceof Boolean) return (Boolean) value;
+        throw new IllegalArgumentException("Expected a boolean declaration");
+    }
+
+    // Self-declaration for the rehearsal only. Accept only the JSON boolean true.
+    private Boolean ageConfirmed;
+
+    public void setAgeConfirmed(Object declaration) {
+        this.ageConfirmed = Boolean.TRUE.equals(declaration);
+    }
+
     @Size(max = 100)
     private String termsVersion;
     @Size(max = 100)

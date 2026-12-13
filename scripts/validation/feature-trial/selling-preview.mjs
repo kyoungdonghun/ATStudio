@@ -5,7 +5,13 @@ import { access } from 'node:fs/promises';
 import { preview } from '../../../frontend/node_modules/vite/dist/node/index.js';
 
 const root = fileURLToPath(new URL('../../../frontend/', import.meta.url));
-const outDir = path.resolve(root, '../build/WI-20261124-ATS-013/ui');
+const b2Run = process.env.ATSTUDIO_B2_QA_RUN;
+if (b2Run !== undefined && !/^b2-[0-9]{14}$/.test(b2Run)) throw new Error('Invalid B2 QA run');
+const outDir = path.resolve(root, b2Run
+  ? process.env.ATSTUDIO_TRIAL_LIFECYCLE === 'yes'
+    ? '../build/WI-20261212-ATS-013/b2-verified'
+    : '../build/WI-20261212-ATS-009/b2-final'
+  : '../build/WI-20261124-ATS-013/ui');
 await access(path.join(outDir, 'index.html'));
 process.chdir(root);
 

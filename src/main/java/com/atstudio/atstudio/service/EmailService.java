@@ -2,6 +2,7 @@ package com.atstudio.atstudio.service;
 
 import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
 import com.atstudio.atstudio.common.exception.BusinessException;
+import com.atstudio.atstudio.config.B2TestRelease;
 import com.atstudio.atstudio.entity.EmailVerificationToken;
 import com.atstudio.atstudio.entity.PasswordResetToken;
 import com.atstudio.atstudio.entity.User;
@@ -9,9 +10,12 @@ import com.atstudio.atstudio.repository.EmailVerificationTokenRepository;
 import com.atstudio.atstudio.repository.PasswordResetTokenRepository;
 import com.atstudio.atstudio.repository.UserRepository;
 import com.atstudio.atstudio.service.auth.PasswordLoginPolicy;
+import com.atstudio.atstudio.service.mail.AuthenticatedBillingRelay;
 import com.atstudio.atstudio.service.mail.NcpMailTransport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
@@ -36,6 +40,14 @@ public class EmailService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final PasswordLoginPolicy passwordLoginPolicy;
+    private AuthenticatedBillingRelay rehearsalRelay;
+    @Autowired(required = false)
+    private B2TrialService trial;
+
+    @Autowired
+    void configureRehearsal(ObjectProvider<AuthenticatedBillingRelay> relay) {
+        if (B2TestRelease.packaged()) rehearsalRelay = relay.getObject();
+    }
 
     @Value("${app.mail.from:noreply@atstudio.com}")
     private String fromAddress;
@@ -48,6 +60,7 @@ public class EmailService {
     @Transactional
     public void sendVerificationEmail(User user) {
         passwordLoginPolicy.ensureEnabled();
+        if (B2TestRelease.packaged() && !trial.accountAction(user)) return;
 
         // 기존 토큰 삭제 (재발송 대응)
         emailTokenRepository.deleteAllByUser(user);
@@ -85,6 +98,7 @@ public class EmailService {
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.INVALID_TOKEN));
         User user = userRepository.findByIdForUpdate(userId)
                 .filter(candidate -> !candidate.isDeleted())
+                .filter(candidate -> !B2TestRelease.packaged() || trial.accountAction(candidate))
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.INVALID_TOKEN));
         EmailVerificationToken verificationToken = emailTokenRepository.findByTokenForUpdate(token, userId)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.INVALID_TOKEN));
@@ -110,6 +124,7 @@ public class EmailService {
         // 존재하지 않는 이메일도 동일 응답 (계정 탐색 방지)
         userRepository.findByEmail(email)
                 .flatMap(user -> userRepository.findByIdForUpdate(user.getId()))
+                .filter(candidate -> !B2TestRelease.packaged() || trial.accountAction(candidate))
                 .ifPresent(user -> {
             resetTokenRepository.deleteAllByUser(user);
 
@@ -168,6 +183,8 @@ public class EmailService {
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.INVALID_TOKEN));
         User user = userRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
+        if (B2TestRelease.packaged() && !trial.accountAction(user))
+            throw new BusinessException(BUSINESS_ERROR.INVALID_TOKEN);
         PasswordResetToken resetToken = resetTokenRepository.findByTokenForUpdate(token, userId)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.INVALID_TOKEN));
 
@@ -189,7 +206,7 @@ public class EmailService {
         String deliveryId = UUID.randomUUID().toString();
 
         try {
-            if (ncpMailTransport.isEnabled()) {
+            if (!B2TestRelease.packaged() && ncpMailTransport.isEnabled()) {
                 ncpMailTransport.submit(fromAddress, to, subject, htmlBody);
                 log.info("Email submission accepted. deliveryId={}, outcome=ACCEPTED", deliveryId);
                 return;
@@ -200,7 +217,12 @@ public class EmailService {
             helper.setTo(to);
             helper.setSubject(subject);
             helper.setText(htmlBody, true);
-            mailSender.send(message);
+            if (B2TestRelease.packaged()) {
+                // Require AUTH on the same connection before disclosing a verification/reset link.
+                rehearsalRelay.send(message);
+            } else {
+                mailSender.send(message);
+            }
             log.info("Email delivery completed. deliveryId={}, outcome=SUCCESS", deliveryId);
         } catch (Exception e) {
             log.warn(

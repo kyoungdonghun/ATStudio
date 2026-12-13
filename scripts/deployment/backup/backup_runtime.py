@@ -117,7 +117,8 @@ def atomic_json(path: Path, value: dict) -> None:
 
 
 @contextmanager
-def operations_lock(path: Path) -> Iterator[tuple[int, int]]:
+def operations_lock_descriptor(path: Path) -> Iterator[int]:
+    """Borrow the held descriptor within this scope. An admitted child may inherit it."""
     import fcntl
 
     checked_path(path.parent, trusted=True)
@@ -132,9 +133,16 @@ def operations_lock(path: Path) -> Iterator[tuple[int, int]]:
             raise GateError("OPERATIONS_BUSY") from None
         named = path.lstat()
         require((named.st_dev, named.st_ino) == (info.st_dev, info.st_ino), "LOCK_REPLACED")
-        yield (info.st_dev, info.st_ino)
+        yield descriptor
     finally:
         os.close(descriptor)
+
+
+@contextmanager
+def operations_lock(path: Path) -> Iterator[tuple[int, int]]:
+    with operations_lock_descriptor(path) as descriptor:
+        info = os.fstat(descriptor)
+        yield (info.st_dev, info.st_ino)
 
 
 def hash_file(path: Path, tick: Callable[[], None], cap: int) -> tuple[int, str]:

@@ -13,6 +13,7 @@ import { getApiErrorCode, toUploadUrl } from '@/api/client';
 import { usePlayerStore } from '@/store/playerStore';
 import { useLikeStore } from '@/store/likeStore';
 import { getAuthSessionGeneration, isAuthSessionCurrent, useAuthStore } from '@/store/authStore';
+import { onSubscriptionInvalidated } from '@/store/subscriptionInvalidation';
 import { useToastStore } from '@/store/toastStore';
 import { fetchMySubscription, isNoActiveSubscriptionError } from '@/api/userSubscriptions';
 import { fetchPilotPlaylistCapacity } from '@/api/playlists';
@@ -75,6 +76,7 @@ function PlayerBarSession() {
     (s) => s.isAuthenticated() && (!isListeningMode || (isPilotMode && s.role === 'USER')),
   );
   const authIdentity = useAuthStore((s) => s.user?.id ?? s.accessToken ?? null);
+  const session = useAuthStore(() => getAuthSessionGeneration());
   const likeLoaded = useLikeStore((s) => s.loaded);
   const loadLikes = useLikeStore((s) => s.load);
   const likedIds = useLikeStore((s) => s.likedIds);
@@ -91,7 +93,17 @@ function PlayerBarSession() {
   const [drawerTabRequestID, setDrawerTabRequestID] = useState(0);
   const [showPlModal, setShowPlModal] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [subscriptionStatus, setSubscriptionStatus] = useState<SubscriptionStatus>('idle');
+  const [subscriptionState, setSubscriptionState] = useState<{
+    owner: typeof authIdentity;
+    session: number;
+    status: SubscriptionStatus;
+  } | null>(null);
+  const subscriptionStatus =
+    isAuthenticated &&
+    subscriptionState?.owner === authIdentity &&
+    subscriptionState.session === session
+      ? subscriptionState.status
+      : 'idle';
   const [subscriptionRetryKey, setSubscriptionRetryKey] = useState(0);
   const hasSubscription = subscriptionStatus === 'active';
   const showLibraryActions =
@@ -149,14 +161,23 @@ function PlayerBarSession() {
   }, [isAuthenticated, showLibraryActions, likeLoaded, loadLikes]);
 
   useEffect(() => {
+    if (isListeningMode || !isAuthenticated || role !== 'USER') return;
+    return onSubscriptionInvalidated((userId) => {
+      if (userId === authIdentity) setSubscriptionRetryKey((key) => key + 1);
+    });
+  }, [authIdentity, isAuthenticated, role]);
+
+  useEffect(() => {
     if (!isAuthenticated || role === 'ADMIN') {
       subscriptionGenerationRef.current += 1;
-      setSubscriptionStatus('idle');
+      setSubscriptionState(null);
       return;
     }
 
     const generation = ++subscriptionGenerationRef.current;
     const controller = new AbortController();
+    const setSubscriptionStatus = (status: SubscriptionStatus) =>
+      setSubscriptionState({ owner: authIdentity, session, status });
     setSubscriptionStatus('loading');
     const subscription = isPilotMode
       ? fetchPilotPlaylistCapacity(controller.signal)
@@ -178,7 +199,7 @@ function PlayerBarSession() {
         subscriptionGenerationRef.current += 1;
       }
     };
-  }, [authIdentity, isAuthenticated, role, subscriptionRetryKey]);
+  }, [authIdentity, isAuthenticated, role, session, subscriptionRetryKey]);
 
   const renderSubscriptionAction = (guestTarget: '/login' | '/subscriptions') => {
     if (isListeningMode && !(isPilotMode && isAuthenticated && subscriptionStatus === 'error')) {

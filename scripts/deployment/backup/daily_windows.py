@@ -46,7 +46,8 @@ def custody(path):
     program = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     action = "Verify" if path.exists() else "Create"
     reply = subprocess.run([str(program), "-NoProfile", "-NonInteractive", "-File", str(HERE/"private-custody.ps1"),
-                            "-Action", action, "-Path", str(path)], capture_output=True, timeout=20)
+                            "-Action", action, "-Path", str(path)], capture_output=True, timeout=20,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
     require(reply.returncode == 0 and b"PRIVATE_CUSTODY_OK" in reply.stdout, "WINDOWS_PRIVATE_ACL")
 
 
@@ -244,7 +245,8 @@ def main():
             if finished(db):
                 shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
                 subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-File",
-                                str(HERE/"Register-DailyPilotMonitor.ps1"), "-Action", "Disable"], check=True, timeout=30)
+                                str(HERE/"Register-DailyPilotMonitor.ps1"), "-Action", "Disable"], check=True, timeout=30,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
         else:
             print(db.execute("SELECT day,status FROM observations ORDER BY day").fetchall())
             print(db.execute("SELECT day,status,reason FROM alerts ORDER BY day").fetchall())

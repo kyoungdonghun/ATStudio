@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
 import com.atstudio.atstudio.common.exception.BusinessException;
 import com.atstudio.atstudio.bootstrap.TestUserBootstrapProperties;
+import com.atstudio.atstudio.config.B2TestRelease;
 import com.atstudio.atstudio.dto.util.DownloadCountResponse;
 import com.atstudio.atstudio.dto.util.PublicCapabilitiesResponse;
 import com.atstudio.atstudio.dto.util.SubscriptionChangePreviewResponse;
@@ -118,14 +119,18 @@ public class UtilService {
 
     @Autowired
     private PilotAccess pilot;
+    @Autowired(required = false)
+    private B2TrialService trial;
 
     public DownloadCountResponse getDownloadCount(CustomUserDetails userDetails) {
         User user = findUser(userDetails.getId());
-        boolean pilotMode = pilot != null && pilot.enabled();
-        LocalDate today = pilotMode ? LocalDate.now(PilotAccess.SEOUL) : LocalDate.now();
+        boolean trialMode = B2TestRelease.packaged() && user.getRole() != com.atstudio.atstudio.entity.enums.UserRole.ADMIN;
+        boolean seoulDay = trialMode || (pilot != null && pilot.enabled());
+        LocalDate today = trialMode ? trial.today() : seoulDay ? LocalDate.now(PilotAccess.SEOUL) : LocalDate.now();
         Optional<UserSubscription> subscriptionOpt = userSubscriptionRepository.findActiveByUser(user, today);
+        if (trialMode && subscriptionOpt.isPresent()) trial.requireDownload(user.getId(), today);
 
-        long todayDownloads = pilotMode ? PilotAccess.dayCount(trackDownloadRepository, user, today)
+        long todayDownloads = seoulDay ? PilotAccess.dayCount(trackDownloadRepository, user, today)
                 : trackDownloadRepository.countByUserAndDownloadedAtBetween(user,
                         today.atStartOfDay(), today.atTime(LocalTime.MAX));
 
@@ -246,7 +251,7 @@ public class UtilService {
             String clientSecret,
             String redirectUri
     ) {
-        if (!StringUtils.hasText(clientId)
+        if (B2TestRelease.packaged() || !StringUtils.hasText(clientId)
                 || !StringUtils.hasText(clientSecret)
                 || !StringUtils.hasText(redirectUri)) {
             return PublicCapabilitiesResponse.ProviderCapability.disabled();

@@ -1,6 +1,8 @@
 package com.atstudio.atstudio.service.auth;
 
 import com.atstudio.atstudio.entity.enums.UserRole;
+import com.atstudio.atstudio.config.B2TestRelease;
+import com.atstudio.atstudio.service.B2TrialService;
 import com.atstudio.atstudio.service.PilotAccess;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
@@ -40,10 +42,30 @@ public class AuthService {
 
     @Autowired
     private PilotAccess pilot;
+    @Autowired(required = false)
+    private B2TrialService trial;
 
-    private void checkPilotSession(User user) {
+    private AuthResponse issueSession(User user, String previousRefresh) {
         if (pilot != null && pilot.enabled() && user.getRole() != UserRole.ADMIN
                 && !pilot.eligible(user.getId())) throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS);
+        String accessToken;
+        String refreshToken;
+        if (B2TestRelease.packaged()) {
+            var identity = trial.identity(user.getId(), user.getRole());
+            if (identity.access() == B2TrialService.Access.CLOSED)
+                throw new BusinessException(BUSINESS_ERROR.TRIAL_CLOSED);
+            if (identity.access() == B2TrialService.Access.EXCLUDED)
+                throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS);
+            if (previousRefresh != null && !identity.matches(jwtTokenProvider.trialBinding(previousRefresh)))
+                throw new BusinessException(BUSINESS_ERROR.REFRESH_TOKEN_INVALID);
+            accessToken = jwtTokenProvider.generateAccessToken(user.getId(), user.getRole(), identity.binding());
+            refreshToken = jwtTokenProvider.generateRefreshToken(user.getId(), identity.binding());
+        } else {
+            accessToken = jwtTokenProvider.generateAccessToken(user.getId(), user.getRole());
+            refreshToken = jwtTokenProvider.generateRefreshToken(user.getId());
+        }
+        user.updateRefreshToken(sha256(refreshToken));
+        return new AuthResponse(accessToken, refreshToken, "Bearer", jwtTokenProvider.getAccessTokenExpiration() / 1000);
     }
 
     @Transactional
@@ -59,17 +81,7 @@ public class AuthService {
         User user = userRepository.findById(userDetails.getId()).orElseThrow();
         ensureVerifiedForPasswordSession(user);
 
-        checkPilotSession(user);
-
-        // 2. 토큰 생성
-        String accessToken = jwtTokenProvider.generateAccessToken(userDetails.getId(), userDetails.getRole());
-        String refreshToken = jwtTokenProvider.generateRefreshToken(userDetails.getId());
-
-        // 3. Refresh Token DB 저장 (SHA-256 해시 — BCrypt 72바이트 제한 회피)
-        user.updateRefreshToken(sha256(refreshToken));
-
-        return new AuthResponse(accessToken, refreshToken, "Bearer",
-                jwtTokenProvider.getAccessTokenExpiration() / 1000);
+        return issueSession(user, null);
     }
 
     @Transactional
@@ -119,15 +131,7 @@ public class AuthService {
             ensureVerifiedForPasswordSession(user);
         }
 
-        checkPilotSession(user);
-
-        // 토큰 재발급 (rotation)
-        String newAccessToken = jwtTokenProvider.generateAccessToken(user.getId(), user.getRole());
-        String newRefreshToken = jwtTokenProvider.generateRefreshToken(user.getId());
-        user.updateRefreshToken(sha256(newRefreshToken));
-
-        return new AuthResponse(newAccessToken, newRefreshToken, "Bearer",
-                jwtTokenProvider.getAccessTokenExpiration() / 1000);
+        return issueSession(user, requestToken);
     }
 
     @Transactional

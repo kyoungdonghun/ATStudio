@@ -1,5 +1,6 @@
 package com.atstudio.atstudio.service.campaign;
 
+import com.atstudio.atstudio.config.B2TestRelease;
 import com.atstudio.atstudio.entity.Notice;
 import com.atstudio.atstudio.repository.NoticeRepository;
 import com.atstudio.atstudio.repository.SubscriptionRepository;
@@ -26,6 +27,16 @@ public class CampaignService {
     static ResponseStatusException invalid(String message) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
     }
+    static boolean blockedInTrial(MailCampaign.Kind kind) {
+        return kind == MailCampaign.Kind.MARKETING && B2TestRelease.packaged();
+    }
+
+    private static void requireAllowed(MailCampaign.Kind kind) {
+        if (blockedInTrial(kind)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "가오픈 기간에는 광고를 발송할 수 없습니다.");
+        }
+    }
+
     private final MailCampaignRepository campaigns;
     private final CampaignRecipientRepository recipients;
     private final CampaignAudience audience;
@@ -45,6 +56,7 @@ public class CampaignService {
 
     @Transactional
     public View create(Draft draft, long author) {
+        requireAllowed(draft.kind());
         if ((draft.audience() == MailCampaign.Audience.PLAN) != (draft.planId() != null)
                 || draft.planId() != null && !plans.existsById(draft.planId())) throw invalid("적용할 구독 상품을 확인해 주세요.");
         if (campaigns.existsByKindAndRevision(draft.kind(), draft.revision())) {
@@ -78,6 +90,7 @@ public class CampaignService {
     @Transactional
     public View publish(long id, long author) {
         var c = campaigns.lock(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        requireAllowed(c.getKind());
         if (c.getState() == MailCampaign.State.PUBLISHED) return view(c, false);
         var now = now();
         if (now.toLocalDate().isAfter(c.lastSendDate())) throw invalid("발송 기한이 지났습니다.");
@@ -99,6 +112,7 @@ public class CampaignService {
     }
 
     private void fixAudience(MailCampaign c, LocalDateTime now) {
+        if (blockedInTrial(c.getKind())) return;
         if (c.getState() == MailCampaign.State.PUBLISHED && c.getAudienceFixedAt() == null
                 && !now.toLocalDate().isBefore(c.getSendOn())) {
             audience.snapshot(c, now);

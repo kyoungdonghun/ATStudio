@@ -39,6 +39,15 @@ public class UserController {
                 .build());
     }
 
+    @PostMapping("/me/trial-consent")
+    @PreAuthorize("hasRole('USER') and !hasRole('ADMIN')")
+    public ResponseEntity<ResponseDTO<UserResponse>> acceptTrial(
+            @AuthenticationPrincipal CustomUserDetails userDetails,
+            @Valid @RequestBody TrialConsentRequest request) {
+        return ResponseEntity.ok(ResponseDTO.<UserResponse>withSingleData()
+                .data(userService.acceptTrial(userDetails.getId(), request)).build());
+    }
+
     @PutMapping("/me")
     public ResponseEntity<ResponseDTO<UserResponse>> updateMyProfile(
             @AuthenticationPrincipal CustomUserDetails userDetails,

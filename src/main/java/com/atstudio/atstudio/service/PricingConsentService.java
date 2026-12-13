@@ -22,7 +22,7 @@ import static com.atstudio.atstudio.entity.SubscriptionPriceDecision.Choice;
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
-public class PricingConsentService {
+public class PricingConsentService extends B2TrialWorker.TransactionalWorker {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private final SubscriptionRepository plans;
     private final UserSubscriptionRepository members;
@@ -136,9 +136,13 @@ public class PricingConsentService {
 
     // Also reaches people who subscribed or switched plans after the announcement.
     @Scheduled(cron = "0 10 * * * *", zone = "Asia/Seoul")
-    @Transactional
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.SUPPORTS)
     public void captureUpcoming() {
         if (!mailEnabled || listeningMode) return;
+        writeWhileOpen(this::captureDue);
+    }
+
+    private void captureDue() {
         LocalDate today = LocalDate.now(SEOUL);
         changes.findByEffectiveOnBetween(today.plusDays(1), today.plusDays(30)).forEach(c -> capture(c, today));
     }
@@ -149,7 +153,7 @@ public class PricingConsentService {
             List<Long> owners = members.findPriceNoticeOwners(c.getSubscription().getId(), c.getBillingCycle(),
                     today, eventKey(c), cursor, PageRequest.of(0, 100));
             for (long owner : owners) {
-                if (latest(owner, c) == null) events.publishEvent(request(owner, c));
+                if (currentMember(owner) && latest(owner, c) == null) events.publishEvent(request(owner, c));
             }
             if (owners.size() < 100) return;
             cursor = owners.get(owners.size() - 1);

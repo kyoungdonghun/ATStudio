@@ -41,6 +41,8 @@ public class WhitelistChannelService {
     private final UserRepository userRepository;
     private final UserSubscriptionRepository userSubscriptionRepository;
     private final WhitelistChannelProperties whitelistChannelProperties;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate trialDb;
 
     // ── 12.1 POST /api/whitelist-channels ────────────────────────────────────
 
@@ -179,6 +181,8 @@ public class WhitelistChannelService {
         checkOwnership(channel, userDetails.getId());
 
         if (channel.canBeDeletedImmediately()) {
+            if (com.atstudio.atstudio.config.B2TestRelease.packaged())
+                B2TrialExports.remove(trialDb, userDetails.getId(), channelId);
             promoteReplacementPrimaryIfNeeded(channel);
             whitelistChannelRepository.delete(channel);
             return;

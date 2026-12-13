@@ -2,14 +2,16 @@ package com.atstudio.atstudio.service.storage;
 
 import com.atstudio.atstudio.repository.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /** Private capture inventory, never an HTTP response. All reference writers are frozen. */
 @Service
@@ -31,22 +33,21 @@ public class StorageCaptureReferences implements CaptureReferenceSource {
         if (!guard.retainedMode().equals("FROZEN")) throw new IllegalStateException("Capture is not frozen");
         String captureId = guard.retainedCaptureId();
         Map<String, Reference> refs = new TreeMap<>();
-        scan(tracks, track -> {
+        scan(tracks::findAll, track -> {
             add(refs, StorageRoot.PUBLIC, track.getAudioFile(), true);
             optional(refs, StorageRoot.PUBLIC, track.getStreamAudioFile());
             optional(refs, StorageRoot.PUBLIC, track.getPendingAudioFile());
             optional(refs, StorageRoot.PUBLIC, track.getClaimedAudioFile());
             optional(refs, StorageRoot.PUBLIC, track.getThumbnail());
         });
-        scan(albums, value -> optional(refs, StorageRoot.PUBLIC, value.getThumbnail()));
-        scan(playlists, value -> optional(refs, StorageRoot.PUBLIC, value.getThumbnail()));
+        scan(albums::findAll, value -> optional(refs, StorageRoot.PUBLIC, value.getThumbnail()));
+        scan(playlists::findAll, value -> optional(refs, StorageRoot.PUBLIC, value.getThumbnail()));
         // CompanyCertification.documentPath is a directory prefix, not a file reference.
         // The document child rows below are the authoritative stored-file references.
-        scan(documents, value -> add(refs, StorageRoot.PRIVATE, value.getStoredPath(), true));
-        scan(notices, value -> add(refs, StorageRoot.PRIVATE, value.getFilePath(), true));
-        scan(questions, value -> add(refs, StorageRoot.PRIVATE, value.getFilePath(), true));
-        scan(mutations, value -> {
-            if (value.getState() == StorageMutationState.DONE) return;
+        scan(documents::findAll, value -> add(refs, StorageRoot.PRIVATE, value.getStoredPath(), true));
+        scan(notices::findAll, value -> add(refs, StorageRoot.PRIVATE, value.getFilePath(), true));
+        scan(questions::findAll, value -> add(refs, StorageRoot.PRIVATE, value.getFilePath(), true));
+        scan(page -> mutations.findByStateNot(StorageMutationState.DONE, page), value -> {
             if (value.getNewKey() != null) {
                 add(refs, value.getStorageRoot(), value.getNewKey(), false);
                 add(refs, value.getStorageRoot(), ".staging/" + value.getOperationId() + "/" + value.getNewKey(), false);
@@ -71,9 +72,9 @@ public class StorageCaptureReferences implements CaptureReferenceSource {
         if (refs.size() > MAX_ROWS) throw new IllegalStateException("Capture reference limit exceeded");
     }
 
-    private <T> void scan(JpaRepository<T, Long> repository, Consumer<T> consumer) {
+    private <T> void scan(Function<Pageable, Page<T>> fetch, Consumer<T> consumer) {
         for (int page = 0; page < MAX_ROWS / 500; page++) {
-            var result = repository.findAll(PageRequest.of(page, 500, Sort.by("id")));
+            var result = fetch.apply(PageRequest.of(page, 500, Sort.by("id")));
             if (result.getTotalElements() > MAX_ROWS) throw new IllegalStateException("Capture table limit exceeded");
             result.forEach(consumer);
             if (!result.hasNext()) return;

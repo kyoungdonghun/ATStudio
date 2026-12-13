@@ -46,6 +46,34 @@ export function removePilotSession(id: string): void {
   safeStorage.removeItem(recordKey(id));
 }
 
+/** Remove only records demonstrably belonging to this withdrawn trial member. */
+export function removeWithdrawnPilotSessions(userId: number): void {
+  let keys: string[];
+  try {
+    keys = Object.keys(window.localStorage);
+  } catch {
+    return;
+  }
+  for (const key of keys) {
+    if (!key.startsWith(ACTIVE_SESSION + '.') || key.endsWith('.active')) continue;
+    try {
+      const session: PilotSession = JSON.parse(safeStorage.getItem(key) ?? 'null');
+      if (
+        !session?.id ||
+        recordKey(session.id) !== key ||
+        session.user?.role !== 'USER' ||
+        session.user.id !== userId
+      )
+        continue;
+      removePilotSession(session.id);
+      if (safeStorage.getItem(ACTIVE_SESSION) === session.id)
+        safeStorage.removeItem(ACTIVE_SESSION);
+    } catch {
+      // A malformed record does not establish ownership.
+    }
+  }
+}
+
 export function startPilotSession(
   user: User,
   accessToken: string,
