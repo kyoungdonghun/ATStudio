@@ -1,5 +1,10 @@
 import { isPilotMode } from '@/config/pilotMode';
-import { B2_LICENSE_NOTICE, B2_USAGE_NOTICE, isB2TestMode } from '@/config/appMode';
+import {
+  audioDownloadsPaused,
+  B2_LICENSE_NOTICE,
+  B2_USAGE_NOTICE,
+  isB2TestMode,
+} from '@/config/appMode';
 import { Link } from 'react-router-dom';
 import { useState, useEffect, useRef } from 'react';
 import { fetchMyLicenses, type LicenseListItem } from '@/api/licenses';
@@ -195,7 +200,9 @@ export default function LicenseListPage() {
         <div className={styles.error}>{currentError}</div>
       ) : currentLicenses.length === 0 ? (
         <div className={styles.empty}>
-          {'보유한 라이선스가 없습니다. 음원을 다운로드하면 자동으로 발급됩니다.'}
+          {audioDownloadsPaused()
+            ? '보유한 라이선스가 없습니다.'
+            : '보유한 라이선스가 없습니다. 음원을 다운로드하면 자동으로 발급됩니다.'}
         </div>
       ) : (
         <>
@@ -215,19 +222,21 @@ export default function LicenseListPage() {
                   <td className={styles.cellCode}>{truncateCode(lic.licenseCode)}</td>
                   <td className={styles.cellDate}>{formatDate(lic.issuedAt)}</td>
                   <td className={styles.cellActions}>
-                    <button
-                      className={styles.dlBtn}
-                      onClick={() => handleRedownload(lic)}
-                      disabled={
-                        readKey !== null && pendingDownloadKeys.has(`${readKey}:${lic.track.id}`)
-                      }
-                      aria-busy={
-                        readKey !== null && pendingDownloadKeys.has(`${readKey}:${lic.track.id}`)
-                      }
-                      title="다시 다운로드"
-                    >
-                      {'↓ 다운로드'}
-                    </button>
+                    {!audioDownloadsPaused() && (
+                      <button
+                        className={styles.dlBtn}
+                        onClick={() => handleRedownload(lic)}
+                        disabled={
+                          readKey !== null && pendingDownloadKeys.has(`${readKey}:${lic.track.id}`)
+                        }
+                        aria-busy={
+                          readKey !== null && pendingDownloadKeys.has(`${readKey}:${lic.track.id}`)
+                        }
+                        title="다시 다운로드"
+                      >
+                        {'↓ 다운로드'}
+                      </button>
+                    )}
                     {isPilotMode ? (
                       <Link className={styles.detailLink} to={`/licenses/${lic.id}`}>
                         상세
@@ -290,23 +299,25 @@ export default function LicenseListPage() {
                 {'코드 복사'}
               </button>
             </div>
-            <div className={styles.modalFooter}>
-              <button
-                className={styles.dlBtn}
-                onClick={() => handleRedownload(currentModalLicense)}
-                disabled={
-                  readKey !== null &&
-                  pendingDownloadKeys.has(`${readKey}:${currentModalLicense.track.id}`)
-                }
-                aria-busy={
-                  readKey !== null &&
-                  pendingDownloadKeys.has(`${readKey}:${currentModalLicense.track.id}`)
-                }
-                style={{ fontSize: 14 }}
-              >
-                {'↓ 다시 다운로드'}
-              </button>
-            </div>
+            {!audioDownloadsPaused() && (
+              <div className={styles.modalFooter}>
+                <button
+                  className={styles.dlBtn}
+                  onClick={() => handleRedownload(currentModalLicense)}
+                  disabled={
+                    readKey !== null &&
+                    pendingDownloadKeys.has(`${readKey}:${currentModalLicense.track.id}`)
+                  }
+                  aria-busy={
+                    readKey !== null &&
+                    pendingDownloadKeys.has(`${readKey}:${currentModalLicense.track.id}`)
+                  }
+                  style={{ fontSize: 14 }}
+                >
+                  {'↓ 다시 다운로드'}
+                </button>
+              </div>
+            )}
           </>
         )}
       </Modal>

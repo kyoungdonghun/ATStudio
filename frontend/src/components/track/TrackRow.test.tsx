@@ -22,6 +22,26 @@ const track: TrackListItem = {
 };
 
 describe('TrackRow', () => {
+  it('hides B2 member and guest downloads but keeps library controls', ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    render(
+      <MemoryRouter>
+        <table>
+          <tbody>
+            <TrackRow index={1} track={track} showAuthActions />
+            <TrackRow index={2} track={track} showAuthActions={false} />
+          </tbody>
+        </table>
+      </MemoryRouter>,
+    );
+    expect(screen.queryAllByTitle('Download')).toHaveLength(0);
+    expect(screen.getAllByTitle('Like')).toHaveLength(2);
+    expect(screen.getAllByTitle('Add to playlist')).toHaveLength(2);
+  });
+
   it('groups genre, instrument and mood chips in one desktop cell and preserves usage', () => {
     const tagged = {
       ...track,

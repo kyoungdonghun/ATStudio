@@ -1,3 +1,4 @@
+import { audioDownloadsPaused } from '@/config/appMode';
 import client from '@/api/client';
 import type { ApiResponse, PagedResponse, TagItem } from '@/types';
 import type { AxiosRequestConfig } from 'axios';
@@ -164,6 +165,8 @@ export function downloadTrack(
   fallbackFileName: string,
   signal?: AbortSignal,
 ): Promise<BinaryDownload> {
+  if (audioDownloadsPaused())
+    return Promise.reject(new Error('음원 다운로드가 일시 중단되었습니다.'));
   return getBinaryDownload(`/tracks/${trackId}/download`, fallbackFileName, { signal });
 }
 

@@ -194,6 +194,23 @@ describe('DownloadHistoryPage', () => {
     downloadTrackMock.mockResolvedValue(binaryDownload());
   });
 
+  it('keeps history readable without single or bulk downloads in B2', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    fetchDownloadHistoryMock.mockResolvedValue({
+      dataList: [buildHistoryItem({ downloadId: 1, trackId: 101, title: '트랙 A' })],
+      pageInfo: buildPageInfo(1),
+    });
+    renderPage();
+    expect(await screen.findByText('트랙 A')).toBeInTheDocument();
+    expect(screen.queryAllByRole('button', { name: /재다운로드/ })).toHaveLength(0);
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+
   it('renders the download history empty state', async () => {
     fetchDownloadHistoryMock.mockResolvedValue({
       dataList: [],

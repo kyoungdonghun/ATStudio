@@ -1,3 +1,4 @@
+import { audioDownloadsPaused } from '@/config/appMode';
 import { isPilotMode } from '@/config/pilotMode';
 /** SR-79: Download history */
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
@@ -518,7 +519,7 @@ export default function DownloadHistoryPage() {
 
       {/* Daily download limit info */}
       <div className={styles.limitInfo}>
-        {isAdmin ? (
+        {audioDownloadsPaused() ? null : isAdmin ? (
           <span className={styles.limitBadge}>{'무제한 다운로드'}</span>
         ) : currentDlCount ? (
           <span className={styles.limitBadge}>
@@ -555,7 +556,7 @@ export default function DownloadHistoryPage() {
           <option value="latest">{'최신순'}</option>
           <option value="oldest">{'오래된순'}</option>
         </select>
-        {!isPilotMode && (
+        {!isPilotMode && !audioDownloadsPaused() && (
           <div className={styles.bulkActions}>
             <button
               type="button"
@@ -594,7 +595,7 @@ export default function DownloadHistoryPage() {
             <table className={styles.table}>
               <thead>
                 <tr>
-                  {!isPilotMode && (
+                  {!isPilotMode && !audioDownloadsPaused() && (
                     <th className={styles.thCheck}>
                       <input
                         type="checkbox"
@@ -609,7 +610,7 @@ export default function DownloadHistoryPage() {
                   <th className={`${styles.thRight} ${styles.thBpm}`}>BPM</th>
                   <th className={`${styles.thCenter} ${styles.thKey}`}>Key</th>
                   <th className={`${styles.thRight} ${styles.thDate}`}>{'다운로드 시각'}</th>
-                  <th className={styles.thActs}>{'관리'}</th>
+                  {!audioDownloadsPaused() && <th className={styles.thActs}>{'관리'}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -622,7 +623,7 @@ export default function DownloadHistoryPage() {
                   );
                   return (
                     <tr key={item.downloadId} className={styles.row}>
-                      {!isPilotMode && (
+                      {!isPilotMode && !audioDownloadsPaused() && (
                         <td className={styles.cellCheck}>
                           <input
                             type="checkbox"
@@ -671,18 +672,20 @@ export default function DownloadHistoryPage() {
                       <td className={styles.cellBpm}>{item.bpm ?? '-'}</td>
                       <td className={styles.cellKey}>{item.tonality ?? '-'}</td>
                       <td className={styles.cellDate}>{formatDateTime(item.downloadedAt)}</td>
-                      <td className={styles.cellActs}>
-                        <button
-                          type="button"
-                          className={styles.dlBtn}
-                          aria-label={`${item.title} 재다운로드`}
-                          onClick={() => handleDownloadOne(item)}
-                          disabled={currentDownloading === item.trackId || bulkBusy}
-                          title="다시 다운로드 (카운트 차감 없음)"
-                        >
-                          {currentDownloading === item.trackId ? '...' : '\u2B07'}
-                        </button>
-                      </td>
+                      {!audioDownloadsPaused() && (
+                        <td className={styles.cellActs}>
+                          <button
+                            type="button"
+                            className={styles.dlBtn}
+                            aria-label={`${item.title} 재다운로드`}
+                            onClick={() => handleDownloadOne(item)}
+                            disabled={currentDownloading === item.trackId || bulkBusy}
+                            title="다시 다운로드 (카운트 차감 없음)"
+                          >
+                            {currentDownloading === item.trackId ? '...' : '\u2B07'}
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

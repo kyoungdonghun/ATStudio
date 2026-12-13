@@ -1,3 +1,4 @@
+import { audioDownloadsPaused } from '@/config/appMode';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
@@ -381,19 +382,23 @@ export default function PlaylistDetailPage() {
                       >
                         +
                       </button>
-                      <button
-                        className={styles.dlBtn}
-                        onClick={() => handleDownload(track)}
-                        disabled={
-                          readKey !== null && pendingDownloadKeys.has(`${readKey}:${track.trackId}`)
-                        }
-                        aria-busy={
-                          readKey !== null && pendingDownloadKeys.has(`${readKey}:${track.trackId}`)
-                        }
-                        title="다운로드"
-                      >
-                        {'\u2193'}
-                      </button>
+                      {!audioDownloadsPaused() && (
+                        <button
+                          className={styles.dlBtn}
+                          onClick={() => handleDownload(track)}
+                          disabled={
+                            readKey !== null &&
+                            pendingDownloadKeys.has(`${readKey}:${track.trackId}`)
+                          }
+                          aria-busy={
+                            readKey !== null &&
+                            pendingDownloadKeys.has(`${readKey}:${track.trackId}`)
+                          }
+                          title="다운로드"
+                        >
+                          {'\u2193'}
+                        </button>
+                      )}
                     </span>
                     <button
                       className={styles.removeBtn}

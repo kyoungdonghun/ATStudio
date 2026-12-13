@@ -4,7 +4,7 @@ import Header from '@/layouts/Header';
 import PlayerBar from '@/layouts/PlayerBar';
 import ToastContainer from '@/components/ui/ToastContainer';
 import TrialPolicyLinks from '@/components/TrialPolicyLinks';
-import { B2_USAGE_NOTICE, isB2TestMode } from '@/config/appMode';
+import { audioDownloadsPaused, B2_USAGE_NOTICE, isB2TestMode } from '@/config/appMode';
 import { usePlayerStore } from '@/store/playerStore';
 import styles from './MainLayout.module.css';
 
@@ -110,7 +110,10 @@ export default function MainLayout() {
       <main className={trial ? styles.trialMain : styles.main}>
         {trial && (
           <p className={styles.trialNotice}>
-            <strong>가오픈</strong> 실제 청구 없이 구독과 라이선스 발급을 체험할 수 있습니다.
+            <strong>가오픈</strong>{' '}
+            {audioDownloadsPaused()
+              ? '실제 청구 없이 구독을 체험할 수 있습니다. 음원 다운로드와 신규 라이선스 발급은 일시 중단됩니다.'
+              : '실제 청구 없이 구독과 라이선스 발급을 체험할 수 있습니다.'}
             <br />
             {B2_USAGE_NOTICE}
           </p>

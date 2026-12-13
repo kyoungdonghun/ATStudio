@@ -286,6 +286,18 @@ describe('PlayerBar playback feedback', () => {
     });
   });
 
+  it('hides desktop and mobile downloads for a B2 admin', ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    mocks.authState.authenticated = true;
+    mocks.authState.role = 'ADMIN';
+    const { container } = renderPlayerBar();
+    fireEvent.click(getMobileExpander(container));
+    expect(screen.queryAllByTitle('음원 다운로드')).toHaveLength(0);
+  });
+
   it('allows an invited listener to like and save from desktop and expanded mobile', async () => {
     mocks.pilot = true;
     mocks.authState.authenticated = true;

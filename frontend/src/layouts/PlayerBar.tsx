@@ -1,4 +1,4 @@
-import { isListeningMode } from '@/config/appMode';
+import { audioDownloadsPaused, isListeningMode } from '@/config/appMode';
 import { isPilotMode } from '@/config/pilotMode';
 import {
   useState,
@@ -945,16 +945,17 @@ function PlayerBarSession() {
               {'재생목록'}
             </button>
           )}
-          {(role === 'ADMIN' || (isAuthenticated && hasSubscription)) && (
-            <button
-              className={styles.downloadBtn}
-              onClick={handleDownload}
-              disabled={downloading}
-              title="음원 다운로드"
-            >
-              {downloading ? '...' : '다운로드'}
-            </button>
-          )}
+          {!audioDownloadsPaused() &&
+            (role === 'ADMIN' || (isAuthenticated && hasSubscription)) && (
+              <button
+                className={styles.downloadBtn}
+                onClick={handleDownload}
+                disabled={downloading}
+                title="음원 다운로드"
+              >
+                {downloading ? '...' : '다운로드'}
+              </button>
+            )}
           {renderSubscriptionAction('/login')}
         </div>
       </div>
@@ -1190,16 +1191,17 @@ function PlayerBarSession() {
                   {'재생목록'}
                 </button>
               )}
-              {(role === 'ADMIN' || (isAuthenticated && hasSubscription)) && (
-                <button
-                  className={styles.downloadBtn}
-                  onClick={handleDownload}
-                  disabled={downloading}
-                  title="음원 다운로드"
-                >
-                  {downloading ? '...' : '\u2193 다운로드'}
-                </button>
-              )}
+              {!audioDownloadsPaused() &&
+                (role === 'ADMIN' || (isAuthenticated && hasSubscription)) && (
+                  <button
+                    className={styles.downloadBtn}
+                    onClick={handleDownload}
+                    disabled={downloading}
+                    title="음원 다운로드"
+                  >
+                    {downloading ? '...' : '\u2193 다운로드'}
+                  </button>
+                )}
               {renderSubscriptionAction('/login')}
             </div>
           </div>

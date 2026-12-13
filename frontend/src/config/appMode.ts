@@ -6,6 +6,11 @@ export function isB2TestMode(): boolean {
   return import.meta.env.VITE_APP_MODE === 'b2-test';
 }
 
+// Keep the B2 UI in sync with the temporary proxy block on audio downloads.
+export function audioDownloadsPaused(): boolean {
+  return isB2TestMode();
+}
+
 export const PILOT_GRANT_NOTICE =
   '지인 시험 이용권은 자동 갱신되지 않습니다. 만료 후 새 구독을 신청할 수 있습니다.';
 

@@ -1,5 +1,10 @@
 import { isPilotMode } from '@/config/pilotMode';
-import { B2_LICENSE_NOTICE, isB2TestMode, isListeningMode } from '@/config/appMode';
+import {
+  audioDownloadsPaused,
+  B2_LICENSE_NOTICE,
+  isB2TestMode,
+  isListeningMode,
+} from '@/config/appMode';
 /** Screen B-1: Track detail */
 import { useEffect, useRef, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
@@ -224,7 +229,7 @@ export default function TrackDetailPage() {
               {currentTrack?.id === track.id && isPlayerPlaying ? '\u23F8' : '\u25B6'}&nbsp;&nbsp;
               {currentTrack?.id === track.id && isPlayerPlaying ? '일시정지' : '재생'}
             </button>
-            {isAuthenticated && (
+            {!audioDownloadsPaused() && isAuthenticated && (
               <button
                 className={styles.btnBuy}
                 onClick={handleDownload}

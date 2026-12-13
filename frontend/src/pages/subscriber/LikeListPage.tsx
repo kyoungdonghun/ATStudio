@@ -1,3 +1,4 @@
+import { audioDownloadsPaused } from '@/config/appMode';
 /** Screen D-1: Liked tracks + albums (tabbed) */
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -349,21 +350,23 @@ export default function LikeListPage() {
                           >
                             +
                           </button>
-                          <button
-                            className={styles.dlBtn}
-                            onClick={() => handleDownload(item)}
-                            disabled={
-                              readKey !== null &&
-                              pendingDownloadKeys.has(`${readKey}:${item.trackId}`)
-                            }
-                            aria-busy={
-                              readKey !== null &&
-                              pendingDownloadKeys.has(`${readKey}:${item.trackId}`)
-                            }
-                            title="다운로드"
-                          >
-                            {'\u2193'}
-                          </button>
+                          {!audioDownloadsPaused() && (
+                            <button
+                              className={styles.dlBtn}
+                              onClick={() => handleDownload(item)}
+                              disabled={
+                                readKey !== null &&
+                                pendingDownloadKeys.has(`${readKey}:${item.trackId}`)
+                              }
+                              aria-busy={
+                                readKey !== null &&
+                                pendingDownloadKeys.has(`${readKey}:${item.trackId}`)
+                              }
+                              title="다운로드"
+                            >
+                              {'\u2193'}
+                            </button>
+                          )}
                         </span>
                         <button
                           className={styles.unlikeBtn}

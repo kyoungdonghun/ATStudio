@@ -1,4 +1,4 @@
-import { isListeningMode } from '@/config/appMode';
+import { audioDownloadsPaused, isListeningMode } from '@/config/appMode';
 import { Link } from 'react-router-dom';
 import type { TrackListItem } from '@/types';
 import { toUploadUrl } from '@/api/client';
@@ -159,16 +159,18 @@ export default function TrackRow({
               >
                 +
               </button>
-              <button
-                className={styles.actBtn}
-                onClick={() => onDownload?.(track)}
-                disabled={downloadPending}
-                aria-busy={downloadPending}
-                aria-label={track.title + ' 다운로드'}
-                title="Download"
-              >
-                &#8595;
-              </button>
+              {!audioDownloadsPaused() && (
+                <button
+                  className={styles.actBtn}
+                  onClick={() => onDownload?.(track)}
+                  disabled={downloadPending}
+                  aria-busy={downloadPending}
+                  aria-label={track.title + ' 다운로드'}
+                  title="Download"
+                >
+                  &#8595;
+                </button>
+              )}
             </>
           ) : (
             !isListeningMode && (
@@ -183,13 +185,15 @@ export default function TrackRow({
                 >
                   +
                 </button>
-                <button
-                  className={styles.actBtn}
-                  onClick={() => onGuestAction?.()}
-                  title="Download"
-                >
-                  &#8595;
-                </button>
+                {!audioDownloadsPaused() && (
+                  <button
+                    className={styles.actBtn}
+                    onClick={() => onGuestAction?.()}
+                    title="Download"
+                  >
+                    &#8595;
+                  </button>
+                )}
               </>
             )
           )}

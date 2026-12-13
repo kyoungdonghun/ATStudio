@@ -80,6 +80,7 @@ describe('LicenseListPage load ownership', () => {
     render(<LicenseListPage />);
     fireEvent.click(await screen.findByRole('button', { name: '상세' }));
     expect(screen.getByText('내 시험용 라이선스')).toBeInTheDocument();
+    expect(screen.queryAllByRole('button', { name: /다운로드/ })).toHaveLength(0);
     expect(screen.getByRole('dialog')).toHaveTextContent(
       '정식 판매용 라이선스로 전환되지 않습니다.',
     );
