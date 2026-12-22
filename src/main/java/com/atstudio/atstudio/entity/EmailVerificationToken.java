@@ -46,4 +46,8 @@ public class EmailVerificationToken {
     public void markUsed() {
         this.used = true;
     }
+
+    public void recordResendAttempt(LocalDateTime attemptedAt) {
+        this.updatedAt = attemptedAt;
+    }
 }

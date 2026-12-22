@@ -22,6 +22,7 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
@@ -60,10 +61,14 @@ public class EmailService {
     @Transactional
     public void sendVerificationEmail(User user) {
         passwordLoginPolicy.ensureEnabled();
+        issueVerification(user, null);
+    }
+
+    private void issueVerification(User user, EmailVerificationToken b2Predecessor) {
         if (B2TestRelease.packaged() && !trial.accountAction(user)) return;
 
-        // 기존 토큰 삭제 (재발송 대응)
-        emailTokenRepository.deleteAllByUser(user);
+        // 가오픈 재요청은 중계기 응답을 확인할 때까지 이전 링크를 유지한다.
+        if (b2Predecessor == null) emailTokenRepository.deleteAllByUser(user);
 
         String token = UUID.randomUUID().toString();
         EmailVerificationToken verificationToken = EmailVerificationToken.builder()
@@ -77,7 +82,15 @@ public class EmailService {
         String subject = "[AT.M] 이메일 인증을 완료해주세요";
         String body = buildVerificationEmailBody(user.getNickname(), verifyUrl);
 
-        sendEmail(user.getEmail(), subject, body);
+        boolean accepted = sendEmail(user.getEmail(), subject, body);
+        if (b2Predecessor != null) {
+            if (accepted) {
+                emailTokenRepository.deleteAllByUserAndIdNot(user, verificationToken.getId());
+            } else {
+                emailTokenRepository.delete(verificationToken);
+                b2Predecessor.recordResendAttempt(verificationToken.getCreatedAt());
+            }
+        }
     }
 
     @Transactional
@@ -85,10 +98,12 @@ public class EmailService {
         passwordLoginPolicy.ensureEnabled();
         userRepository.findUnverifiedByEmailForUpdate(email).ifPresent(user -> {
             // 계정 단위 재요청 제한으로 여러 장치에서 연달아 링크가 교체되는 일을 막는다.
-            boolean recentlySent = emailTokenRepository.findFirstByUserOrderByCreatedAtDesc(user)
-                    .filter(previous -> previous.getCreatedAt().isAfter(LocalDateTime.now().minusMinutes(1)))
-                    .isPresent();
-            if (!recentlySent) sendVerificationEmail(user);
+            var previous = emailTokenRepository.findFirstByUserOrderByCreatedAtDesc(user);
+            var cutoff = LocalDateTime.now().minusMinutes(1);
+            boolean b2 = B2TestRelease.packaged();
+            if (previous.filter(t -> t.getCreatedAt().isAfter(cutoff)
+                    || (b2 && t.getUpdatedAt().isAfter(cutoff))).isPresent()) return;
+            issueVerification(user, b2 ? previous.orElse(null) : null);
         });
     }
 
@@ -140,7 +155,11 @@ public class EmailService {
             String subject = "[AT.M] 비밀번호 재설정 안내";
             String body = buildResetEmailBody(user.getNickname(), resetUrl);
 
-            sendEmail(user.getEmail(), subject, body);
+            if (!sendEmail(user.getEmail(), subject, body)
+                    && B2TestRelease.packaged()) {
+                // Keep the previous link and discard the unconfirmed one without revealing account existence.
+                TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            }
         });
     }
 
@@ -202,14 +221,14 @@ public class EmailService {
 
     // ── 이메일 발송 ──────────────────────────────────────────────
 
-    private void sendEmail(String to, String subject, String htmlBody) {
+    private boolean sendEmail(String to, String subject, String htmlBody) {
         String deliveryId = UUID.randomUUID().toString();
 
         try {
             if (!B2TestRelease.packaged() && ncpMailTransport.isEnabled()) {
                 ncpMailTransport.submit(fromAddress, to, subject, htmlBody);
                 log.info("Email submission accepted. deliveryId={}, outcome=ACCEPTED", deliveryId);
-                return;
+                return true;
             }
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
@@ -224,11 +243,13 @@ public class EmailService {
                 mailSender.send(message);
             }
             log.info("Email delivery completed. deliveryId={}, outcome=SUCCESS", deliveryId);
+            return true;
         } catch (Exception e) {
             log.warn(
                     "Email delivery failed. deliveryId={}, outcome=FAILURE, exceptionClass={}",
                     deliveryId,
                     e.getClass().getName());
+            return false;
         }
     }
 

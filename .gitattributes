@@ -35,3 +35,10 @@ scripts/deployment/backup/online_capture.py -text !eol whitespace=cr-at-eol
 scripts/validation/verify_b2_wi020.py -text !eol whitespace=cr-at-eol
 scripts/validation/vps-selling-web/operator.py -text !eol whitespace=cr-at-eol
 src/main/resources/schema.sql -text !eol whitespace=cr-at-eol
+
+# Preserve WI018 offline kit input hashes.
+scripts/nhn_mail/package_runner.py -text !eol whitespace=cr-at-eol
+scripts/nhn_mail/pc_candidate.py -text !eol whitespace=cr-at-eol
+scripts/nhn_mail/test_vps.py -text !eol whitespace=cr-at-eol
+scripts/nhn_mail/vps.py -text !eol whitespace=cr-at-eol
+scripts/nhn_mail/vps_smtp.py -text !eol whitespace=cr-at-eol

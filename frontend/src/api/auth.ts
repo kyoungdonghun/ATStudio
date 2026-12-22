@@ -1,3 +1,4 @@
+import { isB2TestMode } from '@/config/appMode';
 import client from '@/api/client';
 import type { ApiResponse, UserJob, UserRole, UserType } from '@/types';
 import { normalizeNickname } from '@/utils/validation';
@@ -108,8 +109,19 @@ export async function login(req: LoginRequest): Promise<LoginResponse> {
   return data.data;
 }
 
+function postWithMail<T = void>(
+  path: '/users' | '/auth/resend-verification' | '/auth/forgot-password',
+  body: object,
+) {
+  // 가오픈은 SMTP 응답을 기다린다. 자동 재호출로 발급된 링크가 교체되지 않도록 한다.
+  if (isB2TestMode()) {
+    return client.post<T>(path, body, { timeout: 75_000, skipAuthReplay: true });
+  }
+  return client.post<T>(path, body);
+}
+
 export async function register(request: RegisterRequest): Promise<RegisterResponse> {
-  const res = await client.post<ApiResponse<RegisterResponse>>('/users', {
+  const res = await postWithMail<ApiResponse<RegisterResponse>>('/users', {
     ...request,
     nickname: normalizeNickname(request.nickname),
   });
@@ -189,7 +201,7 @@ export async function checkPhoneAvailability(phone: string): Promise<CheckAvaila
 
 /** POST /api/auth/forgot-password */
 export async function requestPasswordReset(req: PasswordResetRequest): Promise<void> {
-  await client.post('/auth/forgot-password', req);
+  await postWithMail('/auth/forgot-password', req);
 }
 
 /** POST /api/auth/reset-password */
@@ -208,7 +220,7 @@ export async function logoutSession(): Promise<LogoutSessionOutcome> {
 }
 
 export async function resendVerification(email: string): Promise<void> {
-  await client.post('/auth/resend-verification', { email });
+  await postWithMail('/auth/resend-verification', { email });
 }
 
 /** GET /api/auth/verify-email?token=... */

@@ -1,6 +1,7 @@
 package com.atstudio.atstudio.controller;
 
 import com.atstudio.atstudio.common.dto.ResponseDTO;
+import com.atstudio.atstudio.config.B2TestRelease;
 import com.atstudio.atstudio.dto.auth.*;
 import com.atstudio.atstudio.entity.enums.SocialProvider;
 import com.atstudio.atstudio.security.CustomUserDetails;
@@ -74,7 +75,9 @@ public class AuthController {
             @Valid @RequestBody ForgotPasswordRequest request) {
         emailService.sendPasswordResetEmail(request.getEmail());
         return ResponseEntity.ok(ResponseDTO.<Void>builder()
-                .message("비밀번호 재설정 이메일이 발송되었습니다.")
+                .message(B2TestRelease.packaged()
+                        ? "비밀번호 재설정 요청을 접수했습니다."
+                        : "비밀번호 재설정 이메일이 발송되었습니다.")
                 .build());
     }
 
