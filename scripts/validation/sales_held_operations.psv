@@ -1,0 +1,38 @@
+role|operation|controller|control|screen|behaviorSuite|caseTitleContains
+U|DELETE /api/payments/billing-agreements/me|PaymentController|GET /api/payments/billing-agreements/me|-|BillingAgreementApplicationServiceTest|cancel deletes provider billing key
+M|PUT /api/user-subscriptions/me|UserSubscriptionController|GET /api/user-subscriptions/me|/subscriptions/manage|UserSubscriptionServiceTest|success - SCHEDULED_CHANGE stores pending change
+A|POST /api/admin/subscriptions/{planId}/price-changes|SubscriptionPricingController|GET /api/subscriptions/admin|/admin/subscriptions|RecurringRenewalCommandIntegrationTest|announcedPriceRequiresEachOwnersChoice
+A|POST /api/admin/payments/refunds|AdminPaymentController|GET /api/admin/payments/refunds|/admin/payments|AdminPaymentRefundServiceTest|createRefund blocks cumulative
+A|POST /api/admin/payments/refunds/{refundId}/approve|AdminPaymentController|GET /api/admin/payments/refunds/{refundId}|/admin/payments|SalesHeldTransitionsTest|refundApprovalRechecksTheAdministrator
+A|POST /api/admin/payments/refunds/{refundId}/execute|AdminPaymentController|GET /api/admin/payments/refunds/{refundId}|/admin/payments|PaymentRefundResilienceIntegrationTest|provider exception commits pending refund
+A|POST /api/admin/payments/entitlement-corrections|AdminPaymentController|GET /api/admin/payments/entitlement-corrections|/admin/payments|AdminPaymentEntitlementCorrectionServiceTest|createCorrection stores before and target states
+A|POST /api/admin/payments/entitlement-corrections/{correctionId}/approve|AdminPaymentController|GET /api/admin/payments/entitlement-corrections/{correctionId}|/admin/payments|AdminPaymentEntitlementCorrectionServiceTest|approveCorrection records the approving administrator
+A|POST /api/admin/payments/entitlement-corrections/{correctionId}/execute|AdminPaymentController|GET /api/admin/payments/entitlement-corrections/{correctionId}|/admin/payments|AdminPaymentEntitlementCorrectionServiceTest|executeCorrection returns an already succeeded
+A|POST /api/admin/user-subscription-corrections|AdminUserSubscriptionCorrectionController|GET /api/admin/user-subscription-corrections|/admin/user-subscriptions|AdminSubscriptionCorrectionServiceTest|request rejects a second non-terminal correction
+A|POST /api/admin/user-subscription-corrections/{correctionId}/approve|AdminUserSubscriptionCorrectionController|GET /api/admin/user-subscription-corrections/{correctionId}|/admin/user-subscriptions|AdminSubscriptionCorrectionServiceTest|approve rechecks the write-locked actor
+A|POST /api/admin/user-subscription-corrections/{correctionId}/execute|AdminUserSubscriptionCorrectionController|GET /api/admin/user-subscription-corrections/{correctionId}|/admin/user-subscriptions|AdminSubscriptionCorrectionServiceTest|execute rechecks the write-locked actor
+A|POST /api/admin/payments/settlements/import|AdminPaymentController|GET /api/admin/payments/settlement-import-attempts|/admin/payments|AdminPaymentSettlementServiceTest|importSettlements skips duplicate
+A|POST /api/admin/payments/settlements/reconcile|AdminPaymentController|GET /api/admin/payments/settlements|/admin/payments|AdminPaymentSettlementServiceTest|reconcileMissingProviderSettlements creates evidence
+A|PUT /api/admin/payments/settlements/{settlementId}/ignore|AdminPaymentController|GET /api/admin/payments/settlements|/admin/payments|AdminPaymentSettlementServiceTest|ignoreSettlement stores and audits
+A|PUT /api/admin/payments/reconciliation-incidents/{incidentId}/status|AdminPaymentController|GET /api/admin/payments/reconciliation-incidents|/admin/payments|AdminPaymentIncidentServiceTest|updateIncidentStatus records admin audit
+P|POST /api/auth/resend-verification|AuthController|GET /api/auth/verify-email|/email-verify|SalesHeldTransitionsTest|resendSkipsUnknownAndRecentRequests
+P|POST /api/auth/forgot-password|AuthController|GET /api/utils/check-email|/login|PasswordResetConsumptionIntegrationTest|salesForgotPasswordReturnsTheSameResponse
+P|POST /api/auth/reset-password|AuthController|GET /api/utils/check-email|/password-reset|PasswordResetConsumptionIntegrationTest|twoIndependentTransactionsCanConsume
+P|POST /api/auth/social/{provider}|AuthController|GET /api/utils/check-email|/social-login/:provider|AuthServiceTest|socialLogin() stores a hashed
+U|PUT /api/users/me/marketing|CampaignController|GET /api/users/me/marketing|/marketing/preferences|MailCampaignIntegrationTest|marketingUsesCurrentVersionRecentConsent
+P|POST /api/marketing/unsubscribe|CampaignController|GET /api/utils/check-email|/marketing/unsubscribe|MailCampaignIntegrationTest|anonymousLinkOnlyWithdrawsItsOwner
+A|POST /api/admin/mail-campaigns|CampaignController|GET /api/admin/mail-campaigns|/admin/mail-campaigns|MailCampaignIntegrationTest|scheduledSendFixesCohortOnce
+A|POST /api/admin/mail-campaigns/{id}/publish|CampaignController|GET /api/admin/mail-campaigns/{id}|/admin/mail-campaigns|MailCampaignIntegrationTest|adverseAdvanceIndividualPolicyNoticeProtected
+M|PUT /api/users/me/password|UserController|GET /api/users/me|/profile|UserServiceTest|updatePassword() 성공
+M|PUT /api/users/me/complete-profile|UserController|GET /api/users/me|/complete-profile|UserServiceTest|completeProfile() 성공
+A|PUT /api/users/{userId}|UserController|GET /api/users/{userId}|/admin/users|UserServiceTest|updateUserByAdmin rejects a blank reason
+A|PUT /api/admin/settings/{key}|AdminSettingController|GET /api/settings/{key}|/admin/settings|SiteSettingServiceTest|setValue updates an existing
+B|POST /api/company-certifications|CompanyCertificationController|GET /api/company-certifications/me|/company-certification/apply|CompanyCertificationServiceTest|BUSINESS 회원 정상 신청
+B|POST /api/company-certifications/me/documents|CompanyCertificationController|GET /api/company-certifications/me|/company-certification/status|CompanyCertificationServiceTest|보완 서류 재제출
+A|PUT /api/company-certifications/{certificationId}|CompanyCertificationController|GET /api/company-certifications/{certificationId}|/admin/company-certifications|CompanyCertificationServiceTest|APPROVED: certificationCode
+A|POST /api/tracks|TrackController|GET /api/tracks/admin|/admin/tracks/upload|TrackServiceTest|createTrack() 성공 - audioFile
+A|POST /api/tracks/admin/{trackId}/audio-processing/retry|TrackController|GET /api/tracks/admin/{trackId}/audio-processing|/admin/track-manage|TrackAudioPipelineIntegrationTest|missingEncoderFailsClosedAndRetryIsGenerationFenced
+A|DELETE /api/tracks/{trackId}|TrackController|GET /api/tracks/admin/{trackId}|/admin/track-manage|TrackServiceTest|deleteTrack() 성공
+M|POST /api/whitelist-channels/{channelId}/request|WhitelistChannelController|GET /api/whitelist-channels|/whitelist-channels|WhitelistChannelServiceTest|success - revision requested channel
+A|PUT /api/admin/whitelist-channels/{channelId}/status|AdminWhitelistChannelController|GET /api/admin/whitelist-channels|/admin/whitelist-channels|AdminWhitelistChannelServiceTest|REMOVAL_REQUESTED transitions to terminal CANCELLED
+A|POST /api/admin/whitelist-channels/export|AdminWhitelistChannelController|GET /api/admin/whitelist-channels/exports/recent|/admin/whitelist-channels|AdminWhitelistChannelServiceTest|ALL keyword export transitions
