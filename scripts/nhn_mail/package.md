@@ -1,16 +1,16 @@
-# Offline mail kits for WI-20261222-ATS-018
+# Offline mail kits for WI-20261223-ATS-045
 
 These are review archives. Their only entry point is package_runner.py with fixed synthetic inputs. No installer, scheduler, listener, live provisioning, DNS request, payment, legacy fallback or external exchange is part of the exercise.
 
-Use Windows with Python 3.14 and JDK 17 including javac on PATH. Supply the reviewed WI010 distribution described in [README](README.md). From the repository root run the following commands.
+Use Windows with Python 3.14 and a trusted JDK 17. The offline worker uses `JAVA_HOME` or, when unset, `C:\Program Files\Java\jdk-17`. See the [direct launcher requirements](README.md#windows-launcher). Supply the reviewed WI010 distribution described in [README](README.md). From the repository root run the following commands.
 
 ```powershell
 python -B -m unittest discover -s scripts/nhn_mail -p 'test_package*.py' -v
 python -ISB scripts/nhn_mail/package_kits.py
-Get-FileHash build/WI-20261222-ATS-018/*.zip
+Get-FileHash build/WI-20261223-ATS-045/*.zip
 ```
 
-Compare both archive hashes to the [WI018 record](../../deliverables/agent/WI-20261222-ATS-018-evidence-pack.md) before extracting each into a new private directory. Preserve the [WI015 archives](../../deliverables/agent/WI-20261222-ATS-015-evidence-pack.md) separately. The internal manifest is an inventory only. Keep the kits separate. Rebuilding refuses mismatching existing archives. Tests already exercise isolated extractions. To repeat the fixed simulation run `python -ISB scripts/nhn_mail/package_runner.py` from each verified extraction root. Never invoke another archived module directly. The old monitor and operator contain unrelated launcher functions and are included solely for the pinned observation and DPAPI functions. All journals here are disposable synthetic fixtures.
+Compare both archive hashes to the [WI045 record](../../deliverables/agent/WI-20261223-ATS-045-evidence-pack.md) before extracting each into a new private directory. Preserve the [WI018](../../deliverables/agent/WI-20261222-ATS-018-evidence-pack.md) and [WI015 archives](../../deliverables/agent/WI-20261222-ATS-015-evidence-pack.md) separately. The internal manifest is an inventory only. Keep the kits separate. Rebuilding refuses mismatching existing archives. Tests already exercise isolated extractions. To repeat the fixed simulation run `python -ISB scripts/nhn_mail/package_runner.py` from each verified extraction root. Never invoke another archived module directly. The old monitor and operator contain unrelated launcher functions and are included solely for the pinned observation and DPAPI functions. All journals here are disposable synthetic fixtures.
 
 - VPS binds two relay objects to in-memory authenticated SMTP streams. The B2 overlay value is 45000 milliseconds. The operator fixture asserts 50000. B2 owns the VPS backup event because the existing producer identifies port 19125 in the fingerprint. Port 19437 handles the synthetic probe and refuses a new backup claim. The WI017 adapter supplies the original backup producer with a 45-second memory client. Repeating the window returns RESERVED_HOLD. No socket opens. The duplicate member message receives a replay acknowledgement.
 - PC uses the original exclusive lock and Windows CurrentUser DPAPI in a temporary directory. The two historical simulated channel failures return UNKNOWN for backup. The Java fake exchange returns ACCEPTED for each alert. An AlertHold yields LOCAL_WARNING with the independent backup state. The loop continues and exits 2 after reporting warnings. A monitor fault outside alert handling remains a hard error.

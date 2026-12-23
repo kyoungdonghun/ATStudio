@@ -196,7 +196,7 @@ public class AdminWhitelistChannelService {
         }
         User admin = userRepository.findById(userDetails.getId())
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
-        LocalDateTime exportedAt = LocalDateTime.now();
+        LocalDateTime exportedAt = LocalDateTime.now().withNano(0); // Match DATETIME for byte-identical CSV re-downloads.
         String fileName = "whitelist-channels-" + FILE_TS.format(exportedAt) + ".csv";
         WhitelistExportBatch batch = whitelistExportBatchRepository.save(WhitelistExportBatch.builder()
                 .fileName(fileName)

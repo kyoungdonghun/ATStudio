@@ -22,6 +22,9 @@ commercial sales and Toss LIVE remain closed. The [December restrictions](regist
 supersede November B1 download acceptance. The [sales preview](../src/salesCandidate/java/com/atstudio/atstudio/config/SalesCandidate.java)
 runs separately. This page summarizes dated records without a new service check.
 
+Use the [operator handover and incident guide](../deploy/single-vps/runbooks/maintenance.md)
+for shift checks, escalation, uncertain orders and mail, and return decisions.
+
 ## Backup and recovery
 
 | Evidence owner and time on December 23 | What the evidence establishes |
@@ -51,11 +54,12 @@ Recheck usage and cost with the selected provider before any external TEST.
 
 The [original roadmap](../deliverables/user/REQ-20261220-ATS-031.md) governs the
 numbers below. Earlier local tasks ⑮–⑲ were parts of ⑭. The [December 23 Windows review](../deliverables/user/WI-20261223-ATS-032-summary.md)
-used synthetic data. **⑭–⑰ remain open.** The final two stages require separate decisions.
+and [follow-up review](../deliverables/user/WI-20261223-ATS-050-summary.md) used synthetic data.
+**⑭–⑰ remain open.** The final two stages require separate decisions.
 
 | Stage | Evidence and remaining work |
 | --- | --- |
-| ⑭ Sales functions | Both tested modes blocked 37 deferred operations. Full UI-to-database coverage remains open. The [19+ sales declaration](../deliverables/user/WI-20261223-ATS-006-summary.md) verifies neither age nor guardian consent. Keep minors out of sales signup and purchases pending client decisions on proof, consent, rights and channel duties. |
+| ⑭ Sales functions | Both sales test modes blocked all 37 deferred operations. In ordinary mode, [12 reached H2 through the UI](../deliverables/user/WI-20261223-ATS-048-summary.md). The remaining 25 lack that evidence. The [19+ sales declaration](../deliverables/user/WI-20261223-ATS-006-summary.md) verifies neither age nor guardian consent. Keep minors out of sales signup and purchases pending client decisions on proof, consent, rights and channel duties. |
 | ⑮ Integration | The [first external TEST](../deliverables/user/WI-20261223-ATS-018-summary.md) still requires a designated adult, verified build, sender, TEST merchant and zero extra cost. The proposed limit is one individual STANDARD monthly KRW 9,900 TEST order, one issuance, one approval and two messages to one inbox. Preserve uncertain outcomes without retry or cleanup. |
 | ⑯ Recovery and monitoring | The [later local rehearsal](../deliverables/agent/WI-20261223-ATS-030-evidence-pack.md) started a second MySQL-backed copy on the same PC. Separate-host recovery with real keys, seven real days of independent monitoring and human response, representative mixed load and rollback against agreed targets remain open. |
 | ⑰ Pilot closure and migration | [Rehearsals](../deploy/single-vps/runbooks/sales-readiness.md) used fixtures. Obtain client approval for notice, closure, refunds, retention and erasure. Reconcile external transactions, rights and files before transfer. |

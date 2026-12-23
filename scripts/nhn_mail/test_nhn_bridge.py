@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -22,6 +23,57 @@ ARGS = (22, ADMIN, TITLE, BODY, *IDS)
 
 
 class BridgeTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows JDK launcher")
+    def test_direct_jdk_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            wrapper = home / "javapath/java.exe"
+            wrapper.parent.mkdir()
+            wrapper.write_bytes(b"wrapper")
+            with patch("offline_bridge.shutil.which", return_value=str(wrapper)):
+                worker = offline_bridge(DIST, "PC")
+            self.assertNotEqual(worker.java, wrapper)
+            self.assertTrue((worker.java.parent / "server/jvm.dll").is_file())
+            with self.assertRaises(ValueError):
+                dataclasses.replace(worker, java=wrapper)
+            with patch.dict(os.environ, {"JAVA_HOME": str(home)}), self.assertRaises(ValueError):
+                offline_bridge(DIST, "PC")
+            # Reject a copy of a wrapper even when stored under a JDK-shaped directory.
+            java = home / "bin/java.exe"
+            (home / "bin/server").mkdir(parents=True)
+            (home / "bin/server/jvm.dll").touch()
+            (home / "bin/jli.dll").touch()
+            (home / "release").write_text('JAVA_VERSION="17.0.12"\n')
+            java.write_bytes(b"wrapper")
+            with self.assertRaises(ValueError):
+                dataclasses.replace(worker, java=java)
+            shutil.copyfile(worker.java, java)
+            (home / "release").write_text('JAVA_VERSION="21.0.1"\n')
+            with self.assertRaises(ValueError):
+                dataclasses.replace(worker, java=java)
+            (home / "release").write_text('JAVA_VERSION="17.0.99"\n')
+            self.assertEqual(dataclasses.replace(worker, java=java).java, java)
+            (home / "bin/javac.exe").write_bytes(b"wrapper")
+            with patch.dict(os.environ, {"JAVA_HOME": str(home)}), self.assertRaises(ValueError):
+                offline_bridge(DIST, "PC")
+
+    @unittest.skipUnless(os.name == "nt", "Windows JDK launcher")
+    def test_hung_java_is_bounded(self):
+        worker = offline_bridge(DIST, "PC")
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "Stall.java").write_text(
+                "class Stall { public static void main(String[] args) throws Exception {"
+                " java.nio.file.Files.createFile(java.nio.file.Path.of(\"started\"));"
+                " Thread.sleep(15000); } }")
+            subprocess.run([worker.java.with_name("javac.exe"), "-proc:none", "Stall.java"],
+                           env=bridge._environment(), cwd=tmp, timeout=12, check=True)
+            start = time.monotonic()
+            out = bridge._exchange([str(worker.java), "-cp", ".", "Stall"], tmp,
+                                   bridge._environment(), b"", start + 3)
+            self.assertLess(time.monotonic() - start, 8)
+            self.assertTrue(Path(tmp, "started").exists())
+            self.assertEqual(out, b"")
+
     def test_launcher_pins(self):
         original = bridge._exchange
 

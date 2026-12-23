@@ -11,6 +11,7 @@ import type { PricingOffer } from '@/api/pricingConsent';
 import PricingConsentPanel from '@/pages/subscriber/PricingConsentPanel';
 import SubscriptionManagePage from '@/pages/subscriber/SubscriptionManagePage';
 import { pricingStorefront } from '@/config/storefront';
+import { expectHeldOperations, pricingRoutes } from '@/test/heldOperations';
 
 vi.hoisted(() => {
   vi.stubEnv('MODE', 'sales-storefront');
@@ -138,6 +139,15 @@ afterEach(() => {
   client.defaults.adapter = original;
   useAuthStore.getState().clearSession();
   vi.restoreAllMocks();
+});
+it('stops all 37 held operations before pricing dispatch', async () => {
+  const originalRoutes = Reflect.get(globalThis, '__SALES_ROUTES__');
+  vi.stubGlobal('__SALES_ROUTES__', pricingRoutes());
+  try {
+    await expectHeldOperations('판매 통합 시험에서 중단된 작업입니다.');
+  } finally {
+    vi.stubGlobal('__SALES_ROUTES__', originalRoutes);
+  }
 });
 it('reloads each recorded choice without duplicate submission', async () => {
   render(<PricingConsentPanel member={sub} />);

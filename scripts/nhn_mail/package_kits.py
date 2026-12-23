@@ -9,12 +9,12 @@ from zipfile import ZipFile, ZipInfo
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DIST = ROOT / "build/WI-20261222-ATS-010/dist"
-OUTPUT = ROOT / "build/WI-20261222-ATS-018"
+OUTPUT = ROOT / "build/WI-20261223-ATS-045"
 MAIL = "scripts/nhn_mail/"
 COMMON = {
     MAIL + "package_runner.py": "0e805d47a13d7a9862a9fc11eaab1e61d19ac73043ba46e77298b40780ee4702",
-    MAIL + "nhn_bridge.py": "29929cc6cc675f33e671d32d280a966206d1e9699344eb1d3f80e3297a224bf1",
-    MAIL + "offline_bridge.py": "906e2e78131852f621ca87f8c66f1b45a6944a08f722e8f6d63532bfacc09bdd",
+    MAIL + "nhn_bridge.py": "28b31f61679b330cb5f5626eff5cdf7007de9456d8faf1b9abeeab13e4aa0ec0",
+    MAIL + "offline_bridge.py": "1eaec7fcc6da34918eb3c1c7b4e37bf048cc346ea50179abdd4f159fed58c5b1",
     MAIL + "test/OfflineBridge.java": "ac9e362631c6f75a26f177acee753b9a0ce788054be01fda0176a1f21d83ef37",
     MAIL + "vps_smtp.py": "2c84e13692f115211a6e4420abd84c50f0972e60a6a7e07d2b1c551b14eedaf4",
 }

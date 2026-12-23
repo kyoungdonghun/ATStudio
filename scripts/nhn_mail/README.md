@@ -17,6 +17,12 @@ The build checks SHA-256 for cached Jackson annotations 2.21 and core/databind 2
 
 OfflineBridge runs the actual pin checks and constructs the Java HTTP request without sending it. The fixture replaces the exchange with a synthetic response. The production entry point refuses synthetic credentials and .invalid recipients. Never send fixtures to an external endpoint.
 
+## Windows launcher
+
+Use a trusted, direct `<JDK 17>/bin/java.exe` for Bridge. The offline fixture takes an absolute JDK home from `JAVA_HOME`, defaulting to `C:\Program Files\Java\jdk-17` when unset. It also requires the matching `bin/javac.exe`. The launcher checks the JDK release, `bin/server/jvm.dll`, `bin/jli.dll` and the executables' Java Launcher Interface markers. A layout without these markers is unsupported. Verify the installation independently. These compatibility checks do not verify its provenance.
+
+An Oracle `javapath` wrapper left a separate JVM holding stdout after the 20-second worker budget expired. The [WI045 exercise](../../deliverables/agent/WI-20261223-ATS-045-evidence-pack.md) measured this failure and the direct launcher correction. A timeout consumes the claim. Reconcile the stored attempt before any further action.
+
 ## Private process contract
 
 One process consumes one flat UTF-8 JSON object up to 65,536 bytes followed by EOF. Duplicate keys, unknown fields, nested values, trailing objects and invalid UTF-8 are refused. Close stdin promptly. The launcher budgets 20 seconds including startup and pipe I/O and limits stdout to 2,048 bytes. It excludes JDK_JAVA_OPTIONS, JAVA_TOOL_OPTIONS and _JAVA_OPTIONS. It passes only the approved transport flags `-Djdk.httpclient.disableRetryConnect=true` and `-Djdk.httpclient.redirects.retrylimit=1`. The JDK 17 request builder checks both before dispatch. Prohibit HTTP logging, TLS debugging and unapproved JVM flags. Do not log inputs, pins, environment, raw provider outputs or URLs.
@@ -64,3 +70,5 @@ the release JAR and browser script matching the pins in `trial.py`, the
 separately built WI-20261222-ATS-010 distribution, an isolated Windows
 database fixture and available local ports. Keep provider access and external
 delivery disabled.
+
+For the nine isolated signup and payment mail scenarios, follow the [WI045 prerequisites and commands](../../deliverables/agent/WI-20261223-ATS-045-evidence-pack.md#environment-and-reproduction). `trial_faults.py` runs the PC fixture with an in-memory exchange only. Each case uses a new database and reservation. A healthy control cannot authorize a retry of an earlier case.

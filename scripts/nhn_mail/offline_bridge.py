@@ -5,11 +5,12 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from nhn_bridge import Bridge, _JVM, _environment, _pin
+from nhn_bridge import Bridge, _JVM, _check_launcher, _environment, _pin
 
 
 class _Offline(Bridge):
     def _command(self, work, cp):
+        _check_launcher(self.java, compiler=True)
         (work / "OfflineBridge.class").write_bytes(_compile(self.java, cp, work))
         return [str(self.java), *_JVM, "-cp", cp + os.pathsep + ".", "OfflineBridge"]
 
@@ -31,7 +32,12 @@ _compiled = None
 
 def offline_bridge(dist, route, admin=None, trial=None):
     app, secret = "synthetic_" + route, "offline_fixture_only"
-    java = Path(shutil.which("java")).absolute()
+    if os.name == "nt":
+        home = Path(os.environ.get("JAVA_HOME", "C:/Program Files/Java/jdk-17"))
+        java = home / "bin/java.exe"
+        _check_launcher(java, compiler=True)
+    else:
+        java = Path(shutil.which("java")).absolute()
     return _Offline(dist=Path(dist).resolve(), java=java, route=route,
                     app_key=app, secret_key=secret,
                     binding=_pin("\n".join(("v1", route, app, secret))),

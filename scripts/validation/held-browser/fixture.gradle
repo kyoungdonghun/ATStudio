@@ -1,0 +1,21 @@
+// Isolate the opt-in ordinary application test from release builds and reports.
+gradle.rootProject { root ->
+    root.afterEvaluate {
+        if (['salesRelease', 'salesCandidate', 'b2Test'].any { root.hasProperty(it) }) {
+            throw new GradleException('Use this fixture only with the ordinary test source set')
+        }
+        root.layout.buildDirectory.set(root.layout.projectDirectory.dir('build/wi044'))
+        root.sourceSets.test.java.srcDir('scripts/validation/held-browser')
+        root.tasks.named('test') {
+            filter {
+                if (!root.hasProperty('heldCsvOnly')) includeTestsMatching 'com.atstudio.atstudio.security.HeldBrowserTest'
+                includeTestsMatching 'com.atstudio.atstudio.service.AdminWhitelistChannelServiceTest'
+            }
+            outputs.upToDateWhen { false }
+            def pass = ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA',
+                        'LOCALAPPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'PLAYWRIGHT_MODULE']
+            setEnvironment(System.getenv().findAll { key, value -> pass.any { it.equalsIgnoreCase(key) } })
+            testLogging { showStandardStreams = true; exceptionFormat = 'full' }
+        }
+    }
+}

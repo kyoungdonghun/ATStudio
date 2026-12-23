@@ -36,6 +36,30 @@ def _environment():
     return {"SystemRoot": os.environ["SystemRoot"]} if os.name == "nt" else {}
 
 
+def _check_launcher(java, *, compiler=False):
+    """Reject Windows wrappers that leave a JVM holding the worker pipes after timeout."""
+    if os.name != "nt":
+        return
+    try:
+        folder = java.parent
+        release = folder.parent / "release"
+        if (not java.is_absolute() or java.name.lower() != "java.exe" or folder.name.lower() != "bin"
+                or not (folder / "server/jvm.dll").is_file() or not (folder / "jli.dll").is_file()
+                or not re.search(r'^JAVA_VERSION="17(?:[.+-][^"\n]+)?"$', release.read_text("utf-8"), re.M)):
+            raise ValueError("direct JDK 17 required")
+        # Standard Windows JDK 17 executables call the in-process Java Launcher Interface.
+        # This compatibility check does not authenticate an untrusted installation.
+        for exe in ([java, folder / "javac.exe"] if compiler else [java]):
+            if exe.is_symlink() or not exe.is_file():
+                raise ValueError("direct JDK launcher required")
+            with exe.open("rb") as stream:
+                image = stream.read(2_000_000)
+            if not image.startswith(b"MZ") or b"JLI_Launch\0" not in image or b"jli.dll\0" not in image.lower():
+                raise ValueError("direct JDK launcher required")
+    except OSError as error:
+        raise ValueError("direct JDK 17 unavailable") from error
+
+
 def _snapshot(dist, work):
     # Load only the exact bytes that were verified, even if dist is replaced.
     paths = []
@@ -146,6 +170,7 @@ class Bridge:
     trial_pin: str = ""
 
     def __post_init__(self):
+        _check_launcher(self.java)
         expected = _pin("\n".join(("v1", self.route, self.app_key, self.secret_key)))
         if (self.route not in _KINDS or not self.java.is_absolute() or not self.dist.is_absolute()
                 or not re.fullmatch("[A-Za-z0-9_-]{8,128}", self.app_key)
@@ -193,6 +218,7 @@ class Bridge:
                        NHN_TRIAL_SHA256=self.trial_pin)
             with tempfile.TemporaryDirectory() as folder:
                 work = Path(folder)
+                _check_launcher(self.java)
                 command = self._command(work, _snapshot(self.dist, work))
                 failure = {"status": "UNKNOWN"}
                 return _result(_exchange(command, work, env, raw, deadline), frame)

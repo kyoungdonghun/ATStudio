@@ -1,6 +1,6 @@
 # Windows PC mail candidate
 
-Local WI-20261222-ATS-009 adapters reviewed in WI-20261222-ATS-012. No installed entry point, timer, listener, automatic retry or credential loader. Run `python -B -m unittest -v test_pc_candidate` on Windows in this directory with the reviewed distribution in `build/WI-20261222-ATS-010/dist` and Java 17 on PATH. Tests use temporary Windows CurrentUser DPAPI files, synthetic enrollment, a simulated SQL result and the offline Java exchange.
+Local WI-20261222-ATS-009 adapters reviewed in WI-20261222-ATS-012. No installed entry point, timer, listener, automatic retry or credential loader. Run `python -B -m unittest -v test_pc_candidate` on Windows in this directory with the reviewed distribution in `build/WI-20261222-ATS-010/dist` and a [direct JDK 17 launcher](README.md#windows-launcher). Tests use temporary Windows CurrentUser DPAPI files, synthetic enrollment, a simulated SQL result and the offline Java exchange.
 
 ## Prerequisites for a future launcher
 

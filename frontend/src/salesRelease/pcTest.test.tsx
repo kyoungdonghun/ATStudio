@@ -8,6 +8,7 @@ import type { User } from '@/types';
 import { Checkout } from './PcPages';
 import { bootstrapPc, pcCheckout, pcContext, pcMarker, pcOrigin, pcRelease } from './pcTest';
 import { fixture } from './restrictedFixture';
+import { expectHeldOperations } from '@/test/heldOperations';
 
 vi.hoisted(() => {
   vi.stubEnv('MODE', 'sales-pc-test');
@@ -244,4 +245,8 @@ it('rejects a mixed response and refuses unapproved API paths', async () => {
   marker = pcMarker;
   await expect(client.post('/auth/refresh')).rejects.toThrow();
   expect(posts).not.toHaveBeenCalled();
+});
+
+it('stops all 37 held operations before PC dispatch', async () => {
+  await expectHeldOperations('현재 조회만 가능합니다.');
 });

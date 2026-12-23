@@ -1,0 +1,90 @@
+---
+version: 1.0
+last_updated: 2026-12-23
+project: ATS
+owner: cr
+category: evidence-pack
+status: stable
+related_wi: WI-20261223-ATS-049
+---
+
+# Evidence Pack · WI-20261223-ATS-049
+
+## Summary
+
+Independent review of [C · WI045](WI-20261223-ATS-045-evidence-pack.md) and [D · WI046](WI-20261223-ATS-046-evidence-pack.md) for [REQ006 F-CD](../user/REQ-20261223-ATS-006.md). The test now observes the application’s own denial, measures the delayed SMTP exchange from receipt of DATA and checks the order again after reconciliation. [Handoff](WI-20261223-ATS-049-handoff.md) · [Summary](../user/WI-20261223-ATS-049-summary.md)
+
+## Scope and DoD
+
+- [x] Check common launcher selection, timeout handling, kit reproducibility and historical pins.
+- [x] Challenge ambiguous SMTP outcomes, client response, durable evidence and repeat guards in isolated PC fixtures.
+- [x] Independently check the paced schedule, byte and request budgets, statistics, role mix, abort and restart claims.
+- [x] Record the failed timing assertion, correction, retests and remaining limits.
+
+## Reference documents
+
+[Handoff](WI-20261223-ATS-049-handoff.md) and `.claude/config/context-injection-rules.json` for cr [0, 1], local integration review. No React changes.
+
+| Tier | Injected pointers | Use |
+|---|---|---|
+| 0 | docs/standards/{core-principles,development-standards,documentation-standards,glossary}.md | Approved scope, evidence and ownership |
+| 1 | docs/policies/{security-policy,quality-gates}.md, docs/architecture/system-design.md | Isolation, gates and review |
+| 2 | docs/index.md#current-decision-entry, docs/current-operations.md, [REQ006](../user/REQ-20261223-ATS-006.md), [REQ031](../user/REQ-20261220-ATS-031.md), [WI032](../user/WI-20261223-ATS-032-summary.md), WI024–031 evidence, especially [WI028](WI-20261223-ATS-028-evidence-pack.md) | Dated release scope and earlier workload |
+| 2 | scripts/validation/sales_held_operations.psv, deploy/single-vps/runbooks/sales-readiness.md | Held paths and limits on recovery claims |
+
+## Commands and environment
+
+2026-12-23 KST · cr · Windows, Python 3.14, JDK 17, disposable MySQL 8.0, cached Node/Playwright and an isolated headless Chrome. Reviewed the shared checkout on main at `2a37d8d59adde65b9ab0099c6b94745ad971eb1c` with concurrent changes. Existing pinned binaries were used as built. Source parity and any remote runtime remain unverified.
+
+~~~powershell
+Get-FileHash build/WI-20261222-ATS-018/*.zip,build/WI-20261223-ATS-045/*.zip,build/WI-20261222-ATS-010/dist/nhn-mail.jar,build/sales-pc-java/libs/*-sales-release.jar,scripts/validation/sales_pc/browser.cjs
+Get-FileHash build/sales-journey18-java/libs/*.jar,scripts/validation/sales_sustained.py,scripts/validation/test_sales_sustained.py,scripts/validation/sales_load.py,scripts/validation/sales_read_restart.py
+foreach ($file in 'test_sales_load.py','test_sales_read_restart.py','test_sales_sustained.py') {
+    python -B -m unittest discover -s scripts/validation -p $file -q
+}
+Push-Location scripts/nhn_mail
+try { python -B -m unittest -q test_nhn_bridge test_package_kits test_package_reservations test_pc_candidate trial_test }
+finally { Pop-Location }
+python -B -m unittest discover -s scripts/nhn_mail -p test_trial_faults.py -v
+$env:PLAYWRIGHT_MODULE = Join-Path $env:LOCALAPPDATA 'npm-cache/_npx/e41f203b7505f1fb/node_modules/playwright-core'
+python -I -B -u scripts/nhn_mail/trial_faults.py signup-ack-timeout receipt-ack-timeout signup-stall
+(Get-NetTCPConnection -LocalPort 19125,19412,19413 -State Listen -ErrorAction SilentlyContinue | Measure-Object).Count
+~~~
+
+Use only fresh local fixtures, the WI045 host prerequisites and exclusive free loopback ports. The three integrated cases include real waiting. Never replay against any previous state. No operational jobs, external provider network, real mail or charges.
+
+## C · Independent findings and tests
+
+- The 78 selected mail tests passed in 24.845 s. They include the direct Windows launcher regression, 15-second Java stall with a 3-second deadline, both offline kit extractions and simulations, invalid worker refusal, trial reservation, lost replies and checkout ordering. [Bridge](../../scripts/nhn_mail/nhn_bridge.py#L39) checks the trusted JDK layout and launcher markers before provisioning and execution. This is a compatibility check only. It does not verify a publisher or impose a hard process-tree deadline.
+- Matched all four ZIP hashes, the PC release, WI010 worker and browser against WI045. Independently compared `package_kits.kit(host)` bytes to each WI045 archive in memory. Python `ZipFile` showed the same ordered names as WI018, no duplicates or CRC failures, 14 PC and 16 VPS manifest entries with correct SHA-256, and four unchanged JARs per kit. Only the manifest and two bridge files differed. VPS retained 45000 ms. No test fault injector entered either ZIP.
+- [Link check](../../scripts/nhn_mail/trial_faults.py#L122) previously accepted any 403, including an error generated by the [edge](../../scripts/validation/sales_pc/edge.py#L145). The test observes the existing edge connection without replacing its response. It requires a 200 capabilities preflight, exactly one upstream 403 with the PC marker and the downstream 403. The original relay already [matched the claimed order](../../scripts/validation/sales_pc/pc_mail.py#L64) before submission. The [new checks](../../scripts/nhn_mail/trial_faults.py#L227) additionally compare the accepted receipt with the committed order after the timeout and confirm the same order survives review. No identifier is printed.
+- The first WI049 signup delay run failed a new timing assertion and stopped before the other cases. That assertion measured 44 seconds from worker acceptance, although the [45-second SMTP read](../../src/salesRelease/java/com/atstudio/atstudio/config/SalesPcTest.java#L186) includes processing after DATA. No exact failed elapsed time was emitted. The fixture completed its delayed close. All three listeners were absent before a fresh run. The [corrected check](../../scripts/nhn_mail/trial_faults.py#L115) now starts at relay entry after DATA, keeps the existing 44–110 s journey bounds and also requires completion of the injected delay. [Two new tests](../../scripts/nhn_mail/test_trial_faults.py#L15) passed, including local-only 403, wrong marker, extra reply and timing counterexamples.
+
+The fresh three-case command exited 0 at 19:45 KST. The final listener count was zero. The following counts exclude the aborted first run and represent calls to the synthetic Java exchange only.
+
+| Case | Target worker | POST / manual GET | Relay / client journey (s) | DATA to client completion (s) |
+|---|---|---|---|---|
+| signup-ack-timeout | ACCEPTED | 1 / 0 | 1.27 / 45.79 | 45.10 |
+| receipt-ack-timeout | ACCEPTED | 2 / 0 | 1.25 / 51.17 | 45.62 |
+| signup-stall | UNKNOWN | 1 / 2 | 20.07 / 20.70 | n/a |
+
+The relay times end before the artificial 48-second delay. DATA to client completion includes worker processing and, for the receipt, browser checks through the refused replay. Both delayed connections ended with an expected peer close. The receipt case includes a successful signup POST. Its single synthetic KRW 9,900 order and payment remained DONE, the agreement and subscription ACTIVE and the application notice UNKNOWN. Both failed signups returned 503, leaving two fixture users with zero new consent, token, payment or notice records. The stalled worker had one simulated POST. Manual SST7 then SST2 lookups left the original UNKNOWN intact. Each case refused restart, repeat reservation and a duplicate message, with no additional submission. The test reopens protected records in another PcMail object. It does not restart the checkout app against the same DB.
+
+| WI049 test files | SHA-256 |
+|---|---|
+| trial_faults.py at handoff from WI045 | `a1002db27d51bad7557ec1c7ae440e5ad11cffb2099747a396e654b45a0bd778` |
+| trial_faults.py after WI049 | `4d3a502fcded74634dcedb42b95df70c20249308d375d177f80b40a1e37974b5` |
+| test_trial_faults.py | `120ffd04eeb268674d3cdeebb3cc965ec90d05c65f94da9bdb90bc1f186ebebb` |
+
+## D · Independent checks
+
+The four Python files and release JAR matched every WI046 hash. The load, launcher and sustained suites passed 9 + 10 + 7 cases. No runner change or new five-minute HTTP run was needed. The measurements remain owned by WI046.
+
+- Expanded [plan()](../../scripts/validation/sales_sustained.py#L25) twice with `Counter`. Each interval has 144 waves, sizes 4/6/8/6, last offset 154.22 seconds. Across both intervals 384 public JSON reads, 576 public range reads, 192 member profile reads, 192 expected member denials and 384 admin successes total 1,728. Each boot adds two logins and nine probes. A maximum of 1,750 × 65,537 = 114,689,750 response bytes with the extra sentinel stays below 110 MiB. This cap excludes headers and wire overhead.
+- Re-summed nine WI046 case byte groups to 3,477,216 per interval. Inclusive range sizes total 6,144,000 bytes over both intervals. The combined 6,954,432 paced bytes plus 2 × 37,220 probe and login bytes equal 7,028,872. Recomputed 5.597, 5.600 and 5.598 GET/s. Combined time uses unrounded intervals in the runner. Compared [report()](../../scripts/validation/sales_sustained.py#L65) on descending synthetic samples of 11, 96, 864, 1,728 and 1,750 items with integer nearest ranks `(n*p+99)//100` for 50/95/99/100. At n=96 p99 is the maximum. No historical per-request samples were retained to recalculate the observed percentiles.
+- Replayed [exercise()](../../scripts/validation/sales_sustained.py#L73) twice in memory with a virtual clock, mocked listener and resource checks, counting requests and real thread barriers. Matched all 288 waves at their expected offsets, 1,750 calls and two separate login maps. Injecting a worker error in the first four-way wave drained that wave after 11 probes and logins, with zero later waves.
+- [Restart](../../scripts/validation/sales_sustained.py#L125) drains requests, terminates the owned JVM, checks selected DB state, files, pin and listener before launching a new child. The WI046 25.489 s starts just before the first child context exits and includes intermediate checks, startup, both new logins and nine probes. The same synthetic DB stayed online. These two identities, short audio slices and paced requests do not establish saturation, continuity during failure, cross-host restore or production recovery targets.
+
+## Risks and rollback
+
+The synthetic exchange cannot establish provider delivery, real inbox state, production capacity or a live transaction. Preserve unknown outcomes for reconciliation. No deployment, enrollment, changes to the pilot, backup or schedule occurred. To withdraw this review’s code, revert only the WI049 test-harness sections in `scripts/nhn_mail/trial_faults.py` to the recorded WI045 version and remove `scripts/nhn_mail/test_trial_faults.py`. Keep both archive generations, JARs, ledgers and original evidence. [WI050](WI-20261223-ATS-050-handoff.md) owns the combined review.

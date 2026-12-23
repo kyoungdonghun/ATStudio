@@ -50,7 +50,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -522,9 +524,15 @@ class AdminWhitelistChannelServiceTest {
         channel.requestRegistration();
         AtomicReference<List<WhitelistExportItem>> savedItems = stubPendingExport(List.of(channel));
 
-        AdminWhitelistExportFile original = service.exportChannels(
-                actor(99L, UserRole.ADMIN),
-                new AdminWhitelistExportRequest(WhitelistChannelStatus.PENDING, null, null));
+        LocalDateTime issued = LocalDateTime.of(2026, 12, 23, 23, 59, 59, 987654321);
+        AdminWhitelistExportFile original;
+        try (var time = mockStatic(LocalDateTime.class, CALLS_REAL_METHODS)) {
+            time.when(LocalDateTime::now).thenReturn(issued);
+            original = service.exportChannels(
+                    actor(99L, UserRole.ADMIN),
+                    new AdminWhitelistExportRequest(WhitelistChannelStatus.PENDING, null, null));
+        }
+        assertThat(savedItems.get().get(0).getExportedAtSnapshot()).isEqualTo(issued.withNano(0));
 
         ArgumentCaptor<WhitelistExportBatch> batchCaptor = ArgumentCaptor.forClass(WhitelistExportBatch.class);
         verify(whitelistExportBatchRepository).save(batchCaptor.capture());
