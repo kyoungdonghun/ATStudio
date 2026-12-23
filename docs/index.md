@@ -1,11 +1,13 @@
 ---
-version: 3.145.0
+version: 3.151.0
 last_updated: 2026-12-23
 project: ATS
 owner: EO
 category: registry
 status: stable
 dependencies:
+  - path: current-operations.md
+    reason: Current operating limits and pending decisions
   - path: design/index.md
     reason: Current design and retained-runtime entry points
   - path: ../deliverables/agent/WI-20260909-ATS-028-evidence-pack.md
@@ -14,10 +16,253 @@ dependencies:
 
 # Documentation Index
 
-> Purpose: Provide overall documentation structure overview and "starting points"
-> **Single operational flow**: `MA + Subagents + Skills` (details: `docs/architecture/system-design.md`, `AGENTS.md`, `CLAUDE.md`)
-
 ## Current Decision Entry
+
+**[Current operations and release decisions](current-operations.md)** · December 23, 2026 KST
+
+Keep B2 within its pilot limits. Original downloads, commercial sales and Toss
+LIVE remain closed. The December 23 backup record establishes one reservation
+only. See [backup evidence](current-operations.md#backup-and-recovery),
+[mail transition](current-operations.md#mail-decision) and
+[sales stages ⑭–⑲](current-operations.md#sales-and-maintenance).
+
+| Task | Where to look |
+| --- | --- |
+| Check a decision | [Approved sales scope](../deliverables/user/REQ-20261220-ATS-031.md) · [Latest local review](../deliverables/user/WI-20261223-ATS-032-summary.md) · [Evidence reading order](#evidence-reading-order) · [History by date](#dated-decision-history) |
+| Recover a checkout | [Development recovery](../scripts/reconstruction/README.md) · [Dated source and historical references](registry/git-checkpoint-20261223.md) |
+| Find a guide | [By category](#document-overview-by-category) · [By role](#required-documents-mapping-by-role) · [Starting points](#starting-point-guides) |
+| Work with agents | [Codex](../AGENTS.md) · [Claude](../CLAUDE.md) · [MA and subagents](architecture/system-design.md) |
+
+### Evidence Reading Order
+
+1. Verify the actual branch, HEAD, working-tree changes and source/artifact identity;
+   a dated commit or process receipt is not a current deployment check.
+2. Follow the latest relevant REQ/WI closeout and dated addenda before using an
+   earlier failure, pending item or default setting to claim a feature is absent
+   or unverified. Use [dated checkpoints](#current-v1-baseline) to locate evidence.
+3. Identify effective configuration provenance and test environment. The tracked
+   [mail defaults](../src/main/resources/application.yml) (`localhost:1025`) do
+   not prove effective runtime settings. [WI012](../deliverables/agent/WI-20260908-ATS-012-evidence-pack.md#ma-execution-record-2026-09-08-kst)
+   records selected external mail keys mapped into backend child-process overrides;
+   preserve that provenance without reading/publishing private configuration bodies.
+4. Report verification date, environment, evidence owner and limits separately
+   from document edit date. Historical `deliverables/`, SR and audit records retain
+   their original dates; current entries link the superseding completion.
+5. For future sizing/cost work, separate measured values (date/environment/unit),
+   dated workload assumptions and unverified provider terms. Recheck target
+   traffic/overage/backup/pricing terms only in that later approved work; this WI
+   refreshes no forecast or price and makes no hosting or architecture decision.
+
+## Document Overview by Category
+
+Use the linked indexes for updated listings. The counts below describe the
+earlier inventory and exclude later additions.
+
+| Category | Document Count | Index File | Description |
+| ---------- | ------- | ------------------------------------------ | -------------------- |
+| Architecture | 1 | [Architecture Index](architecture/index.md) | High-level design/principles |
+| Design | 30 | [Design Index](design/index.md) | Meta + ATStudio domain design (API, DB, use cases, protocol references) |
+| Policies | 8 | [Policies Index](policies/index.md) | Operational policy documents |
+| Standards | 13 | [Standards Index](standards/index.md) | Standard documents and reference assets |
+| Templates | 18 | [Templates Index](templates/index.md) | Document/artifact templates |
+| Registry | 6 | [Registry Index](registry/index.md) | Asset/context/project registries and V1 artifact retention |
+| Audit | 6 | [Audit Index](audit/index.md) | Audit reports and remediation baselines |
+| Client | 8 | [Client Index](client/index.md) | Easy client acceptance testing guides and SR intake references |
+| Payment | 7 | [Payment Index](payment/index.md) | Payment system guide, flows, operations, acceptance checklist, and client brief |
+| SR | 100 | [SR Index](SR/index.md) | Screen Review items (SR-01~90, SR-92~101) |
+| Retrospective | 4 | [Retrospective Index](retrospective/index.md) | Engineering lessons, domain design, kick.md, process |
+| ADR | 1 | [ADR Index](adr/index.md) | Decision records |
+| UI | 3 | [UI Index](ui/index.md) | Screen inventory, flow, and modal planning documents |
+| Eval | 0 | [Eval Index](eval/index.md) | Evaluation documents |
+
+**Total Document Count**: Recursive Markdown file counts in the categories above,
+excluding `index.md` files and including retained historical/reference files.
+Recorded total: **205**. This documentation inventory is separate from the
+205-path artifact-cleanup baseline.
+
+## Required Documents Mapping by Role
+
+### MA (Main Agent)
+
+- **Required (design)**: [System Design](architecture/system-design.md)
+- **Required (rules)**: `AGENTS.md` (root, primary) — Orchestration gates, routing rules, Tier 0, workspace structure
+- **Claude Entry Point**: `CLAUDE.md` (root, active) — Active operating instructions for Claude Code sessions; must stay aligned with `AGENTS.md`
+- **Policies**: [Policy Documents](policies/)
+- **Standards (including Tier 0)**: [Standards Documents](standards/)
+
+### Subagents / Skills
+
+- **Subagents (Source of Truth)**: `.claude/agents/` — Context provided via WI handoff packets
+- **Skills (Codex-exposed)**: `.agents/skills/`
+- **Skills (Claude-facing assets)**: `.claude/skills/`
+
+## Project-specific Document Overview
+
+### PRJ-ATS-001: ATStudio (Shorts Music Marketplace)
+
+| Category | Document | Description |
+|----------|----------|-------------|
+| Standards | [core-principles.md](standards/core-principles.md) | Section 13: ATStudio Domain Principles |
+| Standards | [development-standards.md](standards/development-standards.md) | Section 2A: Java/Spring Boot Coding Standards |
+| Standards | [dto-standards.md](standards/dto-standards.md) | Entity/DTO separation, ResponseDTO, RequestDTO |
+| Standards | [exception-handling.md](standards/exception-handling.md) | Business/Technic exceptions, GlobalExceptionHandler |
+| Standards | [frontend-standards.md](standards/frontend-standards.md) | React + TypeScript architecture (Phase 2 — active) |
+| Standards | [glossary.md](standards/glossary.md) | Section 3-A: ATStudio Domain Terms |
+| Policies | [security-policy.md](policies/security-policy.md) | Section 6: JWT/MySQL Secrets Management |
+| Registry | [project-registry.md](registry/project-registry.md) | PRJ-ATS-001 registration |
+| Client | [testing-guide.md](client/testing-guide.md) | External testing guide and SR intake reference set |
+| Payment | [payment/index.md](payment/index.md) | Payment documentation pack for current subscription payment system |
+| Config | `.claude/config/workspace.json`, `.claude/config/context-injection-rules.json` | ATStudio routing, tech_stack, context injection |
+
+- **Tech Stack**: Java 17, Spring Boot 4.x, MySQL 8.x + React 18, TypeScript 5.6, Vite 6 (Phase 2 — active)
+
+<details>
+<summary>Historical V1 baseline · September source, counts and acceptance</summary>
+
+- **Project Stats: Pre-WI014 recorded snapshot (not recounted)**: 150 method-level REST mappings, 43 DB tables / 43 JPA entities, recorded disposable MySQL manifest (43 tables, 511 columns, 175 indexes, 91 foreign keys, 6 plans/plan keys, zero forbidden tables/columns, SHA-256 `b177b34780fabc75ea8b4608a0d210167a81d414d2778cc1d1dc5c0e39c8fea4`), 53 distinct screen UIs, 13 agents
+- **Screen Count Unit**: 53 distinct visual page UIs = 53 `createLazyPage(...)` declarations, including 2 error screens. The router separately contains 56 path routes plus 1 index redirect; reused pages are not additional screens.
+- **Phase 2 Freshness**: React/Vite SPA uses the [current V1 baseline](#current-v1-baseline), `main`. Public access requires the operator-controlled acceptance lifecycle and a newly verified URL; historical demo URLs are never current runtime evidence.
+- **Project Registry**: See [Project Registry](registry/project-registry.md)
+
+### Current V1 Baseline
+
+**2026-09-29 documentation/source checkpoint:** local `main` HEAD is `58b1011`
+(2026-09-09 phone closeout), inspected before WI001 edits; only the current
+REQ/handoff were untracked at entry. This is not a fresh remote or runtime check.
+Use the [current decision table](#current-decision-entry) with the latest-first
+dated checkpoints below; none of their original verification dates is advanced.
+
+**2026-09-09 current WAV checkpoint (WI029):** [WI026](../deliverables/agent/WI-20260909-ATS-026-evidence-pack.md) closed source implementation and automated verification; separately approved [REQ006 / WI028](../deliverables/agent/WI-20260909-ATS-028-evidence-pack.md) then verified actual retained TEST application. The retained DB is **43 tables / 520 columns**, with nine added Track columns and one queue index. Its ALTER column ordinals differ from fresh source, so the [fresh-bootstrap manifest remains UNRECORDED](design/db-schema.md#current-source-and-mysql-verification-boundary); the earlier 511-column manifest is historical. No new DB is required or authorized by this documentation closeout.
+
+WI028 records 22 actual original/128kbps MP3 pairs PASS, MA's 20-item UI batch, interrupted-processing retry, list/detail seek and refresh/manual resume. The [2026-09-09 user-acceptance follow-up](../deliverables/agent/WI-20260909-ATS-028-evidence-pack.md#user-acceptance-follow-up-2026-09-09) closes only human-assisted actual-phone download-save/open-play: **PASS**, from MA-reviewed native download-complete notification and user-confirmed local playback. Earlier in-app native-event UNKNOWN and separate API original SHA-256 PASS remain distinct; neither establishes phone-local bytes/SHA, whole-duration playback or desktop/all-mobile coverage. MA confirmed test33-only follow-up deactivation and logout. The ten historical missing references and strict-on-startup=false remain, so production SR-93 stays **HOLD**. See [runtime coverage and limits](design/runtime-storage-operations.md#actual-retained-runtime-verification-addendum-2026-09-09). WI029 performs documentation checks only, not a new runtime or suite run; commit/push closeout is MA-owned under [REQ007](../deliverables/user/REQ-20260909-ATS-007.md).
+
+**2026-09-09 reconstruction delivery and local staging checkpoint:** [REQ004's final receipt](../deliverables/user/REQ-20260909-ATS-004.md#ma-delivery-receipt) records WI020 PASS and published/remote-clone-verified source/history at `65b8cce9d7c60370d761e3e6d3c34821a7c7e675`. WI021/WI022 completed the morning local-only private handoff, including the dump and copy/hash checks. This non-atomic pre-WAV set is not a current post-WAV recovery point; encryption, off-device upload and actual restored-runtime proof remain open. See the [reconstruction guide](../scripts/reconstruction/README.md#5-private-recovery-inventory-and-keyring).
+
+**Earlier 2026-09-09 WI015 checkpoint (historical):** MA confirmed `main=origin/main` at documentation checkpoint `1c467d1` before that follow-up. Product `2d47504` was already pushed and applied to the named TEST runtime under [REQ-20260909-ATS-002](../deliverables/user/REQ-20260909-ATS-002.md). The [WI015 runtime record](payment/index.md#2026-09-09-source-and-runtime) separates that prior application and four HTTP 200 results from the [supplied post-restart UI check](payment/acceptance-test-checklist.md#2026-09-09-post-restart-ui-check). No new live checks or full suites were run for that documentation follow-up. Production SR-93 remained **HOLD**; its target gates were not closed by TEST application or limited user UI evidence.
+
+**2026-09-08 Gmail closeout checkpoint:** [WI011/WI012 mail closeout](payment/index.md#wi011wi012-mail-and-documentation-closeout-2026-09-08) confirms the bounded results in the decision table. WI012's final receipt supersedes WI011's residual pending-link fragment, not its original send history. Base mail defaults are not evidence that these checks never occurred.
+
+**Historical 2026-09-08 checkpoint:** The following source/runtime and review boundaries remain dated history, superseded by the update above and the later remediation record in SR-93.
+
+- **Source checkout (2026-09-08)**: `main` is the official V1 source baseline in the root `ATStudio` checkout under the latest [REQ-20260908-ATS-003 approval](../deliverables/user/REQ-20260908-ATS-003.md). The retired client worktree is not a maintained baseline; its temporary thumbnail policy is preserved as history and is not imported into `main`.
+- **Commit boundaries**: Product delivery is `7eae086c899cd4534be69da03bbc1cc55fe4349d`. The later mail-documentation closeout, `53284823b2824d04ee364f4c3f0ec9e8adeb4635`, was pushed before main unification. Neither that documentation commit nor WI014 changes the product baseline.
+- **Historical references**: Earlier branch names, Vite 6.4.3 observations, commit IDs, counts and acceptance records remain dated evidence. The [WI013 decision register](../deliverables/agent/WI-20260908-ATS-013-branch-decision-register.md) records the pre-promotion assessment; the latest REQ approval supersedes its original branch recommendation.
+- **Runtime and approval**: Git promotion does not restart or deploy the public runtime and is not deployed-production or security approval. Use the [dated source/runtime and mail evidence](payment/index.md#2026-09-08-source-and-runtime) for the WI009-WI012 boundaries. [SR-93 and target-production gates](SR/SR-93.md#remaining-production-gates) remain OPEN; the production target and bounded security review require separate work.
+
+</details>
+
+## Starting Point Guides
+
+### Development Reconstruction
+
+Start with the [root README](../README.md) and
+[development reconstruction guide](../scripts/reconstruction/README.md) for
+toolchain setup, read-only source preflight, selected local configuration and
+private DB/media/keyring restore gates. A source check or same-PC clean build
+is not a new-PC/full restore or production approval. The historical retention
+register below locates recovered records; private originals remain separate.
+
+### Current Operations And Historical Evidence
+
+Start with [current operations](current-operations.md) for decisions that supersede earlier design, policy, client or payment examples.
+`deliverables/`, `docs/SR/`, `docs/audit/` and `docs/retrospective/` contain dated
+work records, not fresh runtime or production approval. The
+[V1 artifact retention register](registry/v1-artifact-retention-20260909.md)
+maps the approved 205-path historical set and its latest reviewed retention
+decisions, including recovered development documents. Use its per-entry
+classification for Git availability. A remote checkout includes no private
+archive or raw evidence.
+Historical literal paths are register lookup keys, not setup dependencies.
+The [development history recovery register](registry/development-history-recovery-20260909.md)
+provides per-document recovery rationale and provenance for reviewed public history.
+
+| Historical record | What it documents |
+| --- | --- |
+| [October 21 authentication trial](guides/evening-auth-trial-resume.md) | Draft plan for resuming a paused Gmail trial. It grants no restart authority. |
+| [November 6 source review](registry/git-checkpoint-20261106.md) | Selected catalog, backup and reconstruction code and its publication limits. |
+| [November 7 listening site](registry/git-checkpoint-20261107.md) | Dated HTTPS checks from upload through publication, anonymous range requests and removal from the public catalog. |
+| [November 17 track display](registry/taxonomy-display-checkpoint-20261117.md) | Genre, Instrument and Mood layout changes and frontend deployment evidence. |
+
+### New Users (First Time)
+
+1. **`AGENTS.md`** (root): Current Codex work workflow, orchestration gates, routing — **start here** ⭐
+2. **[System Design](architecture/system-design.md)**: Big picture/principles and migration-state architecture
+3. **[Kickoff Prompt Template](templates/ma-session-kickoff-prompt.md)**: Copy-paste for new sessions
+4. **`CLAUDE.md`** (root): Active entry point for Claude Code sessions and Claude-oriented handoffs
+
+### External Testers / Client Review
+
+1. **[Client Testing Guide](client/testing-guide.md)**: External tester entry point and preparation notes
+2. **[Quick Checklist](client/1-quick-checklist.md)**: Short first-pass acceptance review
+3. **[Full Feature Checklist](client/2-full-feature-checklist.md)**: Full client-facing acceptance checklist
+4. **[Admin Checklist](client/3-admin-checklist.md)**: Admin-page acceptance review
+5. **[Payment Client Brief](payment/client-brief.md)**: Draft payment-system explanation for client-facing review
+
+### Payment System Review
+
+1. **[Payment Documentation Pack](payment/index.md)**: Start here for payment feature scope and reading order
+2. **[Payment Feature Inventory](payment/feature-inventory.md)**: Current implemented payment capabilities
+3. **[Payment Acceptance Test Checklist](payment/acceptance-test-checklist.md)**: Payment-specific acceptance test checklist
+
+### Document Authors
+
+1. **[Documentation Standards](standards/documentation-standards.md)**: Documentation writing standards
+2. **[Glossary](standards/glossary.md)**: Standard glossary
+3. **[Glossary Sources (official)](standards/glossary-sources.md)**: Terminology standard sources
+
+### Agent Developers
+
+1. **[System Design](architecture/system-design.md)**: Overall design (SoT for agent roles)
+2. **[Development Standards](standards/development-standards.md)**: Development standards
+3. **[Evidence Pack Standard](standards/evidence-pack-standard.md)**: Evidence pack required fields/reproduction/pointer specification
+4. **Agent definitions (SoT)**: `.claude/agents/*.md` — 13 agents (ps, eo, sa, se, re, pg, tr, uv, docops, qa, qa-fe, qa-integ, cr)
+5. **Codex-exposed skills**: `.agents/skills/*` — Runtime-facing project skills used in current Codex sessions
+
+## Document Scope Classification
+
+Documents are classified by scope for context injection to domain projects.
+
+### Meta-only (Exclude for Domain Projects)
+
+These documents describe meta framework operation. **DO NOT inject for ATStudio domain work** unless explicitly needed:
+
+| Category | Documents | Purpose |
+|----------|-----------|---------|
+| Architecture | `system-design.md` | MA+Subagent architecture |
+| Design | `base-agent.md` (archived), `protocols/agent-communication.md` | Agent design/A2A protocol |
+| Standards | `evidence-pack-standard.md`, `evolution-pattern.md` | Meta internal standards |
+| Policies | `template-governance.md`, `future-policy-stubs.md` | Meta governance |
+| Registry | `project-registry.md`, `context-registry.md`, `asset-registry.md`, `workboard.md` | Meta work management; the V1 artifact retention register is ATS-specific |
+
+### Universal (Apply to All Projects)
+
+These documents apply to all projects including domain projects:
+
+| Category | Documents | Purpose |
+|----------|-----------|---------|
+| Standards | `core-principles.md`, `development-standards.md`, `documentation-standards.md` | Tier 0 constitution |
+| Standards | `prompt-caching-strategy.md`, `glossary.md`, `glossary-sources.md`, `pricing-sources.md` | Standards/references |
+| Policies | `security-policy.md`, `execution-policy.md`, `quality-gates.md` | Security/quality |
+| Policies | `access-control-policy.md`, `versioning-policy.md`, `archive-policy.md` | Access/versioning/archive lifecycle |
+| ADR | All decision records | Architectural decisions |
+
+**Rule**: For ATStudio (`ATS`) domain work, exclude meta-only documents from context injection unless explicitly required.
+
+## Document Update Rules
+
+- Document count by category is managed in category indexes
+- Required documents mapping by role is managed in this file
+- Project-specific documents refer to project sections in category indexes
+- **Document scope classification is managed in this file** (meta-only vs universal)
+
+## Dated decision history
+
+Expand a period for the evidence available at the time. Words such as
+“current”, “latest” and “next” inside each record refer to that checkpoint.
+Use the [current operating record](current-operations.md) for later decisions.
+
+<details>
+<summary>December 23 · Operations source and historical references</summary>
 
 ### 2026-12-23 Operations source and historical references
 
@@ -28,6 +273,11 @@ to their dated evidence. The MA confirmed one 23:00 KST reservation at
 The pilot and original-download restrictions remain in effect. Commercial
 release and LIVE payments remain on hold. Historical links marked as public
 summaries describe materials retained locally.
+
+</details>
+
+<details>
+<summary>November 17 · Taxonomy and source checkpoints</summary>
 
 ### 2026-11-17 Taxonomy display source checkpoint
 
@@ -57,6 +307,11 @@ The site is prepared for client testing. This bounded source-preservation
 checkpoint is not client acceptance, full production acceptance or a database/
 media backup. Private runtime records, original music, credentials and unrelated
 historical work remain outside the selected local Git commit; no push is included.
+
+</details>
+
+<details>
+<summary>November · Listening site and source preparation</summary>
 
 ### 2026-11-07 Operational Listening Site and Source Preservation
 
@@ -93,6 +348,11 @@ checkpoint. Git is source preservation, not a database/media/private-evidence ba
 Native Linux/root/systemd/cgroup enforcement, current restore and live publication
 remain unverified by this checkpoint; server work remains deferred. A final MA Git
 receipt will separately identify the committed revision and remote verification.
+
+</details>
+
+<details>
+<summary>October 25–26 · Source preservation and trial preparation</summary>
 
 ### 2026-10-26 Local Preservation Commits Complete; Stage Two Still Open
 
@@ -155,19 +415,19 @@ not complete.** The user will request NCP and Toss enrollment from the client
 together; the immediate NCP signup prompt is withdrawn. Sole-proprietor
 registration is user-confirmed. No outgoing client message was sent.
 
-[Combined handoff](../build/WI-20261025-ATS-004/client-signup-handoff-ko.md) and
-[policy content/input draft](../build/WI-20261025-ATS-004/policy-content-and-inputs-ko.md)
+Combined handoff (local only `../build/WI-20261025-ATS-004/client-signup-handoff-ko.md`) and
+policy content/input draft (local only `../build/WI-20261025-ATS-004/policy-content-and-inputs-ko.md`)
 are unsent/unpublished. Existing six plans, recurring policy and ID1 reply/operations
 mailbox are reused. NCP MAIL numeric pricing remains unknown; published Toss
 standard fees do not establish the client's actual contract.
 
-[Operating preparation](../build/WI-20261025-ATS-005/README.md) and
-[11-pin local check](../build/WI-20261025-ATS-005/local-check.json) passed with
+Operating preparation (local only `../build/WI-20261025-ATS-005/README.md`) and
+11-pin local check (local only `../build/WI-20261025-ATS-005/local-check.json`) passed with
 default SMTP, seeding off and a single application scheduler owner prepared.
 These settings are not server-applied. Audio-only suppresses scheduling/startup
 recovery but is not a synchronous-payment or withdrawal-side-effect kill switch.
 
-[Optional NCP mail source/JAR](../build/WI-20261025-ATS-008/checks.json) is locally
+Optional NCP mail source/JAR (local only `../build/WI-20261025-ATS-008/checks.json`) is locally
 prepared, NOT_DEPLOYED: `23a312c331d10d2875308ddea7e8034fb6e13ea48291027064565e833dc80d15`.
 Initial 40 focused tests passed; the review-found interpolation defect was repaired
 and 16 NCP tests rerun, with 26 unchanged earlier tests reused. No fresh whole-42
@@ -185,9 +445,9 @@ Account/grant completion below is unchanged. See [WI007 result](../deliverables/
 **Account/grant application is complete; stage two as a whole remains open.**
 MA executed the [WI002-reviewed candidate](../deliverables/agent/WI-20261025-ATS-002-evidence-pack.md)
 `480834a7fadc69d542dd9113deb0af877d67a570170aa1819c682feec81efe2c`:
-[inspection](../build/WI20261025-stage-two-native/inspect.json) recorded,
-[apply](../build/WI20261025-stage-two-native/apply.json) APPLIED with acknowledged
-COMMIT, and [read-only reconciliation](../build/WI20261025-stage-two-native/reconcile.json)
+inspection (local only `../build/WI20261025-stage-two-native/inspect.json`) recorded,
+apply (local only `../build/WI20261025-stage-two-native/apply.json`) APPLIED with acknowledged
+COMMIT, and read-only reconciliation (local only `../build/WI20261025-stage-two-native/reconcile.json`)
 APPLIED_CONFIRMED. All five cleanup checks passed in each of the three phases.
 
 ID1 is now ADMIN; ID2 ADMIN and ID3 USER are preserved. Existing grant1 retains
@@ -196,11 +456,11 @@ through 2026-11-24 KST inclusive. MA reports the exact four-cell delta plus two
 truthful audits verified against all 43 tables; six plans and other cells remain
 unchanged. No app start/login, new backup, payment or paid cloud operation occurred.
 
-[Before](../build/WI20261025-stage-two-native/probe-before.json) and
-[after](../build/WI20261025-stage-two-native/probe-after.json) independent probes
-passed cold checks. [Final restoration at 20:17:41 KST](../build/WI20261025-stage-two-native/access-restoration.json)
+Before (local only `../build/WI20261025-stage-two-native/probe-before.json`) and
+after (local only `../build/WI20261025-stage-two-native/probe-after.json`) independent probes
+passed cold checks. Final restoration at 20:17:41 KST (local only `../build/WI20261025-stage-two-native/access-restoration.json`)
 records original TCP22 restored, TCP80/443 and six outbound rules preserved,
-provider logout and [task-key removal/empty agent then Stopped/Disabled](../build/WI20261025-stage-two-native/ssh-cleanup.json).
+provider logout and task-key removal/empty agent then Stopped/Disabled (local only `../build/WI20261025-stage-two-native/ssh-cleanup.json`).
 The initial direct-fragment firewall attempt did not persist; MA recovered through
 the normal console without further user UI assistance, then changed/restored only
 the approved TCP22 rule. Original WI027-held candidate/history remains preserved.
@@ -240,6 +500,11 @@ provider preparation inputs. Mail/PG activation and whole-stage completion are
 not established; new costs, real payments and tool-required handoffs retain their
 separate boundaries. Historical checkpoints below are preserved.
 
+</details>
+
+<details>
+<summary>October 24 · Account, audio and backup trials</summary>
+
 ### 2026-10-24 Astra Local Review Complete; Stage Two on HOLD
 
 **[WI027 independent review](../deliverables/user/WI-20261024-ATS-027-summary.md)
@@ -273,7 +538,7 @@ and [WI025 independent review](../deliverables/agent/WI-20261024-ATS-025-evidenc
 are ready for fresh native gates. Following the user's usage-limit concern, MA
 recommended stopping at this clean pre-remote boundary. Temporary TCP22 approval
 was not received: no firewall mutation, SSH server access, DB start or native
-write occurred. MA's [15:54:23 KST pause receipt](../build/WI20261024-stage-two-native/pause-cleanup-result.json)
+write occurred. MA's 15:54:23 KST pause receipt (local only `../build/WI20261024-stage-two-native/pause-cleanup-result.json`)
 records the task key removed, agent empty before Stopped/Disabled, provider
 logout observed and original firewall never changed. Current server cold state
 was NOT_REOBSERVED because there was no server contact; no fresh PID0 claim is
@@ -300,7 +565,7 @@ WI019 is completed; REQ007 remains active for broader requirements. MA's final
 access restoration was observed at 05:50:36 KST.** This supersedes the pending
 checkpoints below without changing any historical failure result.
 
-[PG's final local interpretation](../build/WI20261024-018-stage-one-review/final-stage-one-interpretation.json)
+PG's final local interpretation (local only `../build/WI20261024-018-stage-one-review/final-stage-one-interpretation.json`)
 accepts BOUNDED_STAGE_ONE_ACCEPTED_WITH_STATED_LIMITS after matching all nine
 artifact pins; native/UI observations remain MA-owned.
 
@@ -311,7 +576,7 @@ and independent cold verification. The two audio files remained unchanged after
 reset (1,925,002 bytes). Buyer3's old saved password is STALE_USE_FORBIDDEN; the
 new password was not saved. See [WI019 final summary](../deliverables/user/WI-20261024-ATS-019-summary.md).
 
-The [final access receipt](../build/WI20261024-stage-one-native/final-access-restoration-result.json)
+The final access receipt (local only `../build/WI20261024-stage-one-native/final-access-restoration-result.json`)
 records app/DB PID 0, original TCP22/443 rules restored, TCP80/other rules unchanged,
 owned-key removal and empty agent before Stopped/Disabled, provider logout, agent-
 tab closure and user-tab preservation. First-audio FAILED_LEDGER remains FAILED;
@@ -327,12 +592,12 @@ actors ADMIN 2/entitled USER 3/unentitled USER 1; all 13 cleanup steps PASS.
 Human playback and browser-player UX remain unverified; reset is not yet run.
 WI019/REQ007 and the approved access session remain active.**
 
-The [audio2 receipt](../build/WI20261024-stage-one-native/audio2-result.json)
+The audio2 receipt (local only `../build/WI20261024-stage-one-native/audio2-result.json`)
 supersedes the earlier audio outcome without altering that attempt's
 FAILED_LEDGER. MA reports upload/conversion polling, activation, stream/range/seek,
 invalid-range and authorization-denial checks, authorized download, a hash-verified
 160,958-byte private MP3 copy and a separate fresh runtime-restore PASS.
-[Reset code staging](../build/WI20261024-stage-one-native/reset-code-stage-result.json)
+Reset code staging (local only `../build/WI20261024-stage-one-native/reset-code-stage-result.json`)
 verified 44 frozen code files only; reset app/DB were not started and private
 inputs not staged. User-approved temporary current-PC TCP22/443 and unlocked
 SSH/provider access remain in use for continuous work; no final restoration or
@@ -362,13 +627,13 @@ remain. WI019/REQ007 stay active; real audio/reset completion is still required.
 restoration passed. Backup2/isolated verification remains PASS. Stage 1 and
 WI019/REQ007 remain active, blocked before audio/reset completion.**
 
-The [audio result](../build/WI20261024-stage-one-native/audio-hold-result.json)
+The audio result (local only `../build/WI20261024-stage-one-native/audio-hold-result.json`)
 records JAVA_RELEASED but no audio-result/final output. The
-[stored baseline-to-first-login delta](../build/WI20261024-stage-one-native/audio-delta-result.json)
+stored baseline-to-first-login delta (local only `../build/WI20261024-stage-one-native/audio-delta-result.json`)
 contains only ID2 refresh_token/updated_at; the login-success marker is false.
 ID1/ID3 login and upload were not reached; reset was not run. This is not a later
 SQL re-query or accepted login result. At 05:05:21 KST, MA's
-[access receipt](../build/WI20261024-stage-one-native/access-restoration-result.json)
+access receipt (local only `../build/WI20261024-stage-one-native/access-restoration-result.json`)
 confirmed app/DB PID 0, original TCP22/443 rules, unchanged TCP80, owned-key removal,
 empty agent then Stopped/Disabled, provider logout and agent-tab closure with
 the user tab preserved. The failed aggregate is not relabeled PASS.
@@ -386,10 +651,10 @@ access restoration are not yet complete.** This supersedes the first capture
 HOLD as the latest outcome while retaining that failed attempt below.
 
 MA reports inventory4 again passed with 381 members/73,105,118 source bytes.
-The [refreshed cost bound](../build/WI20261024-stage-one-native/cost-bound-second-result.json)
+The refreshed cost bound (local only `../build/WI20261024-stage-one-native/cost-bound-second-result.json`)
 remains 252,828,618 retained bytes within the current included allowance and
 0-KRW additional-paid limit, conditional on current tariffs and guards. The
-[second capture receipt](../build/WI20261024-stage-one-native/capture2-result.json)
+second capture receipt (local only `../build/WI20261024-stage-one-native/capture2-result.json`)
 records app/business mutation NOT_RUN and full_disaster_recovery=false.
 MA is proceeding to independent cold/exact backup-proof checks and audio setup;
 their outcomes and session access restoration are still pending.
@@ -412,7 +677,7 @@ succeeded, but capture's third SQL query failed with 1046: unqualified account
 tables had no selected database context. SE017's minimal context repair and
 PG018 remaining-stage review are underway. No dump/new backup/isolated restore/
 app/audio/reset occurred. See [WI019 current evidence](../deliverables/agent/WI-20261024-ATS-019-evidence-pack.md)
-and [separate cold probe](../build/WI20261024-stage-one-native/capture-post-cold-probe.json).
+and separate cold probe (local only `../build/WI20261024-stage-one-native/capture-post-cold-probe.json`).
 
 ### 2026-10-24 Stage-One Interim Hold; Access Session Continues
 
@@ -427,7 +692,7 @@ frontend files from the allowlist. SE017's minimal overlay
 repair and PG018 exact review are in progress.
 
 No DB/app/backup/restore/audio/reset was attempted. A separate
-[hold cold probe](../build/WI20261024-stage-one-native/hold-cold-probe.json)
+hold cold probe (local only `../build/WI20261024-stage-one-native/hold-cold-probe.json`)
 returned PREFLIGHT_PASS with cold before/after PASS. Access is still open for
 the approved session; restoration is not yet claimed. Earlier attempts and
 staged artifacts are preserved. See [WI019 interim evidence](../deliverables/agent/WI-20261024-ATS-019-evidence-pack.md).
@@ -470,7 +735,7 @@ repository/restore binding matched. Pre/after/final cold observations passed
 without DB/app start or remote staging. Original TCP22 was restored, 80/443
 unchanged, owned key removed and agent empty before Stopped/Disabled, provider
 logout verified and the agent-created tab closed; the user's tab was preserved.
-See [safe completion receipt](../build/WI20261024-backup-preflight-native/completion.json).
+See safe completion receipt (local only `../build/WI20261024-backup-preflight-native/completion.json`).
 
 MA checked official tariffs before private-bucket metadata: API temporarily
 free, provider-internal traffic free under the documented condition. Account
@@ -572,7 +837,7 @@ READONLY_QUERY_AND_ACCESS_RESTORATION_PASS at 2026-10-24 02:58:43 KST.**
 The inventory and all four DB cleanup checks passed; a separate cold post-probe
 passed. Original TCP22 was restored, 80/443 unchanged, owned key removed with
 agent empty, SSH agent Stopped/Disabled, provider login-required confirmed and
-temporary tab closed, private ACL PASS. See [MA final receipt](../build/WI20261024-readonly-evidence-native/resume-completion.json).
+temporary tab closed, private ACL PASS. See MA final receipt (local only `../build/WI20261024-readonly-evidence-native/resume-completion.json`).
 This supersedes the pending restoration checkpoint below.
 
 USER1 is unentitled, ADMIN2 matches, and USER3 has the one active plan1 quota5/day
@@ -596,7 +861,7 @@ PREFLIGHT_PASS / COLD_QUARANTINE_MATCH post-probe. Access restoration is still
 pending; WI010 and REQ007 remain active.** This supersedes the earlier no-contact
 checkpoint for this operation, without altering historical records.
 
-The [safe inventory](../build/WI20261024-readonly-evidence-native/resume-inventory-600-public.json)
+The safe inventory (local only `../build/WI20261024-readonly-evidence-native/resume-inventory-600-public.json`)
 confirms USER1 without subscriptions, ADMIN2 without subscriptions and USER3
 with one effective grant: active INDIVIDUAL plan1, quota5/day,
 MONTHLY/CANCELLED, start=expiry=2026-10-24, pending fields NULL. No pending audio
@@ -647,7 +912,7 @@ actor-frame/saved-account merge PASS at 2026-10-24 01:54:50 KST; the user
 confirmed save and window closure. Actual ID1 identity/login remains unverified.
 This supersedes the pending local checkpoints below, without changing their history.
 
-The [MA local readiness receipt](../build/WI20261024-audio-local-preparation/local-readiness.json)
+The MA local readiness receipt (local only `../build/WI20261024-audio-local-preparation/local-readiness.json`)
 records no server contact, native authorization false, source scoped status
 clean and SSH agent Stopped/Disabled. No server/app/login/audio/payment or MP3
 transfer/listening occurred. DocOps did not read private values or pointers.
@@ -738,7 +1003,7 @@ email-verification, consent or credential-login evidence. Existing ID 1 and all
 pre-existing row/cell preservation are supported by the reviewed exact-delta
 transaction and acknowledged commit, not a separate post-commit SQL reread.
 
-The [final restoration](../build/WI20261024-fixture-apply-native/final-restoration.json)
+The final restoration (local only `../build/WI20261024-fixture-apply-native/final-restoration.json`)
 records original TCP22 restored, 80/443 unchanged, provider logout, created tabs
 zero, owned-key removal, identities zero, SSH agent Stopped/Disabled, closed
 key-input window and private ACL PASS. MA owns native/UI/OS observations; PG
@@ -757,9 +1022,9 @@ The specific temporary TCP22 change awaits the current user confirmation require
 at the browser security-action boundary. WI003 and REQ007 remain active.**
 
 Candidate SHA-256 is `f42d9cfe325f8105d908db46f67b5fa93bc72ada6178eb878af8f75a2f5f7719`;
-the [PG002 receipt](../build/WI20261024-002-fixture-apply-review/review-receipt.json)
+the PG002 receipt (local only `../build/WI20261024-002-fixture-apply-review/review-receipt.json`)
 binds that exact candidate. Source643/JAR and frozen WI005/011/014 are preserved.
-The [MA local preflight](../build/WI20261024-fixture-apply-native/local-preflight.json)
+The MA local preflight (local only `../build/WI20261024-fixture-apply-native/local-preflight.json`)
 records input private-storage/ACL checks, server_contact=false and SSH agent
 Stopped/Disabled. These local results do not establish a current native
 inspection, apply or cleanup result.
@@ -800,6 +1065,11 @@ An uncertain commit stops writes without automatic replay. See
 WI013's completed read-only result below remains dated evidence, not fresh
 authority or current inspection for this apply.
 
+</details>
+
+<details>
+<summary>October 23 · Fixture preparation and account checks</summary>
+
 ### 2026-10-23 Saved-Input Inspection and Restoration Completed
 
 **Current: INSPECTION_RECORDED / INSPECTED_CONDITIONS_PASS. Saved inputs were
@@ -818,7 +1088,7 @@ account/business changes, app/login or audio occurred.
 MA restored the original saved TCP22 rule, left 80/443 unchanged, logged out of
 the provider and closed its created tabs. Owned key removal, zero identities,
 SSH agent Stopped/Disabled, closed key-input window and final private ACL PASS
-are confirmed in the [restoration receipt](../build/WI20261023-fixture-inspect-resume/final-restoration.json).
+are confirmed in the restoration receipt (local only `../build/WI20261023-fixture-inspect-resume/final-restoration.json`).
 PG independently accepted the sanitized inspection/DB-cleanup/restoration receipts;
 MA owns native/private-target and provider observations.
 
@@ -883,8 +1153,8 @@ Actual Save is not yet performed; WI013 awaits human input and inspection remain
 NOT_RUN. WI013 and REQ007 remain active.** No server work resumed for this repair
 or relaunch; the previously confirmed access restoration remains the last state.
 
-The [four-member candidate](../build/WI20261023-014-capture-repair/candidate.json)
-is bound by the [PG015 receipt](../build/WI20261023-015-capture-review/review-receipt.json).
+The four-member candidate (local only `../build/WI20261023-014-capture-repair/candidate.json`)
+is bound by the PG015 receipt (local only `../build/WI20261023-015-capture-review/review-receipt.json`).
 SE's seven focused checks and PG's four independent checks passed; PG also reran
 all seven SE checks. The actual .NET Click callback reached protected synthetic
 storage. Korean actor/field messages, fixed runtime/storage error codes and
@@ -915,7 +1185,7 @@ the DB. Readiness is on HOLD pending local diagnosis/repair. WI013 and REQ007
 remain active.** The process disappearance cause and closer are unknown; no
 private input body was read for documentation.
 
-MA's [cold post-stage probe](../build/WI20261023-fixture-inspect-native/post-stage-probe.json)
+MA's cold post-stage probe (local only `../build/WI20261023-fixture-inspect-native/post-stage-probe.json`)
 is PREFLIGHT_PASS with inventory NOT_RUN and DB-started false. Original TCP22
 source restoration was confirmed by saved-rule readback; 80/443 are unchanged.
 Provider logout and zero remaining created browser tabs were observed. The owned
@@ -970,8 +1240,8 @@ and [WI013 in-progress evidence](../deliverables/agent/WI-20261023-ATS-013-evide
 BASELINE all PASS, plus a target-bound post-stop PREFLIGHT_PASS. Original TCP22
 source restored, other rules unchanged, provider logged out and key removed;
 SSH agent Stopped/Disabled. Input-window closure remains unconfirmed. WI010 is
-complete; REQ007 remains active.** See [native inventory](../build/WI20261023-recheck-native/inventory-result.json)
-and [final restoration](../build/WI20261023-recheck-native/final-restoration.json).
+complete; REQ007 remains active.** See native inventory (local only `../build/WI20261023-recheck-native/inventory-result.json`)
+and final restoration (local only `../build/WI20261023-recheck-native/final-restoration.json`).
 
 The only account is ID 1, designated USER, verified/nondeleted with a local
 password present. Total subscription rows and effective subscriptions are both
@@ -1017,8 +1287,8 @@ and [WI010 in-progress evidence](../deliverables/agent/WI-20261023-ATS-010-evide
 **Current: LOCAL_PREPARATION_REVIEW_PASS for the exact 22-file fixture candidate;
 SE 12 + PG 26 = 38 focused local tests PASS. WI005 -> WI006 -> WI007 is complete.
 REQ007 remains active. Server contact, native fixture writes and audio execution
-were not authorized or performed in this local work.** The [PG receipt](../build/WI20261023-006-fixture-review/review-receipt.json)
-binds [candidate.json](../build/WI20261023-005-account-fixture/candidate.json).
+were not authorized or performed in this local work.** The PG receipt (local only `../build/WI20261023-006-fixture-review/review-receipt.json`)
+binds candidate.json (local only `../build/WI20261023-005-account-fixture/candidate.json`).
 Source643, retained JAR and seven earlier manifests have zero mismatches; no
 application rebuild or dependency installation occurred.
 
@@ -1073,8 +1343,8 @@ STOP, PID_ZERO, SOCKET_GONE and BASELINE all PASS, followed by a separate
 PREFLIGHT_PASS. Original SSH firewall source restored; provider/console logout,
 owned-key removal and SSH agent Stopped/Disabled confirmed. WI004 is complete;
 REQ007 remains active and phase 2 is unapproved.** MA owns the native observations;
-the [inventory](../build/WI20261023-phase1-native/inventory-result.json) and
-[final restoration](../build/WI20261023-phase1-native/final-restoration.json) are
+the inventory (local only `../build/WI20261023-phase1-native/inventory-result.json`) and
+final restoration (local only `../build/WI20261023-phase1-native/final-restoration.json`) are
 the sanitized evidence. No application start/login or business DML occurred.
 
 Exactly one current account was observed: ID 1, designated latest-auth-signup
@@ -1107,7 +1377,7 @@ SSH access was attempted after the third UAC request succeeded. The current
 authorized access session remains open: key loaded, SSH agent Running/Manual,
 provider session logged in. WI004 and REQ007 remain active; cleanup is not PASS.**
 MA's exact phase 1 probe failed, then a bounded transport-only diagnostic returned
-exit 255/TIMED_OUT; see the [sanitized access result](../build/WI20261023-phase1-native/access-check.json).
+exit 255/TIMED_OUT; see the sanitized access result (local only `../build/WI20261023-phase1-native/access-check.json`).
 No DB start, account inventory, application start/login or business DML occurred.
 
 MA's read-only provider inspection found the server operating, ELCAP ON and a
@@ -1148,7 +1418,7 @@ superseded. Separate phase 2 audio approval remains required; see
 **Current: LOCAL_HASH_LINKAGE_PREPARATION_PASS and
 ALLOW_EXACT_PHASE1_DB_ONLY_WITH_TARGET_GATES. MA's native account inventory and
 cleanup results have not yet been integrated; WI004 and REQ007 remain active.**
-The [PG003 receipt](../build/WI20261023-003-review/review-receipt.json) binds the
+The PG003 receipt (local only `../build/WI20261023-003-review/review-receipt.json`) binds the
 new 68-member audio manifest and exact account-inspection candidate. Local
 provided hash/adapter/account suites passed 15+26+16 tests; independent PG suites
 passed 8+10, totaling 75 local synthetic tests. This is not native audio or DB
@@ -1192,7 +1462,7 @@ operations above; it is not a native success or audio acceptance result.
 **Current: LOCAL_ALLOW_API_PREPARATION_ONLY. No server contact or native audio
 execution; REQ007 remains active.** WI010/WI013 local preparation and WI011
 independent review are integrated in [WI012 evidence](../deliverables/agent/WI-20261021-ATS-012-evidence-pack.md).
-The [fresh PG receipt](../build/WI011-audio-review/review-receipt-20261023.json)
+The fresh PG receipt (local only `../build/WI011-audio-review/review-receipt-20261023.json`)
 binds the current 62-member manifest
 `3c837f740160d6a54fb3093d75e2148101efe9f67c11b39b615f3086598b48f2`;
 the October21 review of `5d4b72` remains historical. Fresh local injected suites
@@ -1211,6 +1481,11 @@ but transfer is not implemented/executed; native execution and human playback
 remain NOT_RUN. Direct streamed-body SHA to derivative-file SHA linkage is not
 implemented. See [account/data proposal](../deliverables/user/WI-20261021-ATS-012-summary.md).
 Server resumption requires separate user confirmation after this bounded preparation.
+
+</details>
+
+<details>
+<summary>October 17–21 · Authentication, backup and restore</summary>
 
 ### 2026-10-21 Bounded Gmail Authentication Flow Completed
 
@@ -1290,7 +1565,7 @@ Human participation returned; SSH unlock and root-console login completed.
 SSH/root console are ACTIVE for current work, superseding prior closure.
 Earlier Release `37ea47` used CIDR instead of plain management IP: preflight
 `110c7b` MANAGEMENT before producer; in-memory plain-IP check `acccf8` PASS.
-[Exact unused-release preservation review](../build/WI071-review/pg-release-refresh-780c-final-20261021.json)
+Exact unused-release preservation review (local only `../build/WI071-review/pg-release-refresh-780c-final-20261021.json`)
 preceded `93b4aa` COLD_PRESERVED and independent `c656ce` nine-archive/runtime/cold
 PASS. Corrected Release `4a5a86` -> full preflight `9da019` PASS -> producer
 `545285` STAGED -> Start `3f6cb0` -> current HOLD. No final resolution or REQ closure.
@@ -1316,7 +1591,7 @@ Earlier COLD_PRESERVED/archive verification remains historical; its off-path mas
 and PID63385 state is superseded by the current safety receipt.
 Earlier `0440e7` isolated38/38 PASS and independent `05df13` remain bounded,
 not integrated BPF/app/Gmail acceptance; the earlier masked-app state is historical.
-[Runtime v6 review](../build/WI071-review/pg-runtime-bpf-v6-final-20261018.json)
+Runtime v6 review (local only `../build/WI071-review/pg-runtime-bpf-v6-final-20261018.json`)
 does not establish actual app BPF acceptance. SSH active/root console logged in;
 fresh human availability confirmed18:12-18:13, not a waiver of action-time gates.
 Next: SE/PG v6d ACK review and bounded continuation before further trial gates.
@@ -1335,7 +1610,7 @@ console access closed.** MA `cbe121` and independent `c4cd9b` confirm separate
 recovery PASS; `f4cc15`, `8fa6e2` and UI logout confirm final access cleanup.
 The original STAGE_NFT HOLD/cleanup FAILED/app NOT_RUN remains unchanged.
 
-[PG v5 decision](../build/WI071-review/pg-positive-uid-v5-local-final-20261018.json)
+PG v5 decision (local only `../build/WI071-review/pg-positive-uid-v5-local-final-20261018.json`)
 is LOCAL_SOURCE_ALLOW_NATIVE_PROOF_PENDING:13 tests and228 additional assertions
 PASS,81/81 statements and16/16 branches, local synthetic scope only. Positive-UID
 dedicated-chain correction preserves the allowlist, BPF and zero-counter gates.
@@ -1474,6 +1749,11 @@ bounded WI060 web PASS without promoting feature/backup completion.
 **Historical boundary:** all older entries below retain their observation dates.
 Their "not installed", "build active/incomplete", no-transfer and earlier
 access-closed statements are superseded for current decisions by this batch.
+
+</details>
+
+<details>
+<summary>October 11 · Startup, access, database and mail</summary>
 
 ### 2026-10-11 DocOps Checkpoint Delivered, REQ007 Active
 
@@ -2196,13 +2476,13 @@ MA verified641/641 source inputs unchanged at13:03:30, dirty
 SHA-256 `01d5623972e17d0b6e1d3e532096239cd87e9995a08771c59292c94bf3699dcb`;
 no rebuild. [WI027 conditional ALLOW · public summary](registry/git-checkpoint-20261223.md#october-11-startup-checks)
 covered bundle `7136e749de6b7dd2ae6ecbf2585a3dc1ddb0fd083ef81ab48f96e2f82aa44f05`
-and the exact [frozen recipe](../build/WI026-private-start/recipe-pins.json).
+and the exact frozen recipe (local only `../build/WI026-private-start/recipe-pins.json`).
 
 The preserved WI024 attempt at12:56:16 stopped at PREPARE/PATH_ANCESTRY before
 app start; cleanup PASS. WI026 used a new root-only log path and fresh attempt
 names without weakening `/var/log` permissions. At13:07 MA mistakenly selected
 an older preflight (`fbd216` prefix); its mysql_config failure was superseded by
-the already-approved [current preflight](../build/WI014-final-xbind-preflight-80d4a7.py),
+the already-approved current preflight (local only `../build/WI014-final-xbind-preflight-80d4a7.py`),
 SHA-256 `6b1d7ed691b37043af778598decc46bf73e12b7c08f47b7d0f1128fce44de383`.
 Its13:20:09 result was23/24 true: only historical approval-file absence was false,
 with that record preserved. No configuration repair or blanket24/24 PASS.
@@ -2563,6 +2843,11 @@ Follow [REQ010](../deliverables/user/REQ-20261010-ATS-010.md),
 and the [domain/TLS runbook](../deploy/single-vps/runbooks/domain-tls.md).
 Earlier dated checkpoints below retain their original observation boundaries.
 
+</details>
+
+<details>
+<summary>October 10 · Host setup and recovery planning</summary>
+
 ### 2026-10-10 JDBC Verification and Configuration Readiness
 
 **REQ009 native JDBC PASS; host and Windows cleanup complete; production HOLD.**
@@ -2900,6 +3185,11 @@ The dated 53,020 KRW server + 1,100 KRW average 50GB storage example is not an
 all-in ceiling; external retrieval and other charges are separate. Restic does
 not guarantee fixed storage, zero retrieval cost or recovery success.
 
+</details>
+
+<details>
+<summary>September 29 and October 3 · Source review and stage A</summary>
+
 ### Preserved 2026-09-29 Evidence Refresh
 
 Read this entry before judging implementation, verification or hosting readiness.
@@ -2943,208 +3233,4 @@ alert recipients. Named-target remote/DB/secret/external-send actions need their
 own confirmation. General public access and LIVE payment/refund remain separate.
 No price or provider term was refreshed here.
 
-### Evidence Reading Order
-
-1. Verify the actual branch, HEAD, working-tree changes and source/artifact identity;
-   a dated commit or process receipt is not a current deployment check.
-2. Follow the latest relevant REQ/WI closeout and dated addenda before using an
-   earlier failure, pending item or default setting to claim a feature is absent
-   or unverified. Use [dated checkpoints](#current-v1-baseline) to locate evidence.
-3. Identify effective configuration provenance and test environment. The tracked
-   [mail defaults](../src/main/resources/application.yml) (`localhost:1025`) do
-   not prove effective runtime settings. [WI012](../deliverables/agent/WI-20260908-ATS-012-evidence-pack.md#ma-execution-record-2026-09-08-kst)
-   records selected external mail keys mapped into backend child-process overrides;
-   preserve that provenance without reading/publishing private configuration bodies.
-4. Report verification date, environment, evidence owner and limits separately
-   from document edit date. Historical `deliverables/`, SR and audit records retain
-   their original dates; current entries link the superseding completion.
-5. For future sizing/cost work, separate measured values (date/environment/unit),
-   dated workload assumptions and unverified provider terms. Recheck target
-   traffic/overage/backup/pricing terms only in that later approved work; this WI
-   refreshes no forecast or price and makes no hosting or architecture decision.
-
-## Document Overview by Category
-
-| Category | Document Count | Index File | Description |
-| ---------- | ------- | ------------------------------------------ | -------------------- |
-| Architecture | 1 | [Architecture Index](architecture/index.md) | High-level design/principles |
-| Design | 30 | [Design Index](design/index.md) | Meta + ATStudio domain design (API, DB, use cases, protocol references) |
-| Policies | 8 | [Policies Index](policies/index.md) | Operational policy documents |
-| Standards | 13 | [Standards Index](standards/index.md) | Standard documents and reference assets |
-| Templates | 18 | [Templates Index](templates/index.md) | Document/artifact templates |
-| Registry | 6 | [Registry Index](registry/index.md) | Asset/context/project registries and V1 artifact retention |
-| Audit | 6 | [Audit Index](audit/index.md) | Audit reports and remediation baselines |
-| Client | 8 | [Client Index](client/index.md) | Easy client acceptance testing guides and SR intake references |
-| Payment | 7 | [Payment Index](payment/index.md) | Payment system guide, flows, operations, acceptance checklist, and client brief |
-| SR | 100 | [SR Index](SR/index.md) | Screen Review items (SR-01~90, SR-92~101) |
-| Retrospective | 4 | [Retrospective Index](retrospective/index.md) | Engineering lessons, domain design, kick.md, process |
-| ADR | 1 | [ADR Index](adr/index.md) | Decision records |
-| UI | 3 | [UI Index](ui/index.md) | Screen inventory, flow, and modal planning documents |
-| Eval | 0 | [Eval Index](eval/index.md) | Evaluation documents |
-
-**Total Document Count**: Recursive Markdown file counts in the categories above,
-excluding `index.md` files and including retained historical/reference files.
-Current total: **205**. This documentation inventory is separate from the
-205-path artifact-cleanup baseline.
-
-## Required Documents Mapping by Role
-
-### MA (Main Agent)
-
-- **Required (design)**: [System Design](architecture/system-design.md)
-- **Required (rules)**: `AGENTS.md` (root, primary) — Orchestration gates, routing rules, Tier 0, workspace structure
-- **Claude Entry Point**: `CLAUDE.md` (root, active) — Active operating instructions for Claude Code sessions; must stay aligned with `AGENTS.md`
-- **Policies**: [Policy Documents](policies/)
-- **Standards (including Tier 0)**: [Standards Documents](standards/)
-
-### Subagents / Skills
-
-- **Subagents (Source of Truth)**: `.claude/agents/` — Context provided via WI handoff packets
-- **Skills (Codex-exposed)**: `.agents/skills/`
-- **Skills (Claude-facing assets)**: `.claude/skills/`
-
-## Project-specific Document Overview
-
-### PRJ-ATS-001: ATStudio (Shorts Music Marketplace)
-
-| Category | Document | Description |
-|----------|----------|-------------|
-| Standards | [core-principles.md](standards/core-principles.md) | Section 13: ATStudio Domain Principles |
-| Standards | [development-standards.md](standards/development-standards.md) | Section 2A: Java/Spring Boot Coding Standards |
-| Standards | [dto-standards.md](standards/dto-standards.md) | Entity/DTO separation, ResponseDTO, RequestDTO |
-| Standards | [exception-handling.md](standards/exception-handling.md) | Business/Technic exceptions, GlobalExceptionHandler |
-| Standards | [frontend-standards.md](standards/frontend-standards.md) | React + TypeScript architecture (Phase 2 — active) |
-| Standards | [glossary.md](standards/glossary.md) | Section 3-A: ATStudio Domain Terms |
-| Policies | [security-policy.md](policies/security-policy.md) | Section 6: JWT/MySQL Secrets Management |
-| Registry | [project-registry.md](registry/project-registry.md) | PRJ-ATS-001 registration |
-| Client | [testing-guide.md](client/testing-guide.md) | External testing guide and SR intake reference set |
-| Payment | [payment/index.md](payment/index.md) | Payment documentation pack for current subscription payment system |
-| Config | `.claude/config/workspace.json`, `.claude/config/context-injection-rules.json` | ATStudio routing, tech_stack, context injection |
-
-- **Tech Stack**: Java 17, Spring Boot 4.x, MySQL 8.x + React 18, TypeScript 5.6, Vite 6 (Phase 2 — active)
-- **Project Stats: Pre-WI014 recorded snapshot (not recounted)**: 150 method-level REST mappings, 43 DB tables / 43 JPA entities, recorded disposable MySQL manifest (43 tables, 511 columns, 175 indexes, 91 foreign keys, 6 plans/plan keys, zero forbidden tables/columns, SHA-256 `b177b34780fabc75ea8b4608a0d210167a81d414d2778cc1d1dc5c0e39c8fea4`), 53 distinct screen UIs, 13 agents
-- **Screen Count Unit**: 53 distinct visual page UIs = 53 `createLazyPage(...)` declarations, including 2 error screens. The router separately contains 56 path routes plus 1 index redirect; reused pages are not additional screens.
-- **Phase 2 Freshness**: React/Vite SPA uses the [current V1 baseline](#current-v1-baseline), `main`. Public access requires the operator-controlled acceptance lifecycle and a newly verified URL; historical demo URLs are never current runtime evidence.
-- **Project Registry**: See [Project Registry](registry/project-registry.md)
-
-### Current V1 Baseline
-
-**2026-09-29 documentation/source checkpoint:** local `main` HEAD is `58b1011`
-(2026-09-09 phone closeout), inspected before WI001 edits; only the current
-REQ/handoff were untracked at entry. This is not a fresh remote or runtime check.
-Use the [current decision table](#current-decision-entry) with the latest-first
-dated checkpoints below; none of their original verification dates is advanced.
-
-**2026-09-09 current WAV checkpoint (WI029):** [WI026](../deliverables/agent/WI-20260909-ATS-026-evidence-pack.md) closed source implementation and automated verification; separately approved [REQ006 / WI028](../deliverables/agent/WI-20260909-ATS-028-evidence-pack.md) then verified actual retained TEST application. The retained DB is **43 tables / 520 columns**, with nine added Track columns and one queue index. Its ALTER column ordinals differ from fresh source, so the [fresh-bootstrap manifest remains UNRECORDED](design/db-schema.md#current-source-and-mysql-verification-boundary); the earlier 511-column manifest is historical. No new DB is required or authorized by this documentation closeout.
-
-WI028 records 22 actual original/128kbps MP3 pairs PASS, MA's 20-item UI batch, interrupted-processing retry, list/detail seek and refresh/manual resume. The [2026-09-09 user-acceptance follow-up](../deliverables/agent/WI-20260909-ATS-028-evidence-pack.md#user-acceptance-follow-up-2026-09-09) closes only human-assisted actual-phone download-save/open-play: **PASS**, from MA-reviewed native download-complete notification and user-confirmed local playback. Earlier in-app native-event UNKNOWN and separate API original SHA-256 PASS remain distinct; neither establishes phone-local bytes/SHA, whole-duration playback or desktop/all-mobile coverage. MA confirmed test33-only follow-up deactivation and logout. The ten historical missing references and strict-on-startup=false remain, so production SR-93 stays **HOLD**. See [runtime coverage and limits](design/runtime-storage-operations.md#actual-retained-runtime-verification-addendum-2026-09-09). WI029 performs documentation checks only, not a new runtime or suite run; commit/push closeout is MA-owned under [REQ007](../deliverables/user/REQ-20260909-ATS-007.md).
-
-**2026-09-09 reconstruction delivery and local staging checkpoint:** [REQ004's final receipt](../deliverables/user/REQ-20260909-ATS-004.md#ma-delivery-receipt) records WI020 PASS and published/remote-clone-verified source/history at `65b8cce9d7c60370d761e3e6d3c34821a7c7e675`. WI021/WI022 completed the morning local-only private handoff, including the dump and copy/hash checks. This non-atomic pre-WAV set is not a current post-WAV recovery point; encryption, off-device upload and actual restored-runtime proof remain open. See the [reconstruction guide](../scripts/reconstruction/README.md#5-private-recovery-inventory-and-keyring).
-
-**Earlier 2026-09-09 WI015 checkpoint (historical):** MA confirmed `main=origin/main` at documentation checkpoint `1c467d1` before that follow-up. Product `2d47504` was already pushed and applied to the named TEST runtime under [REQ-20260909-ATS-002](../deliverables/user/REQ-20260909-ATS-002.md). The [WI015 runtime record](payment/index.md#2026-09-09-source-and-runtime) separates that prior application and four HTTP 200 results from the [supplied post-restart UI check](payment/acceptance-test-checklist.md#2026-09-09-post-restart-ui-check). No new live checks or full suites were run for that documentation follow-up. Production SR-93 remained **HOLD**; its target gates were not closed by TEST application or limited user UI evidence.
-
-**2026-09-08 Gmail closeout checkpoint:** [WI011/WI012 mail closeout](payment/index.md#wi011wi012-mail-and-documentation-closeout-2026-09-08) confirms the bounded results in the decision table. WI012's final receipt supersedes WI011's residual pending-link fragment, not its original send history. Base mail defaults are not evidence that these checks never occurred.
-
-**Historical 2026-09-08 checkpoint:** The following source/runtime and review boundaries remain dated history, superseded by the update above and the later remediation record in SR-93.
-
-- **Source checkout (2026-09-08)**: `main` is the official V1 source baseline in the root `ATStudio` checkout under the latest [REQ-20260908-ATS-003 approval](../deliverables/user/REQ-20260908-ATS-003.md). The retired client worktree is not a maintained baseline; its temporary thumbnail policy is preserved as history and is not imported into `main`.
-- **Commit boundaries**: Product delivery is `7eae086c899cd4534be69da03bbc1cc55fe4349d`. The later mail-documentation closeout, `53284823b2824d04ee364f4c3f0ec9e8adeb4635`, was pushed before main unification. Neither that documentation commit nor WI014 changes the product baseline.
-- **Historical references**: Earlier branch names, Vite 6.4.3 observations, commit IDs, counts and acceptance records remain dated evidence. The [WI013 decision register](../deliverables/agent/WI-20260908-ATS-013-branch-decision-register.md) records the pre-promotion assessment; the latest REQ approval supersedes its original branch recommendation.
-- **Runtime and approval**: Git promotion does not restart or deploy the public runtime and is not deployed-production or security approval. Use the [dated source/runtime and mail evidence](payment/index.md#2026-09-08-source-and-runtime) for the WI009-WI012 boundaries. [SR-93 and target-production gates](SR/SR-93.md#remaining-production-gates) remain OPEN; the production target and bounded security review require separate work.
-
-## Starting Point Guides
-
-### Development Reconstruction
-
-Start with the [root README](../README.md) and
-[development reconstruction guide](../scripts/reconstruction/README.md) for
-toolchain setup, read-only source preflight, selected local configuration and
-private DB/media/keyring restore gates. A source check or same-PC clean build
-is not a new-PC/full restore or production approval. The historical retention
-register below locates recovered records; private originals remain separate.
-
-### Current Operations And Historical Evidence
-
-Use the current design, policy, client and payment guides for operations.
-`deliverables/`, `docs/SR/`, `docs/audit/` and `docs/retrospective/` contain dated
-work records, not fresh runtime or production approval. The
-[V1 artifact retention register](registry/v1-artifact-retention-20260909.md)
-maps the approved 205-path historical set and its latest reviewed retention
-decisions, including recovered development documents. Use its per-entry
-classification for Git availability. A remote checkout includes no private
-archive or raw evidence.
-Historical literal paths are register lookup keys, not setup dependencies.
-The [development history recovery register](registry/development-history-recovery-20260909.md)
-provides per-document recovery rationale and provenance for reviewed public history.
-
-### New Users (First Time)
-
-1. **`AGENTS.md`** (root): Current Codex work workflow, orchestration gates, routing — **start here** ⭐
-2. **[System Design](architecture/system-design.md)**: Big picture/principles and migration-state architecture
-3. **[Kickoff Prompt Template](templates/ma-session-kickoff-prompt.md)**: Copy-paste for new sessions
-4. **`CLAUDE.md`** (root): Active entry point for Claude Code sessions and Claude-oriented handoffs
-
-### External Testers / Client Review
-
-1. **[Client Testing Guide](client/testing-guide.md)**: External tester entry point and preparation notes
-2. **[Quick Checklist](client/1-quick-checklist.md)**: Short first-pass acceptance review
-3. **[Full Feature Checklist](client/2-full-feature-checklist.md)**: Full client-facing acceptance checklist
-4. **[Admin Checklist](client/3-admin-checklist.md)**: Admin-page acceptance review
-5. **[Payment Client Brief](payment/client-brief.md)**: Draft payment-system explanation for client-facing review
-
-### Payment System Review
-
-1. **[Payment Documentation Pack](payment/index.md)**: Start here for payment feature scope and reading order
-2. **[Payment Feature Inventory](payment/feature-inventory.md)**: Current implemented payment capabilities
-3. **[Payment Acceptance Test Checklist](payment/acceptance-test-checklist.md)**: Payment-specific acceptance test checklist
-
-### Document Authors
-
-1. **[Documentation Standards](standards/documentation-standards.md)**: Documentation writing standards
-2. **[Glossary](standards/glossary.md)**: Standard glossary
-3. **[Glossary Sources (official)](standards/glossary-sources.md)**: Terminology standard sources
-
-### Agent Developers
-
-1. **[System Design](architecture/system-design.md)**: Overall design (SoT for agent roles)
-2. **[Development Standards](standards/development-standards.md)**: Development standards
-3. **[Evidence Pack Standard](standards/evidence-pack-standard.md)**: Evidence pack required fields/reproduction/pointer specification
-4. **Agent definitions (SoT)**: `.claude/agents/*.md` — 13 agents (ps, eo, sa, se, re, pg, tr, uv, docops, qa, qa-fe, qa-integ, cr)
-5. **Codex-exposed skills**: `.agents/skills/*` — Runtime-facing project skills used in current Codex sessions
-
-## Document Scope Classification
-
-Documents are classified by scope for context injection to domain projects.
-
-### Meta-only (Exclude for Domain Projects)
-
-These documents describe meta framework operation. **DO NOT inject for ATStudio domain work** unless explicitly needed:
-
-| Category | Documents | Purpose |
-|----------|-----------|---------|
-| Architecture | `system-design.md` | MA+Subagent architecture |
-| Design | `base-agent.md` (archived), `protocols/agent-communication.md` | Agent design/A2A protocol |
-| Standards | `evidence-pack-standard.md`, `evolution-pattern.md` | Meta internal standards |
-| Policies | `template-governance.md`, `future-policy-stubs.md` | Meta governance |
-| Registry | `project-registry.md`, `context-registry.md`, `asset-registry.md`, `workboard.md` | Meta work management; the V1 artifact retention register is ATS-specific |
-
-### Universal (Apply to All Projects)
-
-These documents apply to all projects including domain projects:
-
-| Category | Documents | Purpose |
-|----------|-----------|---------|
-| Standards | `core-principles.md`, `development-standards.md`, `documentation-standards.md` | Tier 0 constitution |
-| Standards | `prompt-caching-strategy.md`, `glossary.md`, `glossary-sources.md`, `pricing-sources.md` | Standards/references |
-| Policies | `security-policy.md`, `execution-policy.md`, `quality-gates.md` | Security/quality |
-| Policies | `access-control-policy.md`, `versioning-policy.md`, `archive-policy.md` | Access/versioning/archive lifecycle |
-| ADR | All decision records | Architectural decisions |
-
-**Rule**: For ATStudio (`ATS`) domain work, exclude meta-only documents from context injection unless explicitly required.
-
-## Document Update Rules
-
-- Document count by category is managed in category indexes
-- Required documents mapping by role is managed in this file
-- Project-specific documents refer to project sections in category indexes
-- **Document scope classification is managed in this file** (meta-only vs universal)
+</details>

@@ -1,6 +1,6 @@
 ---
-version: 1.1
-last_updated: 2026-09-29
+version: 1.2
+last_updated: 2026-12-23
 project: ATS
 owner: SE
 category: guide
@@ -8,6 +8,8 @@ status: active
 dependencies:
   - path: docs/index.md
     reason: Current decision entry and dated verification boundaries
+  - path: docs/current-operations.md
+    reason: Pilot restrictions and open release decisions
   - path: scripts/reconstruction/README.md
     reason: Development reconstruction and private restore boundaries
 ---
@@ -17,16 +19,11 @@ dependencies:
 ATStudio (customer-facing brand **AT.M**) is a Shorts music marketplace with a
 Java 17 / Spring Boot backend and a React / TypeScript SPA in `frontend/`.
 
-**Start with the [development reconstruction guide](scripts/reconstruction/README.md).**
-A checkout restores source and reviewed documents. It does not restore secrets,
-the database, media, private attachments, or a running service.
-
-For current capability or hosting-readiness judgments, first use the
-[current decision entry](docs/index.md#current-decision-entry). It links the
-latest dated Gmail, WAV/MP3, phone and source/history completion evidence and
-the separate production/restore gates. Check actual Git/source identity,
-effective configuration provenance and the tested environment before claiming
-something is absent or unverified. A document edit date is not a runtime test.
+| Task | Start here |
+| --- | --- |
+| Check what is open | [Current operations](docs/current-operations.md) covers B2, download restrictions, backup evidence, mail and sales decisions. |
+| Rebuild a development environment | [Development reconstruction](scripts/reconstruction/README.md) starts from the source checks below. Secrets, databases, media, private attachments and running services require separate recovery. |
+| Trace a decision | [Decision entry](docs/index.md#current-decision-entry) links the approved scope, dated evidence and historical checkpoints. |
 
 ## Working Context
 
@@ -55,6 +52,14 @@ does not install dependencies, load private settings, connect to MySQL, launch
 servers or contact Providers. `ok=true` is a source-check result, not recovery
 or runtime readiness. See the guide for tools, source validation and the
 separately authorized local/fresh/retained-data paths.
+
+## Build retention
+
+Keep disposable output in a separate, short-lived directory for each run.
+Preserve approved runtime and rollback packages, current rehearsals, recovery
+inputs and their evidence. Before retiring an output, check scripts, scheduled
+tasks, pinned hashes and handoff references for dependencies. Keep anything
+unresolved. This guidance introduces no automatic cleanup.
 
 ## Related Documents
 
