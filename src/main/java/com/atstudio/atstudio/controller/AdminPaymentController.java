@@ -305,6 +305,7 @@ public class AdminPaymentController {
                 incidentId,
                 userDetails,
                 request.status(),
-                request.note()));
+                request.note(),
+                request.expectedRevision()));
     }
 }

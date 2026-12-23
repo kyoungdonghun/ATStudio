@@ -23,6 +23,7 @@ import com.atstudio.atstudio.entity.enums.PaymentProviderType;
 import com.atstudio.atstudio.entity.enums.PaymentPurpose;
 import com.atstudio.atstudio.entity.enums.PaymentRefundStatus;
 import com.atstudio.atstudio.entity.enums.SubscriptionStatus;
+import com.atstudio.atstudio.entity.enums.UserRole;
 import com.atstudio.atstudio.repository.BillingAgreementRepository;
 import com.atstudio.atstudio.repository.PaymentEntitlementCorrectionRepository;
 import com.atstudio.atstudio.repository.PaymentOrderRepository;
@@ -109,7 +110,7 @@ public class AdminPaymentEntitlementCorrectionService {
                         RECURRING_PROVIDER)
                 .orElse(null);
 
-        String invalidReason = invalidReason(refund, current, targetSubscription, request);
+        CorrectionIssue issue = validateTarget(refund, current, targetSubscription, request, agreement);
         return ResponseDTO.<AdminPaymentEntitlementCorrectionPreviewResponse>builder()
                 .data(AdminPaymentEntitlementCorrectionPreviewResponse.of(
                         refund,
@@ -117,8 +118,8 @@ public class AdminPaymentEntitlementCorrectionService {
                         targetSubscription,
                         request,
                         agreement,
-                        invalidReason == null,
-                        invalidReason))
+                        issue == null,
+                        issue == null ? null : issue.reason()))
                 .build();
     }
 
@@ -137,7 +138,7 @@ public class AdminPaymentEntitlementCorrectionService {
                 refund.getId(), current.getId(), NON_TERMINAL_CORRECTION_STATUSES)) {
             throw new BusinessException(BUSINESS_ERROR.RESOURCE_DUPLICATE);
         }
-        validateCorrectable(refund, current, targetSubscription, request);
+        validateCorrectable(refund, current, targetSubscription, request, agreement);
         User actor = resolveActor(actorDetails);
 
         PaymentEntitlementCorrection correction = correctionRepository.save(PaymentEntitlementCorrection.builder()
@@ -206,6 +207,7 @@ public class AdminPaymentEntitlementCorrectionService {
             AdminPaymentEntitlementCorrectionExecuteRequest request) {
         PaymentEntitlementCorrection correction = findCorrectionForUpdate(correctionId);
         if (correction.getStatus() == PaymentEntitlementCorrectionStatus.SUCCEEDED) {
+            resolveActor(actorDetails);
             return ResponseDTO.<AdminPaymentEntitlementCorrectionResponse>builder()
                     .data(AdminPaymentEntitlementCorrectionResponse.from(correction))
                     .build();
@@ -224,8 +226,39 @@ public class AdminPaymentEntitlementCorrectionService {
         }
         assertNoProviderOutcomePending(agreement);
 
+        Subscription target = subscriptionRepository.findByIdForUpdate(correction.getTargetSubscription().getId())
+                .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.SUBSCRIPTION_NOT_FOUND));
+        CorrectionIssue issue;
+        if (periodCorrection == null) {
+            var approved = new AdminPaymentEntitlementCorrectionRequest(correction.getPaymentRefund().getId(),
+                    target.getId(), correction.getTargetBillingCycle(), correction.getTargetStatus(),
+                    correction.getTargetExpiresAt(), correction.isClearPendingChange(),
+                    correction.isCancelBillingAgreement(), correction.getReasonNote());
+            issue = validateTarget(correction.getPaymentRefund(), current, target, approved, agreement);
+        } else {
+            // Paid periods use their own date and disposition rules. A past order never assigns today's plan.
+            issue = planIssue(correction.getPaymentRefund(), target);
+            if (issue == null && correction.getTargetStatus() == SubscriptionStatus.CANCELLED
+                    && correction.getTargetExpiresAt().isBefore(LocalDate.now(PilotAccess.SEOUL))
+                    && correction.getTargetExpiresAt().isBefore(current.getExpiresAt())
+                    && correction.isCancelBillingAgreement() && correction.isClearPendingChange()) {
+                issue = elapsedTarget();
+            }
+        }
+        if (issue != null && issue.finalCode() == null) {
+            throw new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION);
+        }
+        User actor = resolveActor(actorDetails);
+        if (issue != null && (periodCorrection == null || periodCorrection.targetsCurrentPeriod(correction, current))) {
+            var action = correction.markFailed(issue.finalCode(), issue.reason());
+            auditLogService.recordPaymentEntitlementCorrectionEvent(actorDetails, correction, action,
+                    PaymentEntitlementCorrectionStatus.APPROVED, correction.getStatus(), issue.finalCode());
+            return ResponseDTO.<AdminPaymentEntitlementCorrectionResponse>builder()
+                    .data(AdminPaymentEntitlementCorrectionResponse.from(correction)).build();
+        }
+
         PaymentEntitlementCorrectionStatus beforeProcessing = correction.getStatus();
-        PaymentOperationAuditAction processingAction = correction.markProcessing(resolveActor(actorDetails));
+        PaymentOperationAuditAction processingAction = correction.markProcessing(actor);
         auditLogService.recordPaymentEntitlementCorrectionEvent(
                 actorDetails,
                 correction,
@@ -245,9 +278,7 @@ public class AdminPaymentEntitlementCorrectionService {
 
         BillingAgreementStatus afterAgreementStatus = correction.getBeforeBillingAgreementStatus();
         if (currentOrder && correction.isCancelBillingAgreement()) {
-            if (agreement != null
-                    && agreement.getStatus() != BillingAgreementStatus.CANCELLED
-                    && agreement.getStatus() != BillingAgreementStatus.EXPIRED) {
+            if (agreement != null && agreement.canCancelLocally()) {
                 agreement.cancel();
             }
             afterAgreementStatus = agreement == null ? null : agreement.getStatus();
@@ -290,46 +321,70 @@ public class AdminPaymentEntitlementCorrectionService {
             PaymentRefund refund,
             UserSubscription current,
             Subscription targetSubscription,
-            AdminPaymentEntitlementCorrectionRequest request) {
-        String reason = invalidReason(refund, current, targetSubscription, request);
-        if (reason != null) {
+            AdminPaymentEntitlementCorrectionRequest request,
+            BillingAgreement agreement) {
+        CorrectionIssue issue = validateTarget(refund, current, targetSubscription, request, agreement);
+        if (issue != null) {
             throw new BusinessException(
                     BUSINESS_ERROR.INVALID_ARGUMENT,
-                    new IllegalStateException(reason));
+                    new IllegalStateException(issue.reason()));
         }
     }
 
-    private String invalidReason(
+    // Only an explicit final code may close an approved correction. All other issues keep it on hold.
+    private record CorrectionIssue(String reason, String finalCode) {
+        CorrectionIssue(String reason) {
+            this(reason, null);
+        }
+    }
+
+    private CorrectionIssue validateTarget(
             PaymentRefund refund,
             UserSubscription current,
             Subscription targetSubscription,
-            AdminPaymentEntitlementCorrectionRequest request) {
+            AdminPaymentEntitlementCorrectionRequest request,
+            BillingAgreement agreement) {
         if (refund.getStatus() != PaymentRefundStatus.SUCCEEDED) {
-            return "Only succeeded refund records can receive entitlement correction.";
+            return new CorrectionIssue("Only succeeded refund records can receive entitlement correction.");
         }
         if (current == null || current.getUser() == null || current.getSubscription() == null) {
-            return "Linked user subscription is missing required state.";
+            return new CorrectionIssue("Linked user subscription is missing required state.");
         }
         if (!Objects.equals(refund.getUser().getId(), current.getUser().getId())) {
-            return "Refund owner and subscription owner do not match.";
+            return new CorrectionIssue("Refund owner and subscription owner do not match.");
         }
-        if (targetSubscription.getUserType() != refund.getUser().getUserType()) {
-            return "Target subscription user type does not match refund owner.";
+        CorrectionIssue planIssue = planIssue(refund, targetSubscription);
+        if (planIssue != null) return planIssue;
+        if (periodCorrection != null) {
+            String reason = periodCorrection.invalidReason(refund, current, request);
+            return reason == null ? null : new CorrectionIssue(reason);
         }
-        if (!targetSubscription.isActive()) {
-            return "Target subscription is inactive.";
-        }
-        if (periodCorrection != null) return periodCorrection.invalidReason(refund, current, request);
         if (request.targetStatus() == SubscriptionStatus.EXPIRED
                 && request.targetExpiresAt().isAfter(LocalDate.now())) {
-            return "Expired subscriptions must not have a future expiration date.";
+            return new CorrectionIssue("Expired subscriptions must not have a future expiration date.");
         }
         if (request.targetStatus() != SubscriptionStatus.EXPIRED
                 && request.targetExpiresAt().isBefore(LocalDate.now())) {
-            return "Active or cancelled subscriptions must not have a past expiration date.";
+            return elapsedTarget();
         }
-        if (isNoOp(current, request, targetSubscription)) {
-            return "Entitlement correction target is identical to the current subscription state.";
+        if (isNoOp(current, request, targetSubscription, agreement)) {
+            return new CorrectionIssue("Entitlement correction target is identical to the current subscription state.");
+        }
+        return null;
+    }
+
+    private CorrectionIssue elapsedTarget() {
+        return new CorrectionIssue("Active or cancelled subscriptions must not have a past expiration date.",
+                "TARGET_EXPIRY_ELAPSED");
+    }
+
+    private CorrectionIssue planIssue(PaymentRefund refund, Subscription targetSubscription) {
+        if (targetSubscription.getUserType() != refund.getUser().getUserType()) {
+            return new CorrectionIssue("Target subscription user type does not match refund owner.",
+                    "TARGET_USER_TYPE_MISMATCH");
+        }
+        if (!targetSubscription.isActive()) {
+            return new CorrectionIssue("Target subscription is inactive.", "TARGET_PLAN_INACTIVE");
         }
         return null;
     }
@@ -337,14 +392,16 @@ public class AdminPaymentEntitlementCorrectionService {
     private boolean isNoOp(
             UserSubscription current,
             AdminPaymentEntitlementCorrectionRequest request,
-            Subscription targetSubscription) {
+            Subscription targetSubscription,
+            BillingAgreement agreement) {
         boolean sameState = Objects.equals(current.getSubscription().getId(), targetSubscription.getId())
                 && current.getBillingCycle() == request.targetBillingCycle()
                 && current.getStatus() == request.targetStatus()
                 && Objects.equals(current.getExpiresAt(), request.targetExpiresAt());
         boolean pendingNoOp = !request.clearPendingChange()
                 || (current.getPendingSubscription() == null && current.getPendingBillingCycle() == null);
-        return sameState && pendingNoOp && !request.cancelBillingAgreement();
+        boolean agreementNoOp = !request.cancelBillingAgreement() || agreement == null || !agreement.canCancelLocally();
+        return sameState && pendingNoOp && agreementNoOp;
     }
 
     private boolean matchesBeforeState(
@@ -401,12 +458,12 @@ public class AdminPaymentEntitlementCorrectionService {
     }
 
     private User resolveActor(CustomUserDetails actorDetails) {
-        User actor = actorDetails == null || actorDetails.getId() == null
-                ? null : userRepository.findById(actorDetails.getId()).orElse(null);
-        if (periodCorrection != null && (actor == null || actor.isDeleted()
-                || actor.getRole() != com.atstudio.atstudio.entity.enums.UserRole.ADMIN)) {
+        if (actorDetails == null || actorDetails.getId() == null || actorDetails.getRole() != UserRole.ADMIN
+                || !actorDetails.isEnabled()) {
             throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS);
         }
-        return actor;
+        return userRepository.findByIdForUpdate(actorDetails.getId())
+                .filter(actor -> !actor.isDeleted() && actor.getRole() == UserRole.ADMIN)
+                .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS));
     }
 }

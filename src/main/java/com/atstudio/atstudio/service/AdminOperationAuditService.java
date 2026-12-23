@@ -68,6 +68,18 @@ public class AdminOperationAuditService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
+    public void recordUserSubscriptionCorrectionFailure(Long actorID, AdminSubscriptionCorrection correction,
+                                                        String unchangedState) {
+        auditLogRepository.save(AdminOperationAuditLog.builder()
+                .action(AdminOperationAuditAction.USER_SUBSCRIPTION_CORRECTION)
+                .targetType(AdminOperationAuditTargetType.USER_SUBSCRIPTION)
+                .targetId(correction.getUserSubscription().getId()).actorUserId(actorID)
+                .outcome(AdminOperationAuditOutcome.FAILED)
+                .beforeState(unchangedState).afterState(unchangedState)
+                .reasonCode(correction.getFailureCode()).build());
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
     public void recordUserSubscriptionCorrectionSuccess(
             Long actorUserID,
             AdminSubscriptionCorrection correction,

@@ -2,11 +2,14 @@ package com.atstudio.atstudio.service;
 
 import com.atstudio.atstudio.common.dto.PageInfo;
 import com.atstudio.atstudio.common.dto.ResponseDTO;
+import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
+import com.atstudio.atstudio.common.exception.BusinessException;
 import com.atstudio.atstudio.dto.payment.AdminPaymentReconciliationIncidentResponse;
 import com.atstudio.atstudio.entity.PaymentReconciliationIncident;
 import com.atstudio.atstudio.entity.enums.PaymentReconciliationIncidentStatus;
 import com.atstudio.atstudio.repository.PaymentReconciliationIncidentRepository;
 import com.atstudio.atstudio.security.CustomUserDetails;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -21,6 +24,7 @@ public class AdminPaymentIncidentService {
     private final PaymentReconciliationIncidentRepository incidentRepository;
     private final PaymentReconciliationIncidentService incidentService;
     private final PaymentOperationAuditLogService auditLogService;
+    private final EntityManager entityManager;
 
     @Transactional(readOnly = true)
     public ResponseDTO<AdminPaymentReconciliationIncidentResponse> listIncidents(
@@ -41,10 +45,13 @@ public class AdminPaymentIncidentService {
             Long incidentId,
             CustomUserDetails actorDetails,
             PaymentReconciliationIncidentStatus status,
-            String note) {
-        PaymentReconciliationIncident existing = incidentRepository.findById(incidentId)
-                .orElseThrow(() -> new com.atstudio.atstudio.common.exception.BusinessException(
-                        com.atstudio.atstudio.common.exception.BUSINESS_ERROR.RESOURCE_NOT_FOUND));
+            String note,
+            String expectedRevision) {
+        PaymentReconciliationIncident existing = incidentRepository.findByIdForUpdate(incidentId)
+                .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
+        if (!AdminPaymentReconciliationIncidentResponse.revisionOf(existing).equals(expectedRevision)) {
+            throw new BusinessException(BUSINESS_ERROR.PAYMENT_INCIDENT_CHANGED);
+        }
         PaymentReconciliationIncidentStatus beforeStatus = existing.getStatus();
         PaymentReconciliationIncident incident = incidentService.changeStatus(incidentId, status, note);
         auditLogService.recordReconciliationIncidentStatusUpdate(
@@ -53,6 +60,9 @@ public class AdminPaymentIncidentService {
                 beforeStatus,
                 incident.getStatus(),
                 note);
+        // Return the same persisted timestamp precision that a subsequent GET will see.
+        entityManager.flush();
+        entityManager.refresh(incident);
         return ResponseDTO.<AdminPaymentReconciliationIncidentResponse>builder()
                 .data(AdminPaymentReconciliationIncidentResponse.from(incident))
                 .build();

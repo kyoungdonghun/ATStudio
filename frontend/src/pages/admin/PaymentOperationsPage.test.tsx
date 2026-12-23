@@ -161,6 +161,7 @@ function pageWith<T>(items: T[]): PagedResponse<T> {
 
 const incident: AdminPaymentReconciliationIncident = {
   id: 7,
+  revision: 'snapshot',
   dedupeKey: 'incident-7',
   issueType: 'STATUS_MISMATCH',
   status: 'OPEN',
@@ -814,6 +815,11 @@ describe('PaymentOperationsPage latest-request-wins', () => {
       expect(mocks.fetchAdminPaymentReconciliationIncidents).toHaveBeenCalledTimes(2),
     );
     expect(mocks.fetchAdminPaymentReconciliationIncidents).toHaveBeenCalledTimes(2);
+    expect(mocks.updateAdminPaymentReconciliationIncidentStatus).toHaveBeenCalledWith(7, {
+      status: 'OPEN',
+      expectedRevision: 'snapshot',
+      note: undefined,
+    });
     expect(mocks.showToast).toHaveBeenCalledWith(
       'success',
       '결제 점검 이슈 상태가 저장되었습니다.',

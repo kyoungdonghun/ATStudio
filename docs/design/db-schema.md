@@ -1,6 +1,6 @@
 ---
-version: 24.5
-last_updated: 2026-09-09
+version: 24.6
+last_updated: 2026-12-23
 project: ATS
 owner: SA
 category: design
@@ -20,7 +20,7 @@ dependencies:
     reason: Actual retained migration and independently checked additive definitions
 ---
 
-# ATStudio DB Schema Definition v24.5
+# ATStudio DB Schema Definition v24.6
 
 ## V1 Baseline
 
@@ -309,9 +309,15 @@ backfill, file deletion or binary rollback is authorized. See the
 - `admin_subscription_corrections` is separate from refund-linked
   `payment_entitlement_corrections`. It records a local entitlement target,
   reason, approval/execution state, actors, timestamps, and failure state.
-- Local correction may update `user_subscriptions` and local
+- Ordinary local correction may update `user_subscriptions` and local
   `billing_agreements` state after revalidation and ordered locking. It does not
-  create a provider charge, refund, billing-key deletion, or email side effect.
+  charge, refund or delete a billing key. Successful execution registers a
+  change notice in `billing_mail_notices` when billing mail is enabled.
+  Registration does not establish delivery.
+- In the sales domain, general correction can restore only the plan, billing
+  cycle and expiry backed by one eligible paid period. It leaves the payment
+  order, payment, period, entitlement, pending change and agreement intact.
+  See [general subscription correction](api-spec.md#general-subscription-correction).
 
 ### Official Download
 

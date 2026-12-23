@@ -21,7 +21,15 @@ public interface PaymentSettlementRepository extends JpaRepository<PaymentSettle
 
     Optional<PaymentSettlement> findByDeduplicationKey(String deduplicationKey);
 
-    boolean existsByOrderIdAndSourceNot(String orderId, PaymentSettlementSource source);
+    @Query("""
+            select count(s) > 0 from PaymentSettlement s
+            where s.source <> :systemSource
+              and (s.orderId = :orderId or (s.subscriptionPayment.id = :paymentId and s.status = :matched))
+            """)
+    boolean existsProviderEvidence(@Param("orderId") String orderId,
+                                   @Param("paymentId") Long paymentId,
+                                   @Param("systemSource") PaymentSettlementSource systemSource,
+                                   @Param("matched") PaymentSettlementStatus matched);
 
     @EntityGraph(attributePaths = {"user", "paymentOrder", "subscriptionPayment", "ignoredBy"})
     Optional<PaymentSettlement> findWithGraphById(Long id);

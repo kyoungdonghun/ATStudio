@@ -1,5 +1,7 @@
 package com.atstudio.atstudio.service;
 
+import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
+import com.atstudio.atstudio.common.exception.BusinessException;
 import com.atstudio.atstudio.dto.payment.AdminPaymentReconciliationIncidentResponse;
 import com.atstudio.atstudio.entity.PaymentReconciliationIncident;
 import com.atstudio.atstudio.entity.User;
@@ -10,6 +12,7 @@ import com.atstudio.atstudio.entity.enums.UserRole;
 import com.atstudio.atstudio.entity.enums.UserType;
 import com.atstudio.atstudio.repository.PaymentReconciliationIncidentRepository;
 import com.atstudio.atstudio.security.CustomUserDetails;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,9 +25,11 @@ import java.time.LocalDateTime;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("AdminPaymentIncidentService unit tests")
@@ -33,12 +38,13 @@ class AdminPaymentIncidentServiceTest {
     @Mock PaymentReconciliationIncidentRepository incidentRepository;
     @Mock PaymentReconciliationIncidentService incidentService;
     @Mock PaymentOperationAuditLogService auditLogService;
+    @Mock EntityManager entityManager;
 
     AdminPaymentIncidentService service;
 
     @BeforeEach
     void setUp() {
-        service = new AdminPaymentIncidentService(incidentRepository, incidentService, auditLogService);
+        service = new AdminPaymentIncidentService(incidentRepository, incidentService, auditLogService, entityManager);
     }
 
     @Test
@@ -51,7 +57,7 @@ class AdminPaymentIncidentServiceTest {
                 .role(UserRole.ADMIN)
                 .build();
 
-        given(incidentRepository.findById(1L)).willReturn(Optional.of(incident));
+        given(incidentRepository.findByIdForUpdate(1L)).willReturn(Optional.of(incident));
         given(incidentService.changeStatus(
                 1L,
                 PaymentReconciliationIncidentStatus.RESOLVED,
@@ -68,7 +74,8 @@ class AdminPaymentIncidentServiceTest {
                 1L,
                 admin,
                 PaymentReconciliationIncidentStatus.RESOLVED,
-                "provider and local ledger matched").getData();
+                "provider and local ledger matched",
+                AdminPaymentReconciliationIncidentResponse.from(incident).revision()).getData();
 
         assertThat(response.status()).isEqualTo(PaymentReconciliationIncidentStatus.RESOLVED);
         verify(auditLogService).recordReconciliationIncidentStatusUpdate(
@@ -77,6 +84,29 @@ class AdminPaymentIncidentServiceTest {
                 eq(PaymentReconciliationIncidentStatus.OPEN),
                 eq(PaymentReconciliationIncidentStatus.RESOLVED),
                 eq("provider and local ledger matched"));
+    }
+
+    @Test
+    void missingRevisionOrStaleMemoOrNewDetectionCannotOverwriteTheIncident() {
+        PaymentReconciliationIncident incident = incident();
+        given(incidentRepository.findByIdForUpdate(1L)).willReturn(Optional.of(incident));
+        String first = AdminPaymentReconciliationIncidentResponse.from(incident).revision();
+        incident.changeStatus(PaymentReconciliationIncidentStatus.OPEN, "Edited elsewhere", LocalDateTime.now());
+        String second = AdminPaymentReconciliationIncidentResponse.from(incident).revision();
+        assertThat(second).isNotEqualTo(first);
+        assertConflict(null);
+        assertConflict(first);
+        ReflectionTestUtils.setField(incident, "occurrenceCount", 2);
+        assertConflict(second);
+        verifyNoInteractions(incidentService, auditLogService, entityManager);
+    }
+
+    private void assertConflict(String expectedRevision) {
+        var admin = CustomUserDetails.builder().id(99L).role(UserRole.ADMIN).build();
+        assertThatThrownBy(() -> service.updateIncidentStatus(
+                1L, admin, PaymentReconciliationIncidentStatus.RESOLVED, "Stale", expectedRevision))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(BUSINESS_ERROR.PAYMENT_INCIDENT_CHANGED));
     }
 
     private PaymentReconciliationIncident incident() {

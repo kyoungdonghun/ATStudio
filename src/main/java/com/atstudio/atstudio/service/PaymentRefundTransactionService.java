@@ -69,7 +69,7 @@ public class PaymentRefundTransactionService {
             String note,
             LocalDateTime now) {
         LocalDateTime claimedAt = requireSecondPrecision(now);
-        User actor = refundPolicy == null ? null : RefundPolicy.requireAdmin(actorDetails, userRepository);
+        User actor = RefundPolicy.requireAdmin(actorDetails, userRepository);
         if (refundPolicy != null) refundPolicy.lockExecution(refundId);
         PaymentRefund refund = findRefundForUpdate(refundId);
         PaymentRefundStatus beforeProcessing = refund.getStatus();
@@ -81,11 +81,11 @@ public class PaymentRefundTransactionService {
         PaymentOperationAuditAction processingAction;
         if (beforeProcessing == PaymentRefundStatus.APPROVED
                 || beforeProcessing == PaymentRefundStatus.PENDING_PROVIDER_CONFIRMATION) {
-            processingAction = refund.markProcessing(refundPolicy == null ? resolveActor(actorDetails) : actor, claimedAt);
+            processingAction = refund.markProcessing(actor, claimedAt);
         } else if (beforeProcessing == PaymentRefundStatus.PROCESSING
                 && isStale(previousLeaseStartedAt, claimedAt)) {
             processingAction = refund.reclaimProcessing(
-                    refundPolicy == null ? resolveActor(actorDetails) : actor,
+                    actor,
                     previousLeaseStartedAt,
                     claimedAt);
             staleReclaim = true;
@@ -390,13 +390,6 @@ public class PaymentRefundTransactionService {
     private PaymentRefund findRefundForUpdate(Long refundId) {
         return paymentRefundRepository.findByIdForUpdate(refundId)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
-    }
-
-    private User resolveActor(CustomUserDetails actorDetails) {
-        if (actorDetails == null || actorDetails.getId() == null) {
-            return null;
-        }
-        return userRepository.findById(actorDetails.getId()).orElse(null);
     }
 
     private String safeCode(String value) {

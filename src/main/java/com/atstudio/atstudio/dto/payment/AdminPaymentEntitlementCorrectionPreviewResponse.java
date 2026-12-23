@@ -67,8 +67,9 @@ public record AdminPaymentEntitlementCorrectionPreviewResponse(
                 request.clearPendingChange(),
                 request.cancelBillingAgreement(),
                 agreement == null ? null : agreement.getStatus(),
-                request.cancelBillingAgreement() ? BillingAgreementStatus.CANCELLED
-                        : agreement == null ? null : agreement.getStatus(),
+                agreement == null ? null
+                        : request.cancelBillingAgreement() && agreement.canCancelLocally()
+                                ? BillingAgreementStatus.CANCELLED : agreement.getStatus(),
                 executable,
                 reason);
     }

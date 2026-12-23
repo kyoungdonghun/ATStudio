@@ -48,7 +48,7 @@ public class UserSubscriptionController {
             @Valid @RequestBody ChangeSubscriptionRequest request,
             @AuthenticationPrincipal CustomUserDetails userDetails) {
         ChangeSubscriptionResponse response = userSubscriptionService.changeSubscription(
-                userDetails, request);
+                userDetails, request, !com.atstudio.atstudio.config.B2TestRelease.packaged());
         return ResponseEntity.ok(ResponseDTO.<ChangeSubscriptionResponse>withSingleData()
                 .message("Subscription changed")
                 .data(response)

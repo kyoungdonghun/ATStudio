@@ -180,6 +180,11 @@ public enum BUSINESS_ERROR {
             "결제 준비 요청 정보가 기존 시도와 일치하지 않습니다.",
             "claimed prepare attempt changed its authoritative tuple."),
 
+    PAYMENT_INCIDENT_CHANGED(
+            HttpStatus.CONFLICT,
+            "결제 점검 이슈가 변경되었습니다. 최신 내용을 확인한 후 다시 저장해주세요.",
+            "Payment incident revision is missing or stale."),
+
     SETTLEMENT_IMPORT_IDEMPOTENCY_KEY_INVALID(
             HttpStatus.BAD_REQUEST,
             "정식 소문자 UUIDv4 형식의 Idempotency-Key가 필요합니다.",

@@ -1,6 +1,6 @@
 ---
-version: 3.0
-last_updated: 2026-08-13
+version: 3.1
+last_updated: 2026-12-23
 project: ATS
 owner: SA
 category: design
@@ -159,6 +159,13 @@ For example, a net value unequal to gross minus refund, fee, and VAT persists
 as `MISMATCHED` evidence for review. CSV `note` remains optional operator text;
 the multipart note takes precedence when nonblank, otherwise the trimmed CSV
 note is used, and the persisted Settlement note is bounded to 500 characters.
+
+An order match may omit the provider payment key. When the CSV supplies a key,
+it must equal the local payment key exactly. A conflicting known order, missing
+linked order, different provider or unfinalized payment also produces
+`MISMATCHED` evidence. Mismatch messages do not copy raw payment keys.
+When the CSV order ID is an unknown alias, a provider payment key may still
+identify a payment with a linked order. The amount checks continue to apply.
 
 ## 6. Durable CSV Import Attempt
 
@@ -329,6 +336,11 @@ An orderless finalized payment increments `failedRows` once and returns a
 bounded error without creating a Settlement or row audit. Reconciliation row
 writes use separate `REQUIRES_NEW` transactions. Every normal response satisfies
 the same total-count invariant, and its `statusCounts` sum equals `importedRows`.
+
+Provider evidence includes any imported row with the same order ID, even if
+the amounts differ. A `MATCHED` provider row linked to the payment also counts
+when the imported order ID was an alias. The check leaves prior missing-provider
+review rows and their audits intact.
 
 ## 11. Frontend Behavior
 

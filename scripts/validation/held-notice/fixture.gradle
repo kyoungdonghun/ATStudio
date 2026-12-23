@@ -1,0 +1,32 @@
+// Isolate the opt-in ordinary application test from release builds and reports.
+gradle.rootProject { root ->
+    root.afterEvaluate {
+        if (['salesRelease', 'salesCandidate', 'b2Test'].any { root.hasProperty(it) }) {
+            throw new GradleException('Use this fixture only with the ordinary test source set')
+        }
+        root.layout.buildDirectory.set(root.layout.projectDirectory.dir('build/wi059'))
+        root.sourceSets.test.java.srcDir('scripts/validation/held-notice')
+        def marker = root.findProperty('heldNoticeMarker')
+        def markers = [candidate: 'salesCandidate', release: 'salesRelease']
+        if (marker != null && !markers.containsKey(marker)) {
+            throw new GradleException('Expected candidate or release')
+        }
+        root.tasks.named('test') {
+            // Only the standalone marker check sees sales resources. No sales launcher runs.
+            if (marker != null) {
+                classpath += root.files("src/${markers[marker]}/resources")
+                systemProperty 'heldNotice.marker', marker
+            }
+            filter {
+                includeTestsMatching('com.atstudio.atstudio.service.campaign.' +
+                        (marker == null ? '*Test' : 'HeldNoticeSalesMarker'))
+            }
+            outputs.upToDateWhen { false }
+            def pass = ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA',
+                        'LOCALAPPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'PLAYWRIGHT_MODULE']
+            setEnvironment(System.getenv().findAll { key, value -> pass.any { it.equalsIgnoreCase(key) } })
+            environment 'HELD_NOTICE_RUN', root.layout.buildDirectory.get().asFile.name
+            testLogging { showStandardStreams = true; exceptionFormat = 'full' }
+        }
+    }
+}

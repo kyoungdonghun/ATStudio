@@ -126,6 +126,8 @@ function isHeldRequest(config: AuthRequestConfig): boolean {
       return true;
     if (config.method === 'put' && /^\/tracks\/\d+$/.test(path)) {
       if (!(config.data instanceof FormData) || config.data.has('audioFile')) return true;
+      // Activation can restore a prior recording. A later login needs a fresh status check.
+      if (config.data.has('isActive')) config.skipAuthReplay = true;
     }
     return (
       config.baseURL !== '/api' ||

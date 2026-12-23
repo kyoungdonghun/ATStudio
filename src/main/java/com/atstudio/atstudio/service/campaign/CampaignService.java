@@ -1,6 +1,7 @@
 package com.atstudio.atstudio.service.campaign;
 
 import com.atstudio.atstudio.config.B2TestRelease;
+import com.atstudio.atstudio.config.SalesDomain;
 import com.atstudio.atstudio.entity.Notice;
 import com.atstudio.atstudio.repository.NoticeRepository;
 import com.atstudio.atstudio.repository.SubscriptionRepository;
@@ -28,12 +29,14 @@ public class CampaignService {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
     }
     static boolean blockedInTrial(MailCampaign.Kind kind) {
-        return kind == MailCampaign.Kind.MARKETING && B2TestRelease.packaged();
+        return kind == MailCampaign.Kind.MARKETING
+                && (B2TestRelease.packaged() || SalesDomain.enabled(CampaignService.class.getClassLoader()));
     }
 
     private static void requireAllowed(MailCampaign.Kind kind) {
         if (blockedInTrial(kind)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "가오픈 기간에는 광고를 발송할 수 없습니다.");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, B2TestRelease.packaged()
+                    ? "가오픈 기간에는 광고를 발송할 수 없습니다." : "광고 캠페인을 사용할 수 없습니다.");
         }
     }
 

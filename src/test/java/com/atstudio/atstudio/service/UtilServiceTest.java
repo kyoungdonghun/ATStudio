@@ -218,6 +218,34 @@ class UtilServiceTest {
     // ── previewSubscriptionChange() ────────────────────────────────────────────
 
     @Test
+    void salesChangePreviewUsesOneSeoulDayAndRejectsInactivePlans() {
+        User user = buildUser(1L);
+        var day = LocalDate.of(2026, 12, 23);
+        var from = Subscription.builder().id(1L).userType(UserType.INDIVIDUAL)
+                .priceMonthly(BigDecimal.valueOf(9900)).build();
+        var target = Subscription.builder().id(2L).userType(UserType.INDIVIDUAL)
+                .priceMonthly(BigDecimal.valueOf(18900)).priceYearly(BigDecimal.valueOf(189000)).build();
+        var current = UserSubscription.builder().user(user).subscription(from).billingCycle(BillingCycle.MONTHLY)
+                .startedAt(day.minusDays(1)).expiresAt(day.plusDays(29)).build();
+        given(userRepository.findById(1L)).willReturn(Optional.of(user));
+        given(userSubscriptionRepository.findActiveByUser(user, day)).willReturn(Optional.of(current));
+        given(subscriptionRepository.findById(2L)).willReturn(Optional.of(target));
+        ReflectionTestUtils.setField(utilService, "evidence", org.mockito.Mockito.mock(LicenseEvidence.class));
+        var outsideSeoul = day.minusDays(1);
+        try (var calendar = org.mockito.Mockito.mockStatic(LocalDate.class,org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            calendar.when(LocalDate::now).thenReturn(outsideSeoul);
+            calendar.when(() -> LocalDate.now(PilotAccess.SEOUL)).thenReturn(day);
+            var preview = utilService.previewSubscriptionChange(buildUserDetails(1L), 2L, "YEARLY");
+            assertThat(preview.effectiveDate()).isEqualTo(day);
+            assertThat(preview.proratedAmount()).isEqualByComparingTo("8700");
+            assertThat(preview.nextBillingAmount()).isEqualByComparingTo("189000");
+            ReflectionTestUtils.setField(target, "isActive", false);
+            assertThatThrownBy(() -> utilService.previewSubscriptionChange(buildUserDetails(1L), 2L, "YEARLY"))
+                    .isInstanceOf(BusinessException.class);
+        }
+    }
+
+    @Test
     @DisplayName("previewSubscriptionChange() UPGRADE - 비싼 플랜 변경 시 proratedAmount > 0, effectiveDate = today")
     void previewSubscriptionChange_upgrade() {
         User user = buildUser(1L);

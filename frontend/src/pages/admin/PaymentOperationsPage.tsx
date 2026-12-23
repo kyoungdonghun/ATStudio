@@ -48,6 +48,7 @@ import {
   type AdminPaymentSettlementStatus,
   type AdminSubscriptionPayment,
 } from '@/api/admin';
+import { getApiErrorCode } from '@/api/client';
 import { fetchAdminSubscriptionPlans, type SubscriptionPlan } from '@/api/subscriptions';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Pagination from '@/components/ui/Pagination';
@@ -969,10 +970,16 @@ export default function PaymentOperationsPage() {
       await updateAdminPaymentReconciliationIncidentStatus(incident.id, {
         status: edit.status,
         note: edit.note.trim() || undefined,
+        expectedRevision: incident.revision,
       });
       showToast('success', '결제 점검 이슈 상태가 저장되었습니다.');
       await loadData();
-    } catch {
+    } catch (error) {
+      if ((await getApiErrorCode(error)) === 'PAYMENT_INCIDENT_CHANGED') {
+        showToast('warning', '이슈가 변경되어 저장하지 않았습니다. 최신 내용을 확인해주세요.');
+        await loadData();
+        return;
+      }
       showToast('error', '결제 점검 이슈 상태를 저장하지 못했습니다.');
     } finally {
       setUpdatingIncidentId(null);

@@ -104,8 +104,8 @@ class CampaignAudience {
     }
 
     List<Long> due(LocalDateTime now) {
-        String cohort = B2TestRelease.packaged()
-                ? " and c.kind<>'MARKETING' and exists (select 1 from b2_trial_members m where m.user_id=r.user_id)" : "";
+        String cohort = CampaignService.blockedInTrial(MailCampaign.Kind.MARKETING) ? " and c.kind<>'MARKETING'" : "";
+        if (B2TestRelease.packaged()) cohort += " and exists (select 1 from b2_trial_members m where m.user_id=r.user_id)";
         return jdbc.queryForList("""
                 select r.id from campaign_recipients r join mail_campaigns c on c.id=r.campaign_id
                 where r.status='PENDING' and c.state='PUBLISHED' and c.send_on<=:today
@@ -113,7 +113,7 @@ class CampaignAudience {
     }
 
     List<Long> awaitingAudience(LocalDateTime now) {
-        String allowed = B2TestRelease.packaged() ? " and kind<>'MARKETING'" : "";
+        String allowed = CampaignService.blockedInTrial(MailCampaign.Kind.MARKETING) ? " and kind<>'MARKETING'" : "";
         return jdbc.queryForList("""
                 select id from mail_campaigns where state='PUBLISHED' and audience_fixed_at is null
                 and send_on<=:today

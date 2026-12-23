@@ -72,6 +72,8 @@ class SubscriptionUpgradeCommandIntegrationTest {
     @MockitoBean RenewalNoticeService renewalNotices;
     @Autowired com.atstudio.atstudio.repository.BillingMailNoticeRepository notices;
     @Autowired UserSubscriptionService service;
+    @Autowired com.atstudio.atstudio.repository.SubscriptionPriceChangeRepository priceChanges;
+    @Autowired com.atstudio.atstudio.repository.SubscriptionPriceDecisionRepository priceDecisions;
     @Autowired PaymentCommandTransactionService commandTransactions;
     @Autowired SubscriptionUpgradePaymentExecutor subscriptionUpgradePaymentExecutor;
     @Autowired com.atstudio.atstudio.repository.UserRepository userRepository;
@@ -92,6 +94,8 @@ class SubscriptionUpgradeCommandIntegrationTest {
     @AfterEach
     void cleanDatabase() {
         notices.deleteAll();
+        priceDecisions.deleteAll();
+        priceChanges.deleteAll();
         subscriptionPaymentRepository.deleteAll();
         paymentOrderRepository.deleteAll();
         billingAgreementRepository.deleteAll();
@@ -430,6 +434,120 @@ class SubscriptionUpgradeCommandIntegrationTest {
         assertThatThrownBy(() -> commandTransactions.finalizeUpgrade(fixture.userID(), agreementID, succeeded.getOrderId()))
                 .isInstanceOf(BusinessException.class);
         assertThat(recurringPaymentProvider.calls()).containsExactly("charge");
+    }
+
+    @Test
+    void pendingRenewalBlocksANewUpgradeClaim() {
+        Fixture fixture = persistUpgradeFixture();
+        var current = reloadSubscription(fixture.userSubscriptionID());
+        var agreement = billingAgreementRepository.findAll().get(0);
+        paymentOrderRepository.saveAndFlush(PaymentOrder.builder().orderId("renewal-pending")
+                .purpose(com.atstudio.atstudio.entity.enums.PaymentPurpose.RENEWAL)
+                .user(current.getUser()).billingAgreement(agreement).userSubscription(current)
+                .subscription(current.getSubscription()).billingCycle(current.getBillingCycle())
+                .provider(com.atstudio.atstudio.entity.enums.PaymentProviderType.TOSS)
+                .amount(BigDecimal.valueOf(9900)).status(PaymentOrderStatus.PENDING_PROVIDER_CONFIRMATION)
+                .expiresAt(LocalDateTime.now().plusMinutes(10)).build());
+        var change = new ChangeSubscriptionRequest(fixture.targetSubscriptionID(), BillingCycle.MONTHLY,
+                null, BigDecimal.valueOf(19900), BigDecimal.valueOf(5000));
+        assertThatThrownBy(() -> service.changeSubscription(userDetails(fixture.userID()), change, true))
+                .isInstanceOf(BusinessException.class);
+        assertThat(paymentOrderRepository.count()).isOne();
+        assertThat(reloadOrder().getStatus()).isEqualTo(PaymentOrderStatus.PENDING_PROVIDER_CONFIRMATION);
+        assertThat(recurringPaymentProvider.calls()).isEmpty();
+    }
+
+    @Test
+    void webChangeRequiresBothAmountsButKeepingTheCurrentPlanDoesNot() {
+        Fixture fixture = persistUpgradeFixture();
+        for (var request : java.util.List.of(
+                new ChangeSubscriptionRequest(fixture.targetSubscriptionID(), BillingCycle.YEARLY),
+                new ChangeSubscriptionRequest(fixture.targetSubscriptionID(), BillingCycle.YEARLY, null, BigDecimal.valueOf(199000)),
+                new ChangeSubscriptionRequest(fixture.targetSubscriptionID(), BillingCycle.YEARLY, null, null, BigDecimal.valueOf(5000)))) {
+            assertThatThrownBy(() -> service.changeSubscription(userDetails(fixture.userID()), request, true))
+                    .isInstanceOf(BusinessException.class);
+        }
+        Long current = reloadSubscription(fixture.userSubscriptionID()).getSubscription().getId();
+        var kept = service.changeSubscription(userDetails(fixture.userID()),
+                new ChangeSubscriptionRequest(current, BillingCycle.MONTHLY), true);
+        assertThat(kept.changeType()).isEqualTo("NO_CHANGE");
+        assertThat(paymentOrderRepository.count()).isZero();
+        assertThat(recurringPaymentProvider.calls()).isEmpty();
+    }
+
+    @Test
+    void yearlyQuoteDoesNotAuthorizeADifferentImmediateMonthlyCharge() {
+        Fixture fixture = persistUpgradeFixture();
+        BigDecimal next = BigDecimal.valueOf(199000);
+        for (long shown : new long[]{0, 4999}) {
+            var request = new ChangeSubscriptionRequest(fixture.targetSubscriptionID(), BillingCycle.YEARLY,
+                    null, next, BigDecimal.valueOf(shown));
+            assertThatThrownBy(() -> service.changeSubscription(userDetails(fixture.userID()), request))
+                    .isInstanceOf(BusinessException.class);
+        }
+        assertThat(paymentOrderRepository.count()).isZero();
+        assertThat(recurringPaymentProvider.calls()).isEmpty();
+        var result = service.changeSubscription(userDetails(fixture.userID()), new ChangeSubscriptionRequest(
+                fixture.targetSubscriptionID(), BillingCycle.YEARLY, null, next, BigDecimal.valueOf(5000)));
+        assertThat(result.proratedAmount()).isEqualByComparingTo("5000");
+        assertThat(recurringPaymentProvider.calls()).containsExactly("charge");
+    }
+
+    @Test
+    void rejectsStaleUnversionedSelectionBeforeAnyCharge() {
+        Fixture fixture = persistUpgradeFixture();
+        var request = new ChangeSubscriptionRequest(fixture.targetSubscriptionID(), BillingCycle.YEARLY,
+                null, BigDecimal.valueOf(189000));
+        assertThatThrownBy(() -> service.changeSubscription(userDetails(fixture.userID()), request))
+                .isInstanceOf(BusinessException.class);
+        assertThat(priceDecisions.count()).isZero();
+        assertThat(paymentOrderRepository.count()).isZero();
+        assertThat(recurringPaymentProvider.calls()).isEmpty();
+    }
+
+    @Test
+    void revisedPriceRequiresMatchingVersionAndAmountBeforeUpgrade() {
+        Fixture fixture = persistUpgradeFixture();
+        Subscription target = subscriptionRepository.findById(fixture.targetSubscriptionID()).orElseThrow();
+        BigDecimal price = BigDecimal.valueOf(21900);
+        var change = priceChanges.saveAndFlush(com.atstudio.atstudio.entity.SubscriptionPriceChange.builder()
+                .subscription(target).billingCycle(BillingCycle.MONTHLY).previousAmount(BigDecimal.valueOf(19900))
+                .newAmount(price).effectiveOn(LocalDate.now().minusDays(1)).announcedBy(1L).build());
+        for (var request : java.util.List.of(
+                new ChangeSubscriptionRequest(target.getId(), BillingCycle.MONTHLY),
+                new ChangeSubscriptionRequest(target.getId(), BillingCycle.MONTHLY, change.getId() + 1, price),
+                new ChangeSubscriptionRequest(target.getId(), BillingCycle.MONTHLY, change.getId(), BigDecimal.valueOf(19900)))) {
+            assertThatThrownBy(() -> service.changeSubscription(userDetails(fixture.userID()), request))
+                    .isInstanceOf(BusinessException.class);
+        }
+        assertThat(priceDecisions.count()).isZero();
+        assertThat(paymentOrderRepository.count()).isZero();
+        assertThat(recurringPaymentProvider.calls()).isEmpty();
+        service.changeSubscription(userDetails(fixture.userID()),
+                new ChangeSubscriptionRequest(target.getId(), BillingCycle.MONTHLY, change.getId(), price));
+        assertThat(priceDecisions.findAll()).singleElement().satisfies(decision -> {
+            assertThat(decision.getOwnerId()).isEqualTo(fixture.userID());
+            assertThat(decision.getChange().getId()).isEqualTo(change.getId());
+            assertThat(decision.getChoice()).isEqualTo(com.atstudio.atstudio.entity.SubscriptionPriceDecision.Choice.PLAN_SELECTION);
+        });
+        assertThat(recurringPaymentProvider.calls()).containsExactly("charge");
+    }
+
+    @Test
+    void inactiveTargetIsRejectedAtPlanningAndAtChargeClaim() {
+        Fixture fixture = persistUpgradeFixture();
+        Subscription target = subscriptionRepository.findById(fixture.targetSubscriptionID()).orElseThrow();
+        ReflectionTestUtils.setField(target, "isActive", false);
+        subscriptionRepository.saveAndFlush(target);
+        assertThatThrownBy(() -> service.changeSubscription(userDetails(fixture.userID()),
+                new ChangeSubscriptionRequest(target.getId(), BillingCycle.YEARLY)))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> commandTransactions.claimUpgrade(fixture.userID(), fixture.userSubscriptionID(),
+                target.getId(), BillingCycle.MONTHLY, LocalDateTime.now()))
+                .isInstanceOf(BusinessException.class);
+        assertThat(paymentOrderRepository.count()).isZero();
+        assertThat(recurringPaymentProvider.calls()).isEmpty();
+        assertThat(reloadSubscription(fixture.userSubscriptionID()).hasPending()).isFalse();
     }
 
     @Test

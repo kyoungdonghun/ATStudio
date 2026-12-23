@@ -185,12 +185,12 @@ class UserSubscriptionServiceTest {
             given(userRepository.findById(1L)).willReturn(Optional.of(user));
             given(userSubscriptionRepository.findActiveByUserForUpdate(eq(user), any(LocalDate.class)))
                     .willReturn(Optional.of(us));
-            given(subscriptionRepository.findById(20L)).willReturn(Optional.of(newSub));
+            given(subscriptionRepository.findByIdForUpdate(20L)).willReturn(Optional.of(newSub));
             PaymentCommandTransactionService.UpgradeClaim claim = upgradeClaim(
                     "ATS-UPG-1",
                     BigDecimal.valueOf(5000),
                     BillingCycle.MONTHLY);
-            given(paymentCommandTransactionService.claimUpgrade(
+            given(paymentCommandTransactionService.claimPlannedUpgrade(
                     eq(1L),
                     eq(100L),
                     eq(20L),
@@ -259,7 +259,7 @@ class UserSubscriptionServiceTest {
             given(userRepository.findById(1L)).willReturn(Optional.of(user));
             given(userSubscriptionRepository.findActiveByUserForUpdate(eq(user), any(LocalDate.class)))
                     .willReturn(Optional.of(us));
-            given(subscriptionRepository.findById(20L)).willReturn(Optional.of(newSub));
+            given(subscriptionRepository.findByIdForUpdate(20L)).willReturn(Optional.of(newSub));
             PaymentCommandTransactionService.UpgradeClaim claim = new PaymentCommandTransactionService.UpgradeClaim(
                     PaymentCommandTransactionService.UpgradeAction.FINALIZE_ONLY,
                     200L,
@@ -272,7 +272,7 @@ class UserSubscriptionServiceTest {
                     null,
                     null,
                     BillingCycle.YEARLY);
-            given(paymentCommandTransactionService.claimUpgrade(
+            given(paymentCommandTransactionService.claimPlannedUpgrade(
                     eq(1L),
                     eq(100L),
                     eq(20L),
@@ -321,12 +321,12 @@ class UserSubscriptionServiceTest {
             given(userRepository.findById(1L)).willReturn(Optional.of(user));
             given(userSubscriptionRepository.findActiveByUserForUpdate(eq(user), any(LocalDate.class)))
                     .willReturn(Optional.of(us));
-            given(subscriptionRepository.findById(20L)).willReturn(Optional.of(newSub));
+            given(subscriptionRepository.findByIdForUpdate(20L)).willReturn(Optional.of(newSub));
             PaymentCommandTransactionService.UpgradeClaim claim = upgradeClaim(
                     "ATS-UPG-2",
                     BigDecimal.valueOf(200000),
                     BillingCycle.MONTHLY);
-            given(paymentCommandTransactionService.claimUpgrade(
+            given(paymentCommandTransactionService.claimPlannedUpgrade(
                     eq(1L),
                     eq(100L),
                     eq(20L),
@@ -382,12 +382,12 @@ class UserSubscriptionServiceTest {
             given(userRepository.findById(1L)).willReturn(Optional.of(user));
             given(userSubscriptionRepository.findActiveByUserForUpdate(eq(user), any(LocalDate.class)))
                     .willReturn(Optional.of(us));
-            given(subscriptionRepository.findById(20L)).willReturn(Optional.of(newSub));
+            given(subscriptionRepository.findByIdForUpdate(20L)).willReturn(Optional.of(newSub));
             PaymentCommandTransactionService.UpgradeClaim claim = upgradeClaim(
                     "ATS-UPG-3",
                     BigDecimal.valueOf(3333),
                     BillingCycle.MONTHLY);
-            given(paymentCommandTransactionService.claimUpgrade(
+            given(paymentCommandTransactionService.claimPlannedUpgrade(
                     eq(1L),
                     eq(100L),
                     eq(20L),
@@ -432,7 +432,7 @@ class UserSubscriptionServiceTest {
             given(userRepository.findById(1L)).willReturn(Optional.of(user));
             given(userSubscriptionRepository.findActiveByUserForUpdate(eq(user), any(LocalDate.class)))
                     .willReturn(Optional.of(us));
-            given(subscriptionRepository.findById(20L)).willReturn(Optional.of(newSub));
+            given(subscriptionRepository.findByIdForUpdate(20L)).willReturn(Optional.of(newSub));
             given(billingAgreementRepository.findByUserIDAndProviderForUpdate(user.getId(), PaymentProviderType.TOSS))
                     .willReturn(Optional.of(agreement));
 
@@ -460,8 +460,8 @@ class UserSubscriptionServiceTest {
             given(userRepository.findById(1L)).willReturn(Optional.of(user));
             given(userSubscriptionRepository.findActiveByUserForUpdate(eq(user), any(LocalDate.class)))
                     .willReturn(Optional.of(us));
-            given(subscriptionRepository.findById(20L)).willReturn(Optional.of(newSub));
-            given(paymentCommandTransactionService.claimUpgrade(
+            given(subscriptionRepository.findByIdForUpdate(20L)).willReturn(Optional.of(newSub));
+            given(paymentCommandTransactionService.claimPlannedUpgrade(
                     eq(1L),
                     eq(100L),
                     eq(20L),
@@ -493,12 +493,12 @@ class UserSubscriptionServiceTest {
             given(userRepository.findById(1L)).willReturn(Optional.of(user));
             given(userSubscriptionRepository.findActiveByUserForUpdate(eq(user), any(LocalDate.class)))
                     .willReturn(Optional.of(us));
-            given(subscriptionRepository.findById(20L)).willReturn(Optional.of(newSub));
+            given(subscriptionRepository.findByIdForUpdate(20L)).willReturn(Optional.of(newSub));
             PaymentCommandTransactionService.UpgradeClaim claim = upgradeClaim(
                     "ATS-UPG-4",
-                    BigDecimal.valueOf(9950),
+                    BigDecimal.valueOf(10000),
                     BillingCycle.MONTHLY);
-            given(paymentCommandTransactionService.claimUpgrade(
+            given(paymentCommandTransactionService.claimPlannedUpgrade(
                     eq(1L),
                     eq(100L),
                     eq(20L),
@@ -546,7 +546,7 @@ class UserSubscriptionServiceTest {
             given(userRepository.findById(1L)).willReturn(Optional.of(user));
             given(userSubscriptionRepository.findActiveByUserForUpdate(eq(user), any(LocalDate.class)))
                     .willReturn(Optional.of(us));
-            given(subscriptionRepository.findById(10L)).willReturn(Optional.of(newSub));
+            given(subscriptionRepository.findByIdForUpdate(10L)).willReturn(Optional.of(newSub));
 
             ChangeSubscriptionResponse result = userSubscriptionService.changeSubscription(
                     buildUserDetails(1L),
@@ -586,7 +586,7 @@ class UserSubscriptionServiceTest {
             given(userRepository.findById(1L)).willReturn(Optional.of(user));
             given(userSubscriptionRepository.findActiveByUserForUpdate(eq(user), any(LocalDate.class)))
                     .willReturn(Optional.of(us));
-            given(subscriptionRepository.findById(30L)).willReturn(Optional.of(newPendingSub));
+            given(subscriptionRepository.findByIdForUpdate(30L)).willReturn(Optional.of(newPendingSub));
 
             ChangeSubscriptionResponse result = userSubscriptionService.changeSubscription(
                     buildUserDetails(1L),
@@ -609,7 +609,7 @@ class UserSubscriptionServiceTest {
             given(userRepository.findById(1L)).willReturn(Optional.of(user));
             given(userSubscriptionRepository.findActiveByUserForUpdate(eq(user), any(LocalDate.class)))
                     .willReturn(Optional.of(us));
-            given(subscriptionRepository.findById(20L)).willReturn(Optional.of(currentSub));
+            given(subscriptionRepository.findByIdForUpdate(20L)).willReturn(Optional.of(currentSub));
 
             ChangeSubscriptionResponse result = userSubscriptionService.changeSubscription(
                     buildUserDetails(1L),

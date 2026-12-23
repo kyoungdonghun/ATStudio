@@ -185,6 +185,71 @@ class MailCampaignIntegrationTest {
         verify(sender).send(eq(newcomer.getEmail()),anyString(),anyString(),anyString());
         verifyNoMoreInteractions(sender);
     }
+    @Test void scheduledPrivacyReevaluatesPlanAndVerificationAtSnapshotAndBeforeDelivery() {
+        var plan = plans.saveAndFlush(Subscription.builder().name("test-" + UUID.randomUUID().toString().substring(0,6))
+                .userType(UserType.INDIVIDUAL).priceMonthly(BigDecimal.ONE).priceYearly(BigDecimal.TEN).build());
+        var retained = account(UserRole.USER, false);
+        var withdrawn = account(UserRole.USER, true);
+        var expired = account(UserRole.USER, true);
+        var future = account(UserRole.USER, true);
+        var removed = account(UserRole.USER, true);
+        for (var member : List.of(retained, withdrawn, expired, future, removed)) {
+            subscriptions.saveAndFlush(UserSubscription.builder().user(member).subscription(plan)
+                    .billingCycle(BillingCycle.MONTHLY).startedAt(member == future ? today.plusDays(1) : today)
+                    .expiresAt(member == future ? today.plusDays(4) : today)
+                    .status(member == retained ? SubscriptionStatus.CANCELLED : SubscriptionStatus.ACTIVE).build());
+        }
+        var draft = new CampaignService.Draft(PRIVACY, PLAN, plan.getId(), "scheduled-privacy", "정책 변경",
+                "사유", "종전", "개정", "문의", today.plusDays(1), today.plusDays(4));
+        var c = service.create(draft, admin.getId());
+        assertThat(c.eligibleNow()).isEqualTo(3);
+        assertThat(service.publish(c.id(), admin.getId()).audienceFixedAt()).isNull();
+        var worker = new CampaignDispatcher(delivery, audience, service, sender);
+        worker.dispatch();
+        assertThat(service.get(c.id()).counts()).isEmpty();
+        db.update("update users set is_verified=true where id=?", retained.getId());
+        prefs.change(retained.getId(), false, null);
+        db.update("update users set is_deleted=true where id=?", removed.getId());
+        db.update("update mail_campaigns set send_on=? where id=?", today, c.id());
+        service.fixDueAudience(c.id());
+        assertThat(service.get(c.id()).counts()).containsOnly(entry(CampaignRecipient.Status.PENDING, 3L));
+        var attempt = delivery.claim(row(c.id(), withdrawn)).orElseThrow();
+        db.update("update users set is_deleted=true where id=?", withdrawn.getId());
+        delivery.deliver(attempt, sender);
+        db.update("update user_subscriptions set status='EXPIRED' where user_id=?", expired.getId());
+        db.update("update user_subscriptions set started_at=? where user_id=?", today, future.getId());
+        worker.dispatch();
+        worker.dispatch();
+        verify(sender).send(eq(retained.getEmail()), anyString(), eq("[AT.M] 개인정보처리방침 변경 안내"),
+                contains("/notices/" + service.get(c.id()).noticeId()));
+        verifyNoMoreInteractions(sender);
+        assertThat(service.get(c.id()).counts()).containsOnly(entry(CampaignRecipient.Status.ACCEPTED, 1L),
+                entry(CampaignRecipient.Status.SUPPRESSED, 2L));
+    }
+
+    @Test void publishingRequiresAnAdminAndASecondPublicationCannotAddRecipients() throws Exception {
+        var member = account(UserRole.USER, true);
+        var c = service.create(draft(TERMS, MEMBERS, null, today.plusDays(1)), admin.getId());
+        String url = "/api/admin/mail-campaigns/" + c.id() + "/publish";
+        mvc.perform(post(url)).andExpect(status().isUnauthorized());
+        mvc.perform(post(url).with(user(CustomUserDetails.from(member)))).andExpect(status().isForbidden());
+        assertThat(service.get(c.id()).state()).isEqualTo(MailCampaign.State.DRAFT);
+        assertThat(service.get(c.id()).noticeId()).isNull();
+        mvc.perform(post(url).with(user(CustomUserDetails.from(admin)))).andExpect(status().isOk());
+        var published = service.get(c.id());
+        account(UserRole.USER, true);
+        mvc.perform(post(url).with(user(CustomUserDetails.from(admin)))).andExpect(status().isOk());
+        assertThat(service.get(c.id()).noticeId()).isEqualTo(published.noticeId());
+        assertThat(service.get(c.id()).audienceFixedAt()).isEqualTo(published.audienceFixedAt());
+        var attempt = delivery.claim(row(c.id(), member)).orElseThrow();
+        assertThat(delivery.claim(attempt.id())).isEmpty();
+        delivery.deliver(attempt, sender);
+        delivery.deliver(attempt, sender);
+        run();
+        verify(sender).send(eq(member.getEmail()), anyString(), anyString(), anyString());
+        verifyNoMoreInteractions(sender);
+        assertThat(service.get(c.id()).counts()).containsOnly(entry(CampaignRecipient.Status.ACCEPTED, 1L));
+    }
     @Test void signupWithoutBoundAdvertisingTextDoesNotProveEligibility() {
         var member=account(UserRole.USER,true);
         consents.save(UserConsent.agree(member,UserConsentType.MARKETING,"v1"));

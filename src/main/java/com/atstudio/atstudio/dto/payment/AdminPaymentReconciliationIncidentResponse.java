@@ -10,7 +10,11 @@ import com.atstudio.atstudio.entity.enums.PaymentReconciliationIncidentStatus;
 import com.atstudio.atstudio.entity.enums.PaymentReconciliationIssueType;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.util.HexFormat;
 
 public record AdminPaymentReconciliationIncidentResponse(
         Long id,
@@ -38,7 +42,8 @@ public record AdminPaymentReconciliationIncidentResponse(
         LocalDateTime notifiedAt,
         LocalDateTime resolvedAt,
         String resolutionNote,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        String revision
 ) {
 
     public static AdminPaymentReconciliationIncidentResponse from(PaymentReconciliationIncident incident) {
@@ -68,7 +73,22 @@ public record AdminPaymentReconciliationIncidentResponse(
                 incident.getNotifiedAt(),
                 incident.getResolvedAt(),
                 ProviderSupportReference.sanitizeFreeText(incident.getResolutionNote()),
-                incident.getCreatedAt()
+                incident.getCreatedAt(),
+                revisionOf(incident)
         );
+    }
+
+    // DATETIME can have second precision. Include the editable values and detection count
+    // so a second operator cannot overwrite a same-second note or a new detection.
+    public static String revisionOf(PaymentReconciliationIncident incident) {
+        String note = incident.getResolutionNote();
+        String snapshot = incident.getId() + "|" + incident.getUpdatedAt() + "|" + incident.getStatus()
+                + "|" + incident.getOccurrenceCount() + "|" + (note == null ? -1 : note.length()) + "|" + note;
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(snapshot.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable.", exception);
+        }
     }
 }

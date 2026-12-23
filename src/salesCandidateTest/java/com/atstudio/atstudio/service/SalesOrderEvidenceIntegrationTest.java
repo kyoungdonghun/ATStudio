@@ -10,6 +10,10 @@ import com.atstudio.atstudio.service.mail.BillingMailOutbox;
 import com.atstudio.atstudio.service.payment.provider.recurring.BillingChargeResult;
 import com.atstudio.atstudio.service.payment.provider.recurring.TossBillingProvider;
 import com.atstudio.atstudio.dto.payment.*;
+import com.atstudio.atstudio.dto.subscription.AdminSubscriptionCorrectionApproveRequest;
+import com.atstudio.atstudio.dto.subscription.AdminSubscriptionCorrectionExecuteRequest;
+import com.atstudio.atstudio.dto.subscription.AdminSubscriptionCorrectionRequest;
+import com.atstudio.atstudio.security.CustomUserDetails;
 import com.atstudio.atstudio.entity.*;
 import com.atstudio.atstudio.entity.enums.*;
 import org.junit.jupiter.api.*;
@@ -45,12 +49,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         BillingAgreementPrepareTransactionService.class, PaymentCommandTransactionService.class,
         PaymentReconciliationTransactionService.class, BillingMailOutbox.class, RenewalNoticeService.class,
         PaymentRecoveryReadService.class,
+        AdminSubscriptionCorrectionService.class, AdminOperationAuditService.class, AdminOperationRejectionAuditService.class,
         PaymentReconciliationIncidentService.class, BillingAgreementApplicationService.class,
         BillingAgreementCommandIntegrationTestSupport.ProviderConfiguration.class, SalesOrderEvidenceIntegrationTest.TestConfig.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class SalesOrderEvidenceIntegrationTest extends BillingAgreementCommandIntegrationTestSupport {
     @org.springframework.boot.test.context.TestConfiguration
     static class TestConfig {
+        @org.springframework.context.annotation.Bean
+        SalesLicenseEvidence licenseEvidence(JdbcTemplate db) {
+            return new SalesLicenseEvidence(db);
+        }
+
         @org.springframework.context.annotation.Bean
         SalesPeriodGrant grant(JdbcTemplate db) {
             return new SalesPeriodGrant(db);
@@ -63,6 +73,8 @@ class SalesOrderEvidenceIntegrationTest extends BillingAgreementCommandIntegrati
     }
     @Autowired org.springframework.transaction.PlatformTransactionManager manager;
     @Autowired SalesOrderEvidence evidence;
+    @Autowired AdminSubscriptionCorrectionService corrections;
+    @Autowired LicenseEvidence licenseEvidence;
     @Autowired BillingMailOutbox outbox;
     @Autowired RenewalNoticeService reminders;
     @Autowired PaymentCommandKeyFactory keys;
@@ -141,6 +153,8 @@ class SalesOrderEvidenceIntegrationTest extends BillingAgreementCommandIntegrati
 
     @AfterEach
     void cleanCandidateRows() {
+        db.update("DELETE FROM admin_subscription_corrections");
+        db.update("DELETE FROM admin_operation_audit_logs");
         db.update("DELETE FROM billing_mail_notices");
         db.update("DELETE FROM company_certifications");
         db.update("DELETE FROM subscription_price_decisions");
@@ -1079,6 +1093,88 @@ class SalesOrderEvidenceIntegrationTest extends BillingAgreementCommandIntegrati
         assertThat(userSubscriptionRepository.findAll().get(0).getStartedAt()).isEqualTo(yesterday);
         assertThat(db.queryForObject("select ends_on from sales_payment_period",LocalDate.class))
                 .isEqualTo(yesterday.plusYears(1));
+    }
+
+    @Test void salesCorrectionRestoresOnlyTheCurrentPaidPeriod() {
+        accept();
+        confirm();
+        var admin = CustomUserDetails.from(userRepository.saveAndFlush(User.builder().nickname("operator")
+                .email("operator@example.invalid").password("synthetic").role(UserRole.ADMIN).build()));
+        var current = userSubscriptionRepository.findByUser_Id(owner).orElseThrow();
+        var end = current.getExpiresAt();
+        var wrong = subscriptionRepository.saveAndFlush(Subscription.builder().name("DELUXE")
+                .userType(UserType.INDIVIDUAL).priceMonthly(BigDecimal.valueOf(110000))
+                .priceYearly(BigDecimal.valueOf(1100000)).downloadPerDay(20).maxWhitelistChannels(2).build());
+        var before = db.queryForList("SELECT * FROM sales_payment_period");
+        var grants = db.queryForList("SELECT * FROM sales_entitlement");
+        db.update("""
+                UPDATE user_subscriptions SET subscription_id=?,billing_cycle='MONTHLY',expires_at=?,
+                pending_subscription_id=?,pending_billing_cycle='MONTHLY' WHERE id=?
+                """, wrong.getId(), end.minusDays(1), plan, current.getId());
+        var request = new AdminSubscriptionCorrectionRequest(current.getId(), plan, BillingCycle.YEARLY,
+                SubscriptionStatus.ACTIVE, end, false, false, "restore paid terms");
+        for (var invalid : List.of(
+                new AdminSubscriptionCorrectionRequest(current.getId(), plan, BillingCycle.YEARLY,
+                        SubscriptionStatus.ACTIVE, end.plusDays(1), false, false, "extend"),
+                new AdminSubscriptionCorrectionRequest(current.getId(), plan, BillingCycle.YEARLY,
+                        SubscriptionStatus.CANCELLED, end, false, false, "change status"),
+                new AdminSubscriptionCorrectionRequest(current.getId(), plan, BillingCycle.YEARLY,
+                        SubscriptionStatus.ACTIVE, end, false, true, "stop renewal"),
+                new AdminSubscriptionCorrectionRequest(current.getId(), plan, BillingCycle.YEARLY,
+                        SubscriptionStatus.ACTIVE, end, true, false, "clear schedule"),
+                new AdminSubscriptionCorrectionRequest(current.getId(), plan, BillingCycle.MONTHLY,
+                        SubscriptionStatus.ACTIVE, end, false, false, "wrong cycle"),
+                new AdminSubscriptionCorrectionRequest(current.getId(), wrong.getId(), BillingCycle.YEARLY,
+                        SubscriptionStatus.ACTIVE, end, false, false, "wrong tier"))) {
+            assertThat(corrections.previewCorrection(admin, invalid).getData().executable()).isFalse();
+            assertThatThrownBy(() -> corrections.requestCorrection(admin, invalid)).isInstanceOf(BusinessException.class);
+        }
+        assertThat(corrections.previewCorrection(admin, request).getData().executable()).isTrue();
+        long id = corrections.requestCorrection(admin, request).getData().id();
+        db.update("""
+                INSERT INTO sales_entitlement (order_id,user_subscription_id,cycle_start,valid_from,valid_until)
+                SELECT 'ambiguous',user_subscription_id,cycle_start,valid_from,valid_until FROM sales_entitlement
+                """);
+        var approve = new AdminSubscriptionCorrectionApproveRequest("reviewed");
+        assertThatThrownBy(() -> corrections.approveCorrection(id, admin, approve)).isInstanceOf(BusinessException.class);
+        assertThat(corrections.getCorrection(admin, id).getData().status()).isEqualTo(AdminSubscriptionCorrectionStatus.REQUESTED);
+        db.update("DELETE FROM sales_entitlement WHERE order_id='ambiguous'");
+        assertThat(corrections.approveCorrection(id, admin, approve).getData().status())
+                .isEqualTo(AdminSubscriptionCorrectionStatus.APPROVED);
+        var execute = new AdminSubscriptionCorrectionExecuteRequest("verified");
+        db.update("UPDATE subscription_payments SET payment_status='REFUND'");
+        assertThatThrownBy(() -> corrections.executeCorrection(id, admin, execute)).isInstanceOf(BusinessException.class);
+        assertThat(corrections.getCorrection(admin, id).getData().status()).isEqualTo(AdminSubscriptionCorrectionStatus.APPROVED);
+        assertThat(userSubscriptionRepository.findByUser_Id(owner).orElseThrow().getSubscription().getId()).isEqualTo(wrong.getId());
+        db.update("UPDATE subscription_payments SET payment_status='DONE'");
+        for (int i=0;i<2;i++) {
+            assertThat(corrections.executeCorrection(id, admin, execute).getData().status())
+                    .isEqualTo(AdminSubscriptionCorrectionStatus.SUCCEEDED);
+        }
+        new org.springframework.transaction.support.TransactionTemplate(manager).executeWithoutResult(tx -> {
+            var restored = userSubscriptionRepository.findByUser_Id(owner).orElseThrow();
+            assertThat(restored.getSubscription().getId()).isEqualTo(plan);
+            assertThat(restored.getBillingCycle()).isEqualTo(BillingCycle.YEARLY);
+            assertThat(restored.getExpiresAt()).isEqualTo(end);
+            assertThat(restored.getStartedAt()).isEqualTo(current.getStartedAt());
+            assertThat(restored.getStatus()).isEqualTo(SubscriptionStatus.ACTIVE);
+            assertThat(restored.renewalSubscription().getId()).isEqualTo(plan);
+            assertThat(restored.renewalBillingCycle()).isEqualTo(BillingCycle.MONTHLY);
+            evidence.checkChange(restored);
+            var grant = licenseEvidence.grant(restored.getUser(), restored, LocalDate.now(PilotAccess.SEOUL));
+            assertThat(grant.orderId()).isEqualTo(result.orderId());
+            assertThat(grant.terms().endsOn()).isEqualTo(end);
+            var agreement = billingAgreementRepository.findAll().get(0);
+            assertThat(agreement.getNextBillingAt()).isEqualTo(end);
+            assertThat(agreement.getStatus()).isEqualTo(BillingAgreementStatus.ACTIVE);
+        });
+        assertThat(db.queryForList("SELECT * FROM sales_payment_period")).isEqualTo(before);
+        assertThat(db.queryForList("SELECT * FROM sales_entitlement")).isEqualTo(grants);
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM admin_operation_audit_logs WHERE outcome='SUCCEEDED'", Integer.class)).isOne();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM billing_mail_notices WHERE event_key LIKE '%admin-correction-%'", Integer.class)).isOne();
+        assertThat(recurringPaymentProvider.calls()).containsExactly("prepare","confirm","charge");
+        assertThat(paymentOrderRepository.count()).isOne();
+        assertThat(subscriptionPaymentRepository.count()).isOne();
     }
 
     @Test void paidUpgradeKeepsPeriodAndChangesCycleOnlyAtRenewal() {

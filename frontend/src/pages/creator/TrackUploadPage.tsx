@@ -1,7 +1,13 @@
 import { useState, useEffect, useRef, useCallback, type FormEvent, type ChangeEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { isIntegratedSales } from '@/config/appMode';
+import {
+  isB2TestMode,
+  isIntegratedSales,
+  isListeningMode,
+  isSalesCandidate,
+} from '@/config/appMode';
 import { createTrack, type AudioProcessing } from '@/api/tracks';
+import { classifyLoadError, isAmbiguousMutationError } from '@/api/loadError';
 import { fetchTags } from '@/api/tags';
 import type { TagItem } from '@/types';
 import { audioMutationError } from '@/utils/audioProcessing';
@@ -62,7 +68,7 @@ interface TrackEntry {
   tagIds: number[];
 }
 
-type UploadStatus = 'idle' | 'uploading' | 'done' | 'error';
+type UploadStatus = 'idle' | 'uploading' | 'done' | 'error' | 'uncertain';
 
 interface TrackUploadState {
   status: UploadStatus;
@@ -77,6 +83,13 @@ export default function TrackUploadPage() {
   /* ── Track entries ── */
   const [tracks, setTracks] = useState<TrackEntry[]>([]);
   const [uploadStates, setUploadStates] = useState<Record<string, TrackUploadState>>({});
+  const ordinary = !isListeningMode && !isB2TestMode() && !isSalesCandidate();
+  const uncertainCount = Object.values(uploadStates).filter((s) => s.status === 'uncertain').length;
+
+  function skipUpload(track: TrackEntry) {
+    const status = uploadStates[track.id]?.status;
+    return status === 'done' || status === 'uncertain';
+  }
 
   /* ── Tag data ── */
   const [genreTags, setGenreTags] = useState<TagItem[]>([]);
@@ -253,7 +266,7 @@ export default function TrackUploadPage() {
 
     // Validate all
     for (let i = 0; i < tracks.length; i++) {
-      if (uploadStates[tracks[i].id]?.status === 'done') continue;
+      if (skipUpload(tracks[i])) continue;
       const err = validateTrack(tracks[i]);
       if (err) {
         setError(`트랙 ${i + 1} (${tracks[i].title}): ${err}`);
@@ -268,14 +281,13 @@ export default function TrackUploadPage() {
     setSubmitting(true);
 
     // Upload sequentially
-    let hasError = false;
+    let hasError = uncertainCount > 0;
     let hasProcessing = Object.values(uploadStates).some(
       (state) => state.audioProcessing && state.audioProcessing.state !== 'READY',
     );
     for (const track of tracks) {
       if (!ownsSubmission()) return;
-      const state = uploadStates[track.id];
-      if (state?.status === 'done') continue; // Skip already uploaded
+      if (skipUpload(track)) continue;
 
       setUploadStates((prev) => ({
         ...prev,
@@ -313,9 +325,11 @@ export default function TrackUploadPage() {
           err,
           '음원 업로드에 실패했습니다. 입력값과 파일 형식을 확인해 주세요.',
         );
+        const uncertain =
+          ordinary && (isAmbiguousMutationError(err) || classifyLoadError(err) === 'cancelled');
         setUploadStates((prev) => ({
           ...prev,
-          [track.id]: { status: 'error', error: msg },
+          [track.id]: { status: uncertain ? 'uncertain' : 'error', error: msg },
         }));
         hasError = true;
         // Continue to next track instead of stopping entirely
@@ -386,11 +400,12 @@ export default function TrackUploadPage() {
 
             {tracks.map((track, idx) => {
               const state = uploadStates[track.id];
+              const uncertain = state?.status === 'uncertain';
               const isExpanded = expandedIdx === idx;
               const statusIcon =
                 state?.status === 'done'
                   ? '\u2705'
-                  : state?.status === 'error'
+                  : state?.status === 'error' || uncertain
                     ? '\u274C'
                     : state?.status === 'uploading'
                       ? '\u23F3'
@@ -401,7 +416,7 @@ export default function TrackUploadPage() {
                   key={track.id}
                   className={`${styles.trackCard} ${
                     state?.status === 'done' ? styles.trackDone : ''
-                  } ${state?.status === 'error' ? styles.trackError : ''}`}
+                  } ${state?.status === 'error' || uncertain ? styles.trackError : ''}`}
                 >
                   {/* Header row */}
                   <div className={styles.trackHeader}>
@@ -440,15 +455,28 @@ export default function TrackUploadPage() {
                     </div>
                   )}
 
-                  {state?.status === 'error' && (
+                  {(state?.status === 'error' || uncertain) && (
                     <div className={styles.trackErrorMsg} role="alert">
                       {state.error}
+                      {uncertain && (
+                        <p>
+                          이 항목은 다시 전송하지 않습니다.{' '}
+                          <a href="/admin/track-manage" target="_blank" rel="noopener noreferrer">
+                            음원 관리에서 확인
+                          </a>
+                          후 등록되지 않은 경우에만 항목을 제거하고 다시 선택해 주세요.
+                        </p>
+                      )}
                     </div>
                   )}
 
                   {/* Expanded detail */}
                   {isExpanded && state?.status !== 'done' && (
-                    <div className={styles.trackBody} id={`track-upload-details-${track.id}`}>
+                    <fieldset
+                      className={styles.trackBody}
+                      id={`track-upload-details-${track.id}`}
+                      disabled={uncertain || (ordinary && submitting)}
+                    >
                       {/* Title */}
                       <div className={styles.field}>
                         <label
@@ -515,7 +543,7 @@ export default function TrackUploadPage() {
                       <TrackThumbnailField
                         value={track.thumbnail}
                         onChange={(thumbnail) => updateTrack(idx, { thumbnail })}
-                        disabled={submitting}
+                        disabled={submitting || uncertain}
                       />
 
                       {/* Description */}
@@ -592,7 +620,7 @@ export default function TrackUploadPage() {
                           </div>
                         )}
                       </div>
-                    </div>
+                    </fieldset>
                   )}
                 </div>
               );
@@ -630,11 +658,15 @@ export default function TrackUploadPage() {
             disabled={
               isIntegratedSales() ||
               tracks.length === 0 ||
-              doneCount === tracks.length ||
+              doneCount + uncertainCount === tracks.length ||
               hasBlockingThumbnail
             }
           >
-            {tracks.length <= 1 ? '업로드' : `${tracks.length}곡 업로드`}
+            {uncertainCount > 0
+              ? `확인 필요 ${uncertainCount}곡 제외하고 업로드`
+              : tracks.length <= 1
+                ? '업로드'
+                : `${tracks.length}곡 업로드`}
           </Button>
         </div>
       </form>

@@ -159,6 +159,47 @@ describe('TrackUploadPage thumbnail contract', () => {
     expect(submittedFiles).toEqual([files[0], files[1], files[1]]);
   });
 
+  it('keeps an uncertain row out of subsequent uploads while allowing definite rejections', async () => {
+    let nextId = 0;
+    vi.stubGlobal('crypto', { randomUUID: vi.fn(() => `track-entry-${++nextId}`) });
+    mocks.createTrack
+      .mockRejectedValueOnce({ response: { status: 503 } })
+      .mockRejectedValueOnce({ response: { status: 400 } })
+      .mockResolvedValueOnce({ id: 21 });
+    render(
+      <MemoryRouter>
+        <TrackUploadPage />
+      </MemoryRouter>,
+    );
+    const files = [
+      new File(['wav'], 'unknown.wav', { type: 'audio/wav' }),
+      new File(['mp3'], 'rejected.mp3', { type: 'audio/mpeg' }),
+    ];
+    fireEvent.change(screen.getByLabelText('오디오 파일 선택', { selector: 'input' }), {
+      target: { files },
+    });
+    fireEvent.change(await screen.findByLabelText('BPM'), { target: { value: '120' } });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'C' } });
+    fireEvent.click(screen.getByRole('button', { name: /^2 rejected/ }));
+    fireEvent.change(screen.getByLabelText('BPM'), { target: { value: '75' } });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Gm' } });
+    const form = screen.getByRole('button', { name: '2곡 업로드' }).closest('form')!;
+    fireEvent.submit(form);
+    await screen.findByText(/일부 트랙의 업로드/);
+    await act(async () => fireEvent.submit(form));
+    await act(async () => fireEvent.submit(form));
+    expect(mocks.createTrack.mock.calls.map(([data]) => data.get('audioFile'))).toEqual([
+      files[0],
+      files[1],
+      files[1],
+    ]);
+    expect(screen.getByText(/중복 등록을 피하려면/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '음원 관리에서 확인' })).toHaveAttribute(
+      'href',
+      '/admin/track-manage',
+    );
+  });
+
   it('separates upload acceptance from conversion readiness and blocks duplicate submits', async () => {
     let resolve!: (value: unknown) => void;
     mocks.createTrack.mockReturnValue(

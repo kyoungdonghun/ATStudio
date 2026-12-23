@@ -688,6 +688,9 @@ describe('admin subscription and user management gaps', () => {
     mocks.fetchAdminUserSubscriptions.mockResolvedValueOnce(page([item]));
     mocks.previewAdminSubscriptionCorrection.mockResolvedValueOnce(
       subscriptionCorrectionPreview({
+        targetBillingCycle: item.billingCycle,
+        targetStatus: item.status,
+        targetExpiresAt: item.expiresAt,
         executable: false,
         reason: 'The requested correction does not change local subscription state.',
       }),
@@ -1347,6 +1350,7 @@ describe('payment operation gaps', () => {
     const incident = {
       id: 7,
       dedupeKey: 'incident-a4',
+      revision: 'snapshot',
       issueType: 'PROVIDER_MISMATCH',
       status: 'OPEN',
       severity: 'WARNING',
@@ -1387,6 +1391,7 @@ describe('payment operation gaps', () => {
       expect(mocks.updateAdminPaymentReconciliationIncidentStatus).toHaveBeenCalledWith(7, {
         status: 'ACKNOWLEDGED',
         note: 'reviewed',
+        expectedRevision: 'snapshot',
       }),
     );
     expect(mocks.showToast).toHaveBeenCalledWith('error', expect.any(String));

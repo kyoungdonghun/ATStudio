@@ -196,6 +196,19 @@ public class Track extends BaseEntity {
         audioErrorCode = null;
     }
 
+    // Re-select only a previously verified recording. Never revive its replacement job.
+    public boolean restoreCancelledRecording(long version) {
+        if (isActive || audioProcessingState != AudioProcessingState.CANCELLED
+                || pendingAudioFile != null || claimedAudioFile != null || audioClaimToken != null
+                || audioGeneration < 2 || version < 0 || version > audioGeneration - 2
+                || audioFile == null || streamAudioFile == null) return false;
+        audioGeneration = version;
+        audioProcessingState = AudioProcessingState.READY;
+        audioAttemptCount = 0;
+        audioErrorCode = null;
+        return true;
+    }
+
     public void useDirectAudio(String key, int duration, String waveform) {
         updateAudioAnalysis(key, duration, waveform);
         audioGeneration++;

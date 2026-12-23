@@ -90,12 +90,12 @@ public class SalesPeriodGrant implements PeriodGrant, PeriodCorrection {
     @Override
     public String invalidReason(PaymentRefund refund, UserSubscription current,
                                 AdminPaymentEntitlementCorrectionRequest request) {
-        return decision(refund, current, request, false) == null
+        return decision(refund, current, request, false, LocalDate.now(PilotAccess.SEOUL)) == null
                 ? "Refund and requested disposition do not match an eligible paid period." : null;
     }
 
     private Decision decision(PaymentRefund refund, UserSubscription pass,
-                              AdminPaymentEntitlementCorrectionRequest request, boolean lock) {
+                              AdminPaymentEntitlementCorrectionRequest request, boolean lock, LocalDate today) {
         var order = refund.getPaymentOrder();
         if (refund.getStatus() != PaymentRefundStatus.SUCCEEDED
                 || !Objects.equals(request.paymentRefundId(), refund.getId())
@@ -147,7 +147,6 @@ public class SalesPeriodGrant implements PeriodGrant, PeriodCorrection {
         if (refunded == null || refunded.signum() <= 0 || refunded.compareTo(order.getAmount()) > 0) return null;
         boolean full = refunded.compareTo(order.getAmount()) == 0;
         var end = request.targetExpiresAt();
-        var today = LocalDate.now(PilotAccess.SEOUL);
         if (end.isAfter(row.end())) return null;
         if (full) {
             if (request.targetStatus() != SubscriptionStatus.EXPIRED || end.isAfter(today)) return null;
@@ -167,11 +166,9 @@ public class SalesPeriodGrant implements PeriodGrant, PeriodCorrection {
         return actor != null && actor.getRole() == UserRole.ADMIN && !actor.isDeleted();
     }
 
-    @Override
-    public boolean apply(PaymentEntitlementCorrection correction, UserSubscription current) {
+    private Decision lockedDecision(PaymentEntitlementCorrection correction, UserSubscription current, LocalDate asOf) {
         var refund = correction.getPaymentRefund();
-        require(correction.getStatus() == PaymentEntitlementCorrectionStatus.PROCESSING
-                && activeAdmin(correction.getApprovedBy()) && activeAdmin(correction.getExecutedBy())
+        require(activeAdmin(correction.getApprovedBy())
                 && correction.getPaymentOrder().getId().equals(refund.getPaymentOrder().getId())
                 && correction.getPaymentOrder().getOrderId().equals(refund.getPaymentOrder().getOrderId())
                 && correction.getUser().getId().equals(refund.getUser().getId())
@@ -181,8 +178,33 @@ public class SalesPeriodGrant implements PeriodGrant, PeriodCorrection {
                 correction.getTargetSubscription().getId(), correction.getTargetBillingCycle(),
                 correction.getTargetStatus(), correction.getTargetExpiresAt(), correction.isClearPendingChange(),
                 correction.isCancelBillingAgreement(), correction.getReasonNote());
-        var result = decision(refund, current, request, true);
+        var result = decision(refund, current, request, true, asOf);
         require(result != null);
+        return result;
+    }
+
+    @Override
+    public boolean targetsCurrentPeriod(PaymentEntitlementCorrection correction, UserSubscription current) {
+        require(correction.getStatus() == PaymentEntitlementCorrectionStatus.APPROVED);
+        var today = LocalDate.now(PilotAccess.SEOUL);
+        // Only for failure classification. Never write a disposition using an earlier effective date.
+        if (correction.getTargetStatus() == SubscriptionStatus.CANCELLED
+                && correction.getTargetExpiresAt().isBefore(today)) {
+            require(correction.getApprovedAt() != null);
+            var approvalDate = correction.getApprovedAt().atZone(java.time.ZoneId.systemDefault())
+                    .withZoneSameInstant(PilotAccess.SEOUL).toLocalDate();
+            require(!approvalDate.isAfter(correction.getTargetExpiresAt()));
+            return lockedDecision(correction, current, approvalDate).current();
+        }
+        return lockedDecision(correction, current, today).current();
+    }
+
+    @Override
+    public boolean apply(PaymentEntitlementCorrection correction, UserSubscription current) {
+        require(correction.getStatus() == PaymentEntitlementCorrectionStatus.PROCESSING
+                && activeAdmin(correction.getExecutedBy()));
+        var result = lockedDecision(correction, current, LocalDate.now(PilotAccess.SEOUL));
+        var refund = correction.getPaymentRefund();
         var orderId = refund.getPaymentOrder().getOrderId();
         db.update("INSERT INTO sales_entitlement_decision(refund_id,correction_id,order_id,valid_until,revoked)"
                 + " VALUES (?,?,?,?,?)", refund.getId(), correction.getId(), orderId, result.end(), result.revoke());

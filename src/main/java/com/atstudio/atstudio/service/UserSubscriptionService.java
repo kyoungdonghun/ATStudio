@@ -134,45 +134,61 @@ public class UserSubscriptionService {
     @Transactional(propagation = Propagation.NEVER)
     public ChangeSubscriptionResponse changeSubscription(
             CustomUserDetails userDetails,
-            ChangeSubscriptionRequest request) {
+            ChangeSubscriptionRequest request,
+            boolean requirePreview) {
         if (com.atstudio.atstudio.config.B2TestRelease.packaged()) trial.requireBilling(userDetails.getId());
         SubscriptionChangePlan plan = transactionTemplate.execute(
-                status -> planSubscriptionChange(userDetails, request));
+                status -> planSubscriptionChange(userDetails, request, requirePreview));
         if (plan == null) {
             throw new IllegalStateException("Subscription change planning returned no result.");
         }
         if (plan.localResponse() != null) {
             return plan.localResponse();
         }
-        return processChargedUpgrade(
-                plan.userID(),
-                plan.currentSubscriptionID(),
-                plan.targetSubscriptionID(),
-                plan.targetBillingCycle(),
-                plan.claim());
+        return processChargedUpgrade(plan.userID(), plan.claim());
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    ChangeSubscriptionResponse changeSubscription(CustomUserDetails userDetails, ChangeSubscriptionRequest request) {
+        return changeSubscription(userDetails, request, false);
     }
 
     private SubscriptionChangePlan planSubscriptionChange(
             CustomUserDetails userDetails,
-            ChangeSubscriptionRequest request) {
+            ChangeSubscriptionRequest request,
+            boolean requirePreview) {
         User user = findUser(userDetails);
         BillingAgreement agreement = lockAgreementOrNull(user);
         UserSubscription current = userSubscriptionRepository
                 .findActiveByUserForUpdate(user, today())
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
 
-        Subscription newPlan = subscriptionRepository.findById(request.subscriptionId())
+        Subscription newPlan = subscriptionRepository.findByIdForUpdate(request.subscriptionId())
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.SUBSCRIPTION_NOT_FOUND));
 
+        if (!newPlan.isActive()) {
+            throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+        }
         if (evidence != null) {
             evidence.checkChange(current);
-            if (!newPlan.isActive() || user.isDeleted() || agreement == null || agreement.getRenewalRetryAt()!=null
+            if (user.isDeleted() || agreement == null || agreement.getRenewalRetryAt()!=null
                     || agreement.getBillingKeyCleanupStatus()!=com.atstudio.atstudio.entity.enums.BillingKeyCleanupStatus.NONE) {
                 throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
             }
         }
         if (newPlan.getUserType() != user.getUserType()) {
             throw new BusinessException(BUSINESS_ERROR.SUBSCRIPTION_USER_TYPE_MISMATCH);
+        }
+
+        boolean isUpgrade = newPlan.getPriceMonthly().compareTo(current.getSubscription().getPriceMonthly()) > 0;
+        BigDecimal proratedAmount = isUpgrade ? calculateProratedUpgradeAmount(current, newPlan) : BigDecimal.ZERO;
+        if ((requirePreview && !isSamePlanAndCycle(current, newPlan, request.billingCycle())
+                && (request.quotedAmount() == null || request.quotedProratedAmount() == null))
+                || (request.quotedAmount() != null
+                && request.quotedAmount().compareTo(newPlan.priceFor(request.billingCycle())) != 0)
+                || (request.quotedProratedAmount() != null
+                && request.quotedProratedAmount().compareTo(proratedAmount) != 0)) {
+            throw new BusinessException(BUSINESS_ERROR.PAYMENT_AMOUNT_MISMATCH);
         }
 
         if (isSamePlanAndCycle(current, newPlan, request.billingCycle())) {
@@ -199,19 +215,15 @@ public class UserSubscriptionService {
                 || request.billingCycle() != current.renewalBillingCycle()) {
             pricing.recordSelectedPlan(user.getId(), newPlan, request.billingCycle(), request.priceVersion(), request.quotedAmount());
         }
-        boolean isUpgrade = newPlan.getPriceMonthly().compareTo(
-                current.getSubscription().getPriceMonthly()) > 0;
-
         if (isUpgrade) {
-            BigDecimal proratedAmount = calculateProratedUpgradeAmount(current, newPlan);
             if (requiresImmediateCharge(proratedAmount)) {
-                var claim = evidence == null ? null : paymentCommandTransactionService.claimPlannedUpgrade(
+                var claim = paymentCommandTransactionService.claimPlannedUpgrade(
                         user.getId(), current.getId(), newPlan.getId(), request.billingCycle(), now());
-                return new SubscriptionChangePlan(
-                        user.getId(),
-                        current.getId(),
-                        newPlan.getId(),
-                        request.billingCycle(),claim,null);
+                if (claim.action() == PaymentCommandTransactionService.UpgradeAction.CALL_PROVIDER
+                        && proratedAmount.compareTo(claim.amount()) != 0) {
+                    throw new BusinessException(BUSINESS_ERROR.PAYMENT_AMOUNT_MISMATCH);
+                }
+                return new SubscriptionChangePlan(user.getId(), claim, null);
             }
 
             validateNoUnresolvedMonetaryCommand(agreement);
@@ -436,17 +448,7 @@ public class UserSubscriptionService {
 
     private ChangeSubscriptionResponse processChargedUpgrade(
             Long userID,
-            Long currentSubscriptionID,
-            Long targetSubscriptionID,
-            BillingCycle targetBillingCycle,
-            PaymentCommandTransactionService.UpgradeClaim plannedClaim) {
-        PaymentCommandTransactionService.UpgradeClaim claim =
-                plannedClaim != null ? plannedClaim : paymentCommandTransactionService.claimUpgrade(
-                        userID,
-                        currentSubscriptionID,
-                        targetSubscriptionID,
-                        targetBillingCycle,
-                        now());
+            PaymentCommandTransactionService.UpgradeClaim claim) {
         if (claim.action() == PaymentCommandTransactionService.UpgradeAction.FINALIZE_ONLY) {
             return paymentCommandTransactionService.finalizeUpgrade(
                     userID,
@@ -600,14 +602,11 @@ public class UserSubscriptionService {
 
     private record SubscriptionChangePlan(
             Long userID,
-            Long currentSubscriptionID,
-            Long targetSubscriptionID,
-            BillingCycle targetBillingCycle,
             PaymentCommandTransactionService.UpgradeClaim claim,
             ChangeSubscriptionResponse localResponse) {
 
         private static SubscriptionChangePlan local(ChangeSubscriptionResponse response) {
-            return new SubscriptionChangePlan(null, null, null, null, null, response);
+            return new SubscriptionChangePlan(null, null, response);
         }
     }
 }

@@ -275,6 +275,36 @@ class ListeningDatabaseCatalogTest {
         assertThatThrownBy(() -> trackService.getPublicThumbnail("old.jpg")).isInstanceOf(com.atstudio.atstudio.common.exception.BusinessException.class);
     }
 
+    @Test void unselectedStatusEditRejectsStalePreparationAndFencesPendingReplacement() {
+        var status = new com.atstudio.atstudio.dto.track.TrackUpdateRequest();
+        status.setIsActive(false);
+        catalog.replace(update(0, List.of(trackId)), 1L);
+        assertThatThrownBy(() -> trackService.updateTrack(trackId, status, null, null))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(tracks.findById(trackId).orElseThrow().isActive()).isTrue();
+        catalog.replace(update(1, List.of()), 1L);
+        var before = trackService.prepareEditStamp(trackId);
+        tx.executeWithoutResult(txStatus -> {
+            Track row = tracks.findById(trackId).orElseThrow();
+            row.update("Concurrent title", null, null, null);
+            row.enqueueAudio("tracks/audio/new.wav", false);
+        });
+        assertThatThrownBy(() -> trackService.attachUpdatedTrack(trackId, before, status, null, null, null))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
+        assertThat(tracks.findById(trackId).orElseThrow().isActive()).isTrue();
+        var off = trackService.updateTrack(trackId, status, null, null);
+        assertThat(off.isActive()).isFalse();
+        assertThat(off.audioProcessing().state()).isEqualTo(com.atstudio.atstudio.entity.enums.AudioProcessingState.CANCELLED);
+        status.setIsActive(true);
+        var restored = trackService.updateTrack(trackId, status, null, null);
+        assertThat(restored.isActive()).isTrue();
+        assertThat(restored.title()).isEqualTo("Concurrent title");
+        assertThat(restored.thumbnail()).isEqualTo("tracks/thumbnail/old.jpg");
+        assertThat(restored.audioFile()).isEqualTo("tracks/audio/old.mp3");
+        assertThat(catalog.get().trackIds()).isEmpty();
+        assertThat(audio.claimNext()).isNull();
+    }
+
     @Test void actualWorkerPendingGenerationCannotBeApprovedBeforeCompletion() {
         tx.executeWithoutResult(status -> tracks.findById(trackId).orElseThrow().enqueueAudio("tracks/audio/pending.wav", false));
         var claim = audio.claimNext(); assertThat(claim).isNotNull();

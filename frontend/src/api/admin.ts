@@ -607,6 +607,7 @@ export type AdminPaymentReconciliationIncidentSeverity = 'WARNING' | 'CRITICAL';
 
 export interface AdminPaymentReconciliationIncident {
   id: number;
+  revision: string;
   dedupeKey: string;
   issueType: string;
   status: AdminPaymentReconciliationIncidentStatus;
@@ -668,6 +669,7 @@ export async function fetchAdminPaymentReconciliationIncidents(
 interface UpdatePaymentReconciliationIncidentRequest {
   status: AdminPaymentReconciliationIncidentStatus;
   note?: string;
+  expectedRevision: string;
 }
 
 export async function updateAdminPaymentReconciliationIncidentStatus(

@@ -13,6 +13,7 @@ import com.atstudio.atstudio.config.WhitelistExportProperties;
 import com.atstudio.atstudio.dto.whitelist.AdminWhitelistExportRequest;
 import com.atstudio.atstudio.dto.whitelist.WhitelistChannelRequest;
 import com.atstudio.atstudio.dto.payment.AdminPaymentEntitlementCorrectionApproveRequest;
+import com.atstudio.atstudio.dto.payment.AdminPaymentEntitlementCorrectionExecuteRequest;
 import com.atstudio.atstudio.dto.payment.AdminPaymentEntitlementCorrectionRequest;
 import com.atstudio.atstudio.dto.playlist.PlaylistCreateRequest;
 import com.atstudio.atstudio.repository.*;
@@ -595,6 +596,88 @@ class SalesLicenseEvidenceTest {
     }
 
     @Test
+    void elapsedPartialCancellationClosesOnlyAfterLockedPaidEvidenceMatches() {
+        var start = today.minusDays(4);
+        var end = start.plusMonths(1);
+        var deadline = today.minusDays(1);
+        pass.startNewSubscription(pass.getSubscription(), BillingCycle.MONTHLY, start, end);
+        ReflectionTestUtils.setField(pass.getSubscription(), "userType", UserType.BUSINESS);
+        db.update("UPDATE sales_payment_period SET starts_on=?,ends_on=?", start, end);
+        db.update("UPDATE sales_entitlement SET cycle_start=?,valid_from=?,valid_until=?", start, start, end);
+        var adjustment = correction(50, deadline);
+        ReflectionTestUtils.setField(adjustment, "status", PaymentEntitlementCorrectionStatus.APPROVED);
+        ReflectionTestUtils.setField(adjustment, "executedBy", null);
+        ReflectionTestUtils.setField(adjustment, "beforeSubscription", pass.getSubscription());
+        ReflectionTestUtils.setField(adjustment, "beforeStatus", pass.getStatus());
+        ReflectionTestUtils.setField(adjustment, "beforeBillingCycle", pass.getBillingCycle());
+        ReflectionTestUtils.setField(adjustment, "beforeExpiresAt", end);
+        var periods = new SalesPeriodGrant(db);
+        assertThrows(BusinessException.class, () -> periods.targetsCurrentPeriod(adjustment, pass));
+        var approved = start.plusDays(1).atStartOfDay(PilotAccess.SEOUL)
+                .withZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDateTime();
+        ReflectionTestUtils.setField(adjustment, "approvedAt", approved);
+
+        var grants = mock(UserSubscriptionRepository.class);
+        var records = mock(PaymentEntitlementCorrectionRepository.class);
+        var users = mock(UserRepository.class);
+        var plans = mock(SubscriptionRepository.class);
+        var audit = mock(PaymentOperationAuditLogService.class);
+        var service = new AdminPaymentEntitlementCorrectionService(records, mock(PaymentRefundRepository.class),
+                mock(PaymentOrderRepository.class), plans, grants, mock(BillingAgreementRepository.class),
+                users, audit, null);
+        ReflectionTestUtils.setField(service, "periodCorrection", periods);
+        when(users.findByIdForUpdate(9L)).thenReturn(Optional.of(admin));
+        when(grants.findByIdForUpdate(4L)).thenReturn(Optional.of(pass));
+        when(records.findByIdForUpdate(8L)).thenReturn(Optional.of(adjustment));
+        when(plans.findByIdForUpdate(3L)).thenReturn(Optional.of(pass.getSubscription()));
+        var actor = CustomUserDetails.builder().id(9L).role(UserRole.ADMIN).build();
+        var request = new AdminPaymentEntitlementCorrectionExecuteRequest("elapsed partial");
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
+
+        db.update("UPDATE payment_refunds SET status='PENDING_PROVIDER_CONFIRMATION'");
+        assertThrows(BusinessException.class, () -> tx.execute(status -> service.executeCorrection(8L, actor, request)));
+        assertEquals(PaymentEntitlementCorrectionStatus.APPROVED, adjustment.getStatus());
+        verifyNoInteractions(audit);
+        db.update("UPDATE payment_refunds SET status='SUCCEEDED'");
+        var result = tx.execute(status -> service.executeCorrection(8L, actor, request).getData());
+        assertEquals(PaymentEntitlementCorrectionStatus.FAILED, result.status());
+        assertEquals("TARGET_EXPIRY_ELAPSED", result.failureCode());
+        assertEquals(end, pass.getExpiresAt());
+        assertEquals(SubscriptionStatus.ACTIVE, pass.getStatus());
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM sales_entitlement_decision", Integer.class));
+        var replacement = new AdminPaymentEntitlementCorrectionRequest(7L, 3L, BillingCycle.MONTHLY,
+                SubscriptionStatus.EXPIRED, deadline, true, true, "new review");
+        assertNull(periods.invalidReason(adjustment.getPaymentRefund(), pass, replacement));
+    }
+
+    @Test
+    void fullRefundWithPastExpiredTargetStillRecordsItsPaidDisposition() {
+        var start = today.minusDays(4);
+        var deadline = today.minusDays(1);
+        pass.startNewSubscription(pass.getSubscription(), BillingCycle.MONTHLY, start, start.plusMonths(1));
+        db.update("UPDATE sales_payment_period SET starts_on=?,ends_on=?", start, pass.getExpiresAt());
+        db.update("UPDATE sales_entitlement SET cycle_start=?,valid_from=?,valid_until=?", start, start, pass.getExpiresAt());
+        var adjustment = correction(100, deadline);
+        assertTrue(new SalesPeriodGrant(db).apply(adjustment, pass));
+        assertEquals(deadline, db.queryForObject(
+                "SELECT valid_until FROM sales_entitlement_decision WHERE order_id='A' AND revoked=TRUE", LocalDate.class));
+    }
+
+    @Test
+    void approvedOrderCheckRequiresConfirmedEvidenceAndWritesNoDecision() {
+        var adjustment = correction(100, today);
+        var periods = new SalesPeriodGrant(db);
+        ReflectionTestUtils.setField(adjustment, "status", PaymentEntitlementCorrectionStatus.APPROVED);
+        ReflectionTestUtils.setField(adjustment, "executedBy", null);
+        ReflectionTestUtils.setField(pass.getSubscription(), "isActive", false);
+        assertTrue(periods.targetsCurrentPeriod(adjustment, pass));
+        db.update("UPDATE payment_refunds SET status='PENDING_PROVIDER_CONFIRMATION'");
+        assertThrows(BusinessException.class, () -> periods.targetsCurrentPeriod(adjustment, pass));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM sales_entitlement_decision", Integer.class));
+        assertFalse(db.queryForObject("SELECT revoked FROM sales_entitlement WHERE order_id='A'", Boolean.class));
+    }
+
+    @Test
     void historicalRefundCannotCancelCurrentSubscriptionOrBilling() {
         var correction = correction(100, today);
         var periods = new SalesPeriodGrant(db);
@@ -604,6 +687,9 @@ class SalesLicenseEvidenceTest {
         assertThrows(BusinessException.class, () -> periods.apply(correction, pass));
         ReflectionTestUtils.setField(correction, "cancelBillingAgreement", false);
         ReflectionTestUtils.setField(correction, "clearPendingChange", false);
+        ReflectionTestUtils.setField(correction, "status", PaymentEntitlementCorrectionStatus.APPROVED);
+        assertFalse(periods.targetsCurrentPeriod(correction, pass));
+        ReflectionTestUtils.setField(correction, "status", PaymentEntitlementCorrectionStatus.PROCESSING);
         assertFalse(periods.apply(correction, pass));
         assertEquals("new", evidence.grant(member, pass, newStart).orderId());
         assertEquals(SubscriptionStatus.ACTIVE, pass.getStatus());

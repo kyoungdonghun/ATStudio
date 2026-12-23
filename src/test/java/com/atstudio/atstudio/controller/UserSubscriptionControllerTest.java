@@ -122,12 +122,14 @@ class UserSubscriptionControllerTest {
     @WithMockUser(roles = "USER")
     @DisplayName("PUT /api/user-subscriptions/me - 인증 유저 -> 200")
     void changeSubscription_success() throws Exception {
-        given(userSubscriptionService.changeSubscription(any(), any()))
+        given(userSubscriptionService.changeSubscription(any(), any(), eq(true)))
                 .willReturn(MOCK_CHANGE_RESPONSE);
 
         mockMvc.perform(put("/api/user-subscriptions/me")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"subscriptionId\":2,\"billingCycle\":\"MONTHLY\"}"))
+                        .content("""
+                                {"subscriptionId":2,"billingCycle":"MONTHLY","quotedAmount":19900,"quotedProratedAmount":5000}
+                                """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.proratedAmount").value(5000));
     }

@@ -398,7 +398,7 @@ class AdminSubscriptionCorrectionServiceTest {
         Fixture fixture = fixture();
         AdminSubscriptionCorrection correction = correction(
                 fixture, AdminSubscriptionCorrectionStatus.REQUESTED, true, false);
-        given(correctionRepository.findByIDForUpdate(88L)).willReturn(Optional.of(correction));
+        stubExecution(fixture, correction);
         given(userRepository.findByIdForUpdate(99L)).willReturn(Optional.of(fixture.admin()));
 
         var result = service.approveCorrection(
@@ -420,7 +420,7 @@ class AdminSubscriptionCorrectionServiceTest {
         Fixture fixture = fixture();
         AdminSubscriptionCorrection correction = correction(
                 fixture, AdminSubscriptionCorrectionStatus.REQUESTED, true, false);
-        given(correctionRepository.findByIDForUpdate(88L)).willReturn(Optional.of(correction));
+        stubExecution(fixture, correction);
         assertThatThrownBy(() -> service.approveCorrection(
                 88L,
                 actorDetails(),
@@ -451,7 +451,7 @@ class AdminSubscriptionCorrectionServiceTest {
                 fixture.admin().getNickname(),
                 fixture.admin().getEmail(),
                 UserRole.USER);
-        given(correctionRepository.findByIDForUpdate(88L)).willReturn(Optional.of(correction));
+        stubExecution(fixture, correction);
         given(userRepository.findByIdForUpdate(fixture.admin().getId()))
                 .willReturn(Optional.of(demotedActor));
 
@@ -478,7 +478,7 @@ class AdminSubscriptionCorrectionServiceTest {
         Fixture fixture = fixture();
         AdminSubscriptionCorrection correction = correction(
                 fixture, AdminSubscriptionCorrectionStatus.APPROVED, true, false);
-        given(correctionRepository.findByIDForUpdate(88L)).willReturn(Optional.of(correction));
+        stubExecution(fixture, correction);
         doThrow(new IllegalStateException("audit unavailable"))
                 .when(rejectionAuditService)
                 .recordUserSubscriptionCorrectionApprovalRejected(any(), any(), any(), any());
@@ -496,6 +496,22 @@ class AdminSubscriptionCorrectionServiceTest {
                             .singleElement()
                             .isInstanceOf(IllegalStateException.class);
                 });
+    }
+
+    @Test
+    void completedExecutionReplayRequiresCurrentAdmin() {
+        var fixture = fixture();
+        var correction = correction(fixture, AdminSubscriptionCorrectionStatus.SUCCEEDED, true, true);
+        stubExecution(fixture, correction);
+        fixture.admin().updateByAdmin(UserRole.USER, null);
+        given(userRepository.findByIdForUpdate(fixture.admin().getId())).willReturn(Optional.of(fixture.admin()));
+        assertThatThrownBy(() -> service.executeCorrection(
+                88L, actorDetails(), new AdminSubscriptionCorrectionExecuteRequest("duplicate")))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(error -> assertThat(((BusinessException) error).getErrorCode())
+                        .isEqualTo(BUSINESS_ERROR.ADMIN_ROLE_REQUIRED));
+        assertThat(correction.getStatus()).isEqualTo(AdminSubscriptionCorrectionStatus.SUCCEEDED);
+        verify(auditService, never()).recordUserSubscriptionCorrectionSuccess(anyLong(), any(), any());
     }
 
     @Test
@@ -597,7 +613,7 @@ class AdminSubscriptionCorrectionServiceTest {
         verify(userSubscriptionRepository, times(2)).findByIdForUpdate(fixture.userSubscription().getId());
         verify(subscriptionRepository, times(2)).findByIdForUpdate(fixture.standard().getId());
         verify(correctionRepository, times(2)).findByIDForUpdate(88L);
-        verify(userRepository, times(1)).findByIdForUpdate(fixture.admin().getId());
+        verify(userRepository, times(2)).findByIdForUpdate(fixture.admin().getId());
         verify(auditService, times(1)).recordUserSubscriptionCorrectionSuccess(
                 fixture.admin().getId(), correction, fixture.userSubscription());
     }
@@ -684,8 +700,8 @@ class AdminSubscriptionCorrectionServiceTest {
         AdminSubscriptionCorrection correction = correction(
                 fixture, AdminSubscriptionCorrectionStatus.APPROVED, true, false);
         stubExecution(fixture, correction);
-        given(paymentOrderRepository.existsByBillingAgreementAndPurposeInAndStatusIn(any(), any(), any()))
-                .willReturn(true);
+        given(paymentOrderRepository.findFirstByBillingAgreementAndPurposeInAndStatusInOrderByIdAsc(any(), any(), any()))
+                .willReturn(Optional.of(com.atstudio.atstudio.entity.PaymentOrder.builder().build()));
 
         assertThatThrownBy(() -> service.executeCorrection(
                 88L, actorDetails(), new AdminSubscriptionCorrectionExecuteRequest("pending")))
@@ -712,15 +728,44 @@ class AdminSubscriptionCorrectionServiceTest {
         ReflectionTestUtils.setField(fixture.standard(), "isActive", false);
         stubExecution(fixture, correction);
 
-        assertThatThrownBy(() -> service.executeCorrection(
-                88L, actorDetails(), new AdminSubscriptionCorrectionExecuteRequest("stale plan")))
-                .isInstanceOf(BusinessException.class)
-                .satisfies(error -> assertThat(((BusinessException) error).getErrorCode())
-                        .isEqualTo(BUSINESS_ERROR.INVALID_ARGUMENT));
-
-        assertThat(correction.getStatus()).isEqualTo(AdminSubscriptionCorrectionStatus.APPROVED);
+        given(userRepository.findByIdForUpdate(99L)).willReturn(Optional.of(fixture.admin()));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var result = service.executeCorrection(
+                    88L, actorDetails(), new AdminSubscriptionCorrectionExecuteRequest("stale plan"));
+            assertThat(result.getData().status()).isEqualTo(AdminSubscriptionCorrectionStatus.FAILED);
+            assertThat(result.getData().failureCode()).isEqualTo("TARGET_INACTIVE");
+        }
+        verify(auditService).recordUserSubscriptionCorrectionFailure(
+                org.mockito.ArgumentMatchers.eq(99L), org.mockito.ArgumentMatchers.same(correction), any());
         assertThat(fixture.userSubscription().getSubscription()).isSameAs(fixture.premium());
         verify(auditService, never()).recordUserSubscriptionCorrectionSuccess(anyLong(), any(), any());
+    }
+
+    @Test
+    void approvalHoldsWhenCurrentStateChanged() {
+        var fixture = fixture();
+        var correction = correction(fixture, AdminSubscriptionCorrectionStatus.REQUESTED, true, false);
+        stubExecution(fixture, correction);
+        fixture.userSubscription().clearPendingChange();
+        assertThatThrownBy(() -> service.approveCorrection(
+                88L, actorDetails(), new AdminSubscriptionCorrectionApproveRequest("stale")))
+                .isInstanceOf(BusinessException.class);
+        assertThat(correction.getStatus()).isEqualTo(AdminSubscriptionCorrectionStatus.REQUESTED);
+        verify(auditService, never()).recordUserSubscriptionCorrectionFailure(anyLong(), any(), any());
+    }
+
+    @Test
+    void expiredTargetClosesAtApprovalWithoutChangingEntitlement() {
+        var fixture = fixture();
+        var correction = correction(fixture, AdminSubscriptionCorrectionStatus.REQUESTED, true, false);
+        stubExecution(fixture, correction);
+        ReflectionTestUtils.setField(correction, "targetExpiresAt", TODAY.minusDays(1));
+        given(userRepository.findByIdForUpdate(99L)).willReturn(Optional.of(fixture.admin()));
+        var result = service.approveCorrection(88L, actorDetails(), new AdminSubscriptionCorrectionApproveRequest(""));
+        assertThat(result.getData().status()).isEqualTo(AdminSubscriptionCorrectionStatus.FAILED);
+        assertThat(result.getData().failureCode()).isEqualTo("TARGET_EXPIRED");
+        assertThat(fixture.userSubscription().getStatus()).isEqualTo(SubscriptionStatus.ACTIVE);
+        verify(auditService).recordUserSubscriptionCorrectionFailure(anyLong(), any(), any());
     }
 
     @Test
@@ -854,8 +899,8 @@ class AdminSubscriptionCorrectionServiceTest {
     }
 
     private void stubRequest(Fixture fixture) {
-        given(userSubscriptionRepository.findById(fixture.userSubscription().getId()))
-                .willReturn(Optional.of(fixture.userSubscription()));
+        given(userSubscriptionRepository.findOwnerId(fixture.userSubscription().getId()))
+                .willReturn(Optional.of(fixture.user().getId()));
         given(billingAgreementRepository.findByUserIDAndProviderForUpdate(
                 fixture.user().getId(), PaymentProviderType.TOSS))
                 .willReturn(Optional.of(fixture.agreement()));

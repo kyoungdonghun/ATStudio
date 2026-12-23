@@ -14,6 +14,38 @@ NESTED_IN = {
     'components/track/AudioProcessingStatus': 'pages/admin/TrackManagePage',
 }
 
+# WI054–056, WI058–060 and WI062–064 moved these WI043 lines. Keep the historical matrix
+# intact and still require every control, call, mapping and effect at its new line.
+LINE_MOVES = {
+    'pages/subscriber/SubscriptionManagePage': {1555: 1560},
+    'pages/admin/UserSubscriptionCorrectionModal': {
+        631: 680, 663: 716, 704: 759, 1080: 1147, 1107: 1174, 1169: 1240,
+    },
+    'userSubscriptions': {162: 163, 253: 254, 267: 268, 281: 282},
+    'AdminSubscriptionCorrectionService': {191: 193, 251: 256, 277: 288},
+    'pages/admin/MailCampaignsPage': {210: 211, 213: 214, 267: 270, 407: 423},
+    'campaign/CampaignService': {58: 61, 91: 94},
+    'pages/creator/TrackUploadPage': {301: 313, 344: 358},
+    'TrackService': {88: 96, 416: 413, 490: 487},
+    'pages/admin/PaymentOperationsPage': {
+        810: 811, 908: 909, 949: 950, 969: 970, 1032: 1039, 1062: 1069, 1207: 1214,
+        1289: 1296, 1313: 1320, 1465: 1472, 1915: 1922, 1933: 1940, 2053: 2060,
+        2231: 2238, 2612: 2619, 2735: 2742, 2749: 2756, 2893: 2900, 2907: 2914, 3027: 3034,
+    },
+    'admin': {677: 679, 763: 765, 809: 811, 820: 822, 901: 903, 912: 914,
+              923: 925, 978: 980, 989: 991, 1000: 1002},
+    'AdminPaymentEntitlementCorrectionService': {126: 127, 180: 181, 203: 204},
+    'AdminPaymentIncidentService': {40: 44},
+    'AuthController': {33: 32, 67: 66, 73: 72, 84: 81},
+}
+
+
+def current_line(owner, original):
+    moves = LINE_MOVES.get(owner, {})
+    line = int(original)
+    check(line not in moves.values(), 'expected WI043 coordinates for ' + owner)
+    return moves.get(line, line)
+
 
 def mounted(number, trigger, page, role):
     """Check route and lazy import together. A declared URL on its own proves neither."""
@@ -74,7 +106,7 @@ def ui(number, entry, trigger, caller, binding, verb, url, role):
         check(trigger == entry, 'screen ' + number)
     page, lines = caller.split(':')
     mounted(number, trigger, page, role)
-    control, call = lines.split('/')
+    control, call = (current_line(page, line) for line in lines.split('/'))
     component = WEB / (page + '.tsx')
     action = tail(component, control).splitlines()[0]
     check(re.search('onClick=|onSubmit=|useEffect\\(', action), 'control ' + number)
@@ -97,9 +129,10 @@ def ui(number, entry, trigger, caller, binding, verb, url, role):
         owner = enclosing(control)
         check(owner and owner == enclosing(call), 'control owner ' + number)
         shared = {
+            '2': 'handleChangePlan()',
             '10': 'handleCreateRequest()', '11': "openConfirmation('approve')",
             '12': "openConfirmation('execute')", '23': 'onSubmit={create}', '24': "type: 'publish'",
-            '36': 'handleStatusUpdate(channel)', '37': 'handleExport()',
+            '32': 'onSubmit={handleSubmit}', '36': 'handleStatusUpdate(channel)', '37': 'handleExport()',
         }
         if number in shared:
             check(shared[number] in action, 'shared control ' + number)
@@ -107,6 +140,7 @@ def ui(number, entry, trigger, caller, binding, verb, url, role):
     if binding != 'direct':
         location, name = binding.split()
         file, line = location.split(':')
+        line = current_line(file, line)
         module = WEB / ('api/' + file + '.ts')
         exports = re.findall(r'export (?:async function|const) (\w+)',
                              '\n'.join(read(module).splitlines()[:int(line)]))
@@ -135,7 +169,7 @@ def verify(rows, evidence):
               [number, role, op, controller] and effect, 'inventory ' + number)
         ui(number, row['screen'], trigger, caller, binding, verb, url, role)
         path = JAVA / 'controller' / (controller + '.java')
-        body = tail(path, line).split('\n    }', 1)[0]
+        body = tail(path, current_line(controller, line)).split('\n    }', 1)[0]
         prefix = re.search(r'@RequestMapping\("([^"]+)"', read(path))
         suffix = re.search(r'"([^"]+)"', body.splitlines()[0])
         service, start = method.split(':')
@@ -144,7 +178,7 @@ def verify(rows, evidence):
         check(body.lstrip().startswith('@' + verb.title() + 'Mapping')
               and (prefix[1] if prefix else '') + (suffix[1] if suffix else '') == url
               and field and field[1] + '.' + function + '(' in body, 'controller ' + number)
-        source = tail(JAVA / 'service' / (file + '.java'), start).split('\n    }', 1)[0]
+        source = tail(JAVA / 'service' / (file + '.java'), current_line(file, start)).split('\n    }', 1)[0]
         check(' ' + function + '(' in source.splitlines()[0] and marker + '(' in source.split('{', 1)[1],
               'service ' + number)
     print('PASS 37 source rows / 36 UI call sites / 1 standalone API / 37 service markers')

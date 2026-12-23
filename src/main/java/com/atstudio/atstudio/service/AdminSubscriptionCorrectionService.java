@@ -82,6 +82,8 @@ public class AdminSubscriptionCorrectionService {
     private final Clock businessClock;
     @Autowired
     private ObjectProvider<B2TrialService> trial;
+    @Autowired(required = false)
+    private OrderEvidence evidence;
 
     @Autowired
     public AdminSubscriptionCorrectionService(
@@ -136,7 +138,7 @@ public class AdminSubscriptionCorrectionService {
         UserSubscription current = findSubscription(request.userSubscriptionId());
         Subscription target = findTargetSubscription(request.targetSubscriptionId());
         BillingAgreement agreement = findAgreement(current.getUser());
-        ValidationFailure failure = validateRequest(current, target, agreement, request);
+        ValidationFailure failure = validateRequest(current, target, agreement, request, false);
         return ResponseDTO.<AdminSubscriptionCorrectionPreviewResponse>builder()
                 .data(AdminSubscriptionCorrectionPreviewResponse.of(
                         current,
@@ -197,17 +199,20 @@ public class AdminSubscriptionCorrectionService {
         BillingAgreement agreement = null;
         try {
             actorID = requireActorID(actorDetails);
-            UserSubscription observed = findSubscription(userSubscriptionID);
-            agreement = lockAgreement(observed.getUser().getId());
+            Long owner = userSubscriptionRepository.findOwnerId(userSubscriptionID)
+                    .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.SUBSCRIPTION_NOT_FOUND));
+            agreement = lockAgreement(owner);
             current = lockSubscription(userSubscriptionID);
-            assertSameUser(observed, current);
+            if (!owner.equals(current.getUser().getId())) {
+                throw new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION);
+            }
             Subscription target = lockTargetSubscription(request.targetSubscriptionId());
 
             if (!correctionRepository.findNonTerminalByUserSubscriptionIDForUpdate(
                     current.getId(), NON_TERMINAL_STATUSES).isEmpty()) {
                 throw new BusinessException(BUSINESS_ERROR.RESOURCE_DUPLICATE);
             }
-            ValidationFailure failure = validateRequest(current, target, agreement, request);
+            ValidationFailure failure = validateRequest(current, target, agreement, request, true);
             if (failure != null) {
                 throw failure.asException();
             }
@@ -256,15 +261,21 @@ public class AdminSubscriptionCorrectionService {
         AdminSubscriptionCorrection correction = null;
         try {
             actorID = requireActorID(actorDetails);
+            var observed = observeExecutionLockTargets(correctionID);
+            var agreement = lockAgreement(observed.getUserID());
+            var current = lockSubscription(observed.getUserSubscriptionID());
+            var target = lockTargetSubscription(observed.getTargetSubscriptionID());
             correction = lockCorrection(correctionID);
+            assertExecutionLockTargets(observed, correction, agreement, current, target);
             if (correction.getStatus() != AdminSubscriptionCorrectionStatus.REQUESTED) {
                 throw new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION);
             }
-            ValidationFailure pilotFailure = validatePilotCorrection(
-                    correction.getUserSubscription(), correction.getTargetStatus());
-            if (pilotFailure != null) throw pilotFailure.asException();
             String approvalNote = normalizeOptionalNote(request.note());
+            ValidationFailure failure = recheckTarget(current, target, agreement, correction);
             User actor = lockAdminActor(actorID);
+            if (failure != null) {
+                return closeInvalidCorrection(correction, current, agreement, actor, failure);
+            }
             correction.approve(actor, approvalNote, LocalDateTime.now(businessClock));
             return singleResponse(correction);
         } catch (BusinessException exception) {
@@ -291,22 +302,27 @@ public class AdminSubscriptionCorrectionService {
             correction = lockCorrection(correctionID);
             assertExecutionLockTargets(lockTargets, correction, agreement, current, target);
 
-            if (correction.getStatus() == AdminSubscriptionCorrectionStatus.SUCCEEDED) {
+            if (correction.getStatus() == AdminSubscriptionCorrectionStatus.SUCCEEDED
+                    || correction.getStatus() == AdminSubscriptionCorrectionStatus.FAILED) {
+                lockAdminActor(actorID);
                 return singleResponse(correction);
             }
             if (correction.getStatus() != AdminSubscriptionCorrectionStatus.APPROVED) {
                 throw new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION);
             }
 
-            if (!matchesBeforeState(current, correction)
-                    || !matchesBeforeAgreementState(agreement, correction)) {
+            String executionNote = normalizeOptionalNote(request.note());
+            ValidationFailure failure = recheckTarget(current, target, agreement, correction);
+            if (correction.getApprovedBy() == null || correction.getApprovedAt() == null) {
                 throw new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION);
             }
-            assertTargetStillValid(current, target, correction);
-            assertNoProviderOutcomePending(agreement);
-
-            String executionNote = normalizeOptionalNote(request.note());
+            if (!actorID.equals(correction.getApprovedBy().getId())) {
+                lockAdminActor(correction.getApprovedBy().getId());
+            }
             User actor = lockAdminActor(actorID);
+            if (failure != null) {
+                return closeInvalidCorrection(correction, current, agreement, actor, failure);
+            }
             correction.markProcessing(actor, executionNote);
             current.applyEntitlementCorrection(
                     target,
@@ -345,7 +361,8 @@ public class AdminSubscriptionCorrectionService {
             UserSubscription current,
             Subscription target,
             BillingAgreement agreement,
-            AdminSubscriptionCorrectionRequest request) {
+            AdminSubscriptionCorrectionRequest request,
+            boolean lock) {
         if (request.reasonNote() == null || request.reasonNote().isBlank()) {
             return invalid("A nonblank operator reason is required.");
         }
@@ -360,13 +377,32 @@ public class AdminSubscriptionCorrectionService {
         if (targetFailure != null) {
             return targetFailure;
         }
-        if (hasProviderOutcomePending(agreement)) {
+        if (hasProviderOutcomePending(agreement, lock)) {
             return new ValidationFailure(
                     BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE,
                     "A payment order can still receive a provider outcome.");
         }
         if (isNoOp(current, target, agreement, request)) {
             return invalid("The requested correction does not change local subscription state.");
+        }
+        return validatePaidCorrection(current, target, agreement, request, lock);
+    }
+
+    private ValidationFailure validatePaidCorrection(UserSubscription current, Subscription target,
+            BillingAgreement agreement, AdminSubscriptionCorrectionRequest request, boolean lock) {
+        if (evidence == null) {
+            return com.atstudio.atstudio.config.SalesDomain.enabled(getClass().getClassLoader())
+                    ? invalid("Sales payment evidence is unavailable.") : null;
+        }
+        if (request.targetStatus() != current.getStatus() || request.clearPendingChange()
+                || request.cancelBillingAgreement()) {
+            return invalid("판매 구독은 상태, 예약, 약정을 유지하면서 결제 기록과 일치하도록 복구할 수 있습니다.");
+        }
+        var proposed = UserSubscription.builder().id(current.getId()).user(current.getUser())
+                .subscription(target).billingCycle(request.targetBillingCycle()).status(current.getStatus())
+                .startedAt(current.getStartedAt()).expiresAt(request.targetExpiresAt()).build();
+        if (!evidence.matchesPaidCorrection(proposed, agreement, lock)) {
+            return invalid("현재 유효한 결제 기록과 플랜, 주기, 만료일을 확인하세요.");
         }
         return null;
     }
@@ -403,18 +439,37 @@ public class AdminSubscriptionCorrectionService {
                 .orElse(null);
     }
 
-    private void assertTargetStillValid(
-            UserSubscription current,
-            Subscription target,
-            AdminSubscriptionCorrection correction) {
-        ValidationFailure failure = validateTarget(
-                current,
-                target,
-                correction.getTargetStatus(),
-                correction.getTargetExpiresAt());
-        if (failure != null) {
+    private ValidationFailure recheckTarget(UserSubscription current, Subscription target,
+            BillingAgreement agreement, AdminSubscriptionCorrection correction) {
+        if (!matchesBeforeState(current, correction) || !matchesBeforeAgreementState(agreement, correction)) {
+            throw new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION);
+        }
+        if (hasProviderOutcomePending(agreement, true)) {
+            throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+        }
+        var proposed = new AdminSubscriptionCorrectionRequest(current.getId(), target.getId(),
+                correction.getTargetBillingCycle(), correction.getTargetStatus(), correction.getTargetExpiresAt(),
+                correction.isClearPendingChange(), correction.isCancelBillingAgreement(), correction.getReasonNote());
+        ValidationFailure paid = validatePaidCorrection(current, target, agreement, proposed, true);
+        if (paid != null) throw paid.asException();
+        ValidationFailure failure = validateTarget(current, target, proposed.targetStatus(), proposed.targetExpiresAt());
+        if (failure != null && (B2TestRelease.packaged() || proposed.targetStatus() == SubscriptionStatus.EXPIRED
+                && proposed.targetExpiresAt().isAfter(LocalDate.now(businessClock)))) {
             throw failure.asException();
         }
+        return failure;
+    }
+
+    private ResponseDTO<AdminSubscriptionCorrectionResponse> closeInvalidCorrection(
+            AdminSubscriptionCorrection correction, UserSubscription current, BillingAgreement agreement,
+            User actor, ValidationFailure failure) {
+        String code = !correction.getTargetSubscription().isActive() ? "TARGET_INACTIVE"
+                : correction.getTargetSubscription().getUserType() != current.getUser().getUserType()
+                        ? "TARGET_TYPE_MISMATCH" : "TARGET_EXPIRED";
+        correction.markFailed(code, failure.message(), LocalDateTime.now(businessClock));
+        auditService.recordUserSubscriptionCorrectionFailure(actor.getId(), correction,
+                userSubscriptionAuditState(current, agreement));
+        return singleResponse(correction);
     }
 
     private boolean isNoOp(
@@ -463,17 +518,14 @@ public class AdminSubscriptionCorrectionService {
                 && !agreement.getUpdatedAt().isAfter(correction.getCreatedAt());
     }
 
-    private void assertNoProviderOutcomePending(BillingAgreement agreement) {
-        if (hasProviderOutcomePending(agreement)) {
-            throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+    private boolean hasProviderOutcomePending(BillingAgreement agreement, boolean lock) {
+        if (agreement == null) return false;
+        if (lock) {
+            return paymentOrderRepository.findFirstByBillingAgreementAndPurposeInAndStatusInOrderByIdAsc(
+                    agreement, PROVIDER_CHARGE_PURPOSES, PROVIDER_OUTCOME_PENDING_STATUSES).isPresent();
         }
-    }
-
-    private boolean hasProviderOutcomePending(BillingAgreement agreement) {
-        return agreement != null && paymentOrderRepository.existsByBillingAgreementAndPurposeInAndStatusIn(
-                agreement,
-                PROVIDER_CHARGE_PURPOSES,
-                PROVIDER_OUTCOME_PENDING_STATUSES);
+        return paymentOrderRepository.existsByBillingAgreementAndPurposeInAndStatusIn(
+                agreement, PROVIDER_CHARGE_PURPOSES, PROVIDER_OUTCOME_PENDING_STATUSES);
     }
 
     private UserSubscription findSubscription(Long userSubscriptionID) {
@@ -549,16 +601,11 @@ public class AdminSubscriptionCorrectionService {
     }
 
     private Long requireActorID(CustomUserDetails actorDetails) {
-        if (actorDetails == null || actorDetails.getId() == null) {
+        if (actorDetails == null || actorDetails.getId() == null || actorDetails.getRole() != UserRole.ADMIN
+                || !actorDetails.isEnabled()) {
             throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS);
         }
         return actorDetails.getId();
-    }
-
-    private void assertSameUser(UserSubscription observed, UserSubscription locked) {
-        if (!Objects.equals(observed.getUser().getId(), locked.getUser().getId())) {
-            throw new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION);
-        }
     }
 
     private boolean sameEntityID(Subscription left, Subscription right) {

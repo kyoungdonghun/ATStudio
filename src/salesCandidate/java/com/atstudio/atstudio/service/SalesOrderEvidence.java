@@ -117,6 +117,59 @@ public class SalesOrderEvidence implements OrderEvidence {
     private PeriodGrant grants;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private PaymentHold hold;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LicenseEvidence licenses;
+
+    /** A repair can only restore the one current paid period. It never creates or edits a grant. */
+    @Override
+    @Transactional(readOnly = true)
+    public boolean matchesPaidCorrection(UserSubscription proposed, BillingAgreement agreement, boolean lock) {
+        LocalDate today = LocalDate.now(KST);
+        if (licenses == null || agreement == null || !agreement.isOwnedBy(proposed.getUser())
+                || agreement.getRenewalRetryAt() != null || proposed.getStartedAt().isAfter(today)
+                || !proposed.getExpiresAt().equals(agreement.getNextBillingAt())
+                || !(proposed.getStatus() == SubscriptionStatus.ACTIVE && agreement.getStatus() == BillingAgreementStatus.ACTIVE
+                || proposed.getStatus() == SubscriptionStatus.CANCELLED && agreement.getStatus() == BillingAgreementStatus.CANCELLED)) {
+            return false;
+        }
+        var params = new HashMap<String, Object>();
+        params.put("id", proposed.getId());
+        params.put("day", today);
+        String suffix = lock ? " FOR UPDATE" : "";
+        // Count before filtering by target. A second live grant with different terms is ambiguous.
+        var live = db.queryForList("""
+                SELECT order_id FROM sales_entitlement WHERE user_subscription_id=:id
+                AND revoked=FALSE AND replaced_by IS NULL AND :day BETWEEN valid_from AND valid_until
+                """ + suffix, params, String.class);
+        if (live.size() != 1) return false;
+        params.put("order", live.get(0));
+        params.put("agreement", agreement.getId());
+        params.put("owner", proposed.getUser().getId());
+        params.put("start", proposed.getStartedAt());
+        params.put("end", proposed.getExpiresAt());
+        var paid = db.queryForList("""
+                SELECT o.order_id FROM sales_payment_period p
+                JOIN payment_orders o ON p.order_id=o.order_id AND p.user_id=o.user_id
+                JOIN subscription_payments s ON s.payment_order_id=o.id AND s.user_id=o.user_id
+                  AND s.billing_agreement_id=o.billing_agreement_id AND s.user_subscription_id=o.user_subscription_id
+                  AND s.subscription_id=o.subscription_id AND s.billing_cycle=o.billing_cycle
+                  AND s.amount=o.amount AND s.provider=o.provider AND s.pg_transaction_id=o.pg_transaction_id
+                WHERE o.order_id=:order AND o.billing_agreement_id=:agreement AND o.user_id=:owner
+                  AND o.user_subscription_id=:id AND o.status='DONE' AND s.payment_status='DONE'
+                  AND o.amount>0 AND LENGTH(TRIM(o.pg_transaction_id))>0 AND p.approved_at IS NOT NULL
+                  AND p.ends_on=:end AND p.starts_on>=:start
+                  AND NOT EXISTS (SELECT 1 FROM sales_entitlement e JOIN payment_orders prior ON prior.order_id=e.order_id
+                    JOIN payment_refunds r ON r.payment_order_id=prior.id
+                    WHERE e.user_subscription_id=:id AND e.cycle_start=:start
+                    AND r.status NOT IN ('FAILED','CANCELLED'))
+                """ + suffix, params, String.class);
+        if (!paid.equals(live)) return false;
+        if (lock) {
+            checkChange(proposed);
+            return live.get(0).equals(licenses.grant(proposed.getUser(), proposed, today).orderId());
+        }
+        return licenses.inspect(proposed.getUser(), proposed, today).filter(g -> live.get(0).equals(g.orderId())).isPresent();
+    }
 
     public void checkChange(UserSubscription period) {
         if (hold != null) hold.check(period);

@@ -1154,14 +1154,15 @@ describe('track upload validation and recovery behavior', () => {
 
     mocks.createTrack
       .mockResolvedValueOnce(currentTrack)
-      .mockRejectedValueOnce('provider failure')
+      .mockRejectedValueOnce({
+        response: {
+          status: 400,
+          data: { errorCode: 'AUDIO_ANALYSIS_FAILED', message: 'provider failure' },
+        },
+      })
       .mockResolvedValueOnce(currentTrack);
     fireEvent.click(screen.getByRole('button', { name: '2곡 업로드' }));
-    expect(
-      await screen.findByText(
-        /중복 등록을 피하려면 다시 시도하기 전에 음원 관리에서 저장 여부를 확인/,
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/음원 파일을 분석하지 못했습니다/)).toBeInTheDocument();
     expect(screen.getByText(/일부 트랙의 업로드를 완료하지 못했습니다/)).toBeInTheDocument();
     expect(screen.queryByText('provider failure')).not.toBeInTheDocument();
     expect(mocks.createTrack).toHaveBeenCalledTimes(2);

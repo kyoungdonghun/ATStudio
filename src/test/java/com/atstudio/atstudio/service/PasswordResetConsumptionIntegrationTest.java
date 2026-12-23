@@ -46,6 +46,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @DataJpaTest
@@ -183,6 +184,7 @@ class PasswordResetConsumptionIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + address + "\"}"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("비밀번호 재설정 요청을 접수했습니다."))
                 .andReturn().getResponse().getContentAsByteArray();
     }
 

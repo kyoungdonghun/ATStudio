@@ -33,6 +33,9 @@ public interface UserSubscriptionRepository extends JpaRepository<UserSubscripti
 
     Optional<UserSubscription> findByUser(User user);
 
+    @Query("select us.user.id from UserSubscription us where us.id = :id")
+    Optional<Long> findOwnerId(@Param("id") Long id);
+
     @EntityGraph(attributePaths = {"user", "subscription"})
     Optional<UserSubscription> findByUser_Id(Long userId);
 

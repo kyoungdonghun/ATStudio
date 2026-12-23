@@ -469,6 +469,24 @@ class AdminPaymentControllerTest {
         verifyNoInteractions(adminPaymentSettlementService);
     }
 
+    @Test
+    @WithMockUser(roles = "USER")
+    void settlementAndIncidentWritesRejectNonAdmin() throws Exception {
+        mockMvc.perform(multipart("/api/admin/payments/settlements/import")
+                        .file(new MockMultipartFile("file", "sample.csv", "text/csv", new byte[]{1}))
+                        .header("Idempotency-Key", "11111111-1111-4111-8111-111111111111"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/admin/payments/settlements/reconcile"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(put("/api/admin/payments/reconciliation-incidents/1/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"status":"RESOLVED","expectedRevision":"snapshot"}
+                                """))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(adminPaymentSettlementService, adminPaymentIncidentService);
+    }
+
     private CustomUserDetails adminActor() {
         return CustomUserDetails.builder()
                 .id(99L)

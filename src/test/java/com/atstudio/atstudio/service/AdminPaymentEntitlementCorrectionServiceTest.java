@@ -1,5 +1,6 @@
 package com.atstudio.atstudio.service;
 
+import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
 import com.atstudio.atstudio.common.exception.BusinessException;
 import com.atstudio.atstudio.dto.payment.AdminPaymentEntitlementCorrectionApproveRequest;
 import com.atstudio.atstudio.dto.payment.AdminPaymentEntitlementCorrectionExecuteRequest;
@@ -37,6 +38,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.mockito.Mock;
@@ -57,6 +61,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.inOrder;
 
 @ExtendWith(MockitoExtension.class)
@@ -127,7 +132,7 @@ class AdminPaymentEntitlementCorrectionServiceTest {
         given(billingAgreementRepository.findByUserIDAndProviderForUpdate(
                 fixture.user().getId(), PaymentProviderType.TOSS))
                 .willReturn(Optional.of(fixture.agreement()));
-        given(userRepository.findById(99L)).willReturn(Optional.of(admin));
+        given(userRepository.findByIdForUpdate(99L)).willReturn(Optional.of(admin));
         given(correctionRepository.save(any(PaymentEntitlementCorrection.class)))
                 .willAnswer(invocation -> {
                     PaymentEntitlementCorrection correction = invocation.getArgument(0);
@@ -211,6 +216,198 @@ class AdminPaymentEntitlementCorrectionServiceTest {
     }
 
     @Test
+    @DisplayName("correction writes require an active administrator at the time of each operation")
+    void correctionWritesRecheckAdministrator() {
+        User formerAdmin = admin();
+        ReflectionTestUtils.setField(formerAdmin, "role", UserRole.USER);
+        given(userRepository.findByIdForUpdate(99L)).willReturn(Optional.of(formerAdmin));
+        Fixture f = fixture(PaymentRefundStatus.SUCCEEDED);
+        var requested = correction(f, PaymentEntitlementCorrectionStatus.REQUESTED);
+        var approved = correction(f, PaymentEntitlementCorrectionStatus.APPROVED);
+        given(paymentRefundRepository.findWithGraphById(77L)).willReturn(Optional.of(f.refund()));
+        given(subscriptionRepository.findById(1L)).willReturn(Optional.of(f.standard()));
+        given(subscriptionRepository.findByIdForUpdate(1L)).willReturn(Optional.of(f.standard()));
+        given(correctionRepository.findByIdForUpdate(88L))
+                .willReturn(Optional.of(requested)).willReturn(Optional.of(approved));
+        given(userSubscriptionRepository.findByIdForUpdate(f.userSubscription().getId()))
+                .willReturn(Optional.of(f.userSubscription()));
+        given(billingAgreementRepository.findByUserIDAndProviderForUpdate(f.user().getId(), PaymentProviderType.TOSS))
+                .willReturn(Optional.of(f.agreement()));
+        var principal = actor();
+        assertThatThrownBy(() -> service.createCorrection(principal, request(1L)))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getErrorCode()).isEqualTo(BUSINESS_ERROR.RESOURCE_NOT_ACCESS));
+        assertThatThrownBy(() -> service.approveCorrection(88L, principal,
+                new AdminPaymentEntitlementCorrectionApproveRequest("approve")))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getErrorCode()).isEqualTo(BUSINESS_ERROR.RESOURCE_NOT_ACCESS));
+        ReflectionTestUtils.setField(f.standard(), "isActive", false);
+        assertThatThrownBy(() -> service.executeCorrection(88L, principal,
+                new AdminPaymentEntitlementCorrectionExecuteRequest("execute")))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getErrorCode()).isEqualTo(BUSINESS_ERROR.RESOURCE_NOT_ACCESS));
+        verify(correctionRepository, never()).save(any());
+        verifyNoInteractions(auditLogService);
+        assertThat(requested.getStatus()).isEqualTo(PaymentEntitlementCorrectionStatus.REQUESTED);
+        assertThat(approved.getStatus()).isEqualTo(PaymentEntitlementCorrectionStatus.APPROVED);
+        assertThat(f.agreement().getStatus()).isEqualTo(BillingAgreementStatus.ACTIVE);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"inactive,TARGET_PLAN_INACTIVE", "elapsed,TARGET_EXPIRY_ELAPSED",
+            "wrong type,TARGET_USER_TYPE_MISMATCH"})
+    @DisplayName("execution closes a confirmed invalid target with its reason before changing rights")
+    void executeCorrectionRejectsInvalidTarget(String change, String code) {
+        Fixture f = fixture(PaymentRefundStatus.SUCCEEDED);
+        var correction = correction(f, PaymentEntitlementCorrectionStatus.APPROVED);
+        switch (change) {
+            case "inactive" -> ReflectionTestUtils.setField(f.standard(), "isActive", false);
+            case "elapsed" -> {
+                ReflectionTestUtils.setField(correction, "targetStatus", SubscriptionStatus.ACTIVE);
+                ReflectionTestUtils.setField(correction, "targetExpiresAt", LocalDate.now().minusDays(1));
+            }
+            case "wrong type" -> ReflectionTestUtils.setField(f.standard(), "userType", UserType.BUSINESS);
+        }
+        given(correctionRepository.findByIdForUpdate(88L)).willReturn(Optional.of(correction));
+        given(userSubscriptionRepository.findByIdForUpdate(f.userSubscription().getId()))
+                .willReturn(Optional.of(f.userSubscription()));
+        given(billingAgreementRepository.findByUserIDAndProviderForUpdate(f.user().getId(), PaymentProviderType.TOSS))
+                .willReturn(Optional.of(f.agreement()));
+        given(subscriptionRepository.findByIdForUpdate(f.standard().getId())).willReturn(Optional.of(f.standard()));
+        given(userRepository.findByIdForUpdate(99L)).willReturn(Optional.of(admin()));
+
+        var principal = actor();
+        var result = service.executeCorrection(88L, principal,
+                new AdminPaymentEntitlementCorrectionExecuteRequest("execute")).getData();
+        assertThat(result.status()).isEqualTo(PaymentEntitlementCorrectionStatus.FAILED);
+        assertThat(result.failureCode()).isEqualTo(code);
+        assertThat(result.failureMessage()).isNotBlank();
+        assertThat(result.executedAt()).isNull();
+        assertThat(f.userSubscription().getSubscription()).isSameAs(f.premium());
+        assertThat(f.agreement().getStatus()).isEqualTo(BillingAgreementStatus.ACTIVE);
+        verify(auditLogService).recordPaymentEntitlementCorrectionEvent(principal, correction,
+                PaymentOperationAuditAction.PAYMENT_ENTITLEMENT_CORRECTION_FAILED,
+                PaymentEntitlementCorrectionStatus.APPROVED, PaymentEntitlementCorrectionStatus.FAILED, code);
+        assertThatThrownBy(() -> service.executeCorrection(88L, principal,
+                new AdminPaymentEntitlementCorrectionExecuteRequest("repeat")))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getErrorCode()).isEqualTo(BUSINESS_ERROR.INVALID_STATE_TRANSITION));
+        org.mockito.Mockito.verifyNoMoreInteractions(auditLogService);
+        verifyNoInteractions(events);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"refund pending", "plan read unavailable", "owner changed"})
+    @DisplayName("uncertain preconditions never turn an invalid target into a final failure")
+    void executeCorrectionKeepsUncertainTargetOnHold(String condition) {
+        Fixture f = fixture(condition.equals("refund pending")
+                ? PaymentRefundStatus.PENDING_PROVIDER_CONFIRMATION : PaymentRefundStatus.SUCCEEDED);
+        var correction = correction(f, PaymentEntitlementCorrectionStatus.APPROVED);
+        ReflectionTestUtils.setField(f.standard(), "isActive", false);
+        given(correctionRepository.findByIdForUpdate(88L)).willReturn(Optional.of(correction));
+        given(userSubscriptionRepository.findByIdForUpdate(f.userSubscription().getId()))
+                .willReturn(Optional.of(f.userSubscription()));
+        given(billingAgreementRepository.findByUserIDAndProviderForUpdate(f.user().getId(), PaymentProviderType.TOSS))
+                .willReturn(Optional.of(f.agreement()));
+        if (condition.equals("owner changed")) {
+            ReflectionTestUtils.setField(f.userSubscription(), "user", User.builder().id(100L).build());
+        }
+        if (condition.equals("plan read unavailable")) {
+            given(subscriptionRepository.findByIdForUpdate(f.standard().getId()))
+                    .willThrow(new org.springframework.dao.CannotAcquireLockException("synthetic lock timeout"));
+            assertThatThrownBy(() -> service.executeCorrection(88L, actor(),
+                    new AdminPaymentEntitlementCorrectionExecuteRequest("execute")))
+                    .isInstanceOf(org.springframework.dao.CannotAcquireLockException.class);
+        } else {
+            given(subscriptionRepository.findByIdForUpdate(f.standard().getId())).willReturn(Optional.of(f.standard()));
+            assertThatThrownBy(() -> service.executeCorrection(88L, actor(),
+                    new AdminPaymentEntitlementCorrectionExecuteRequest("execute")))
+                    .isInstanceOfSatisfying(BusinessException.class, ex ->
+                            assertThat(ex.getErrorCode()).isEqualTo(BUSINESS_ERROR.INVALID_STATE_TRANSITION));
+        }
+
+        assertThat(correction.getStatus()).isEqualTo(PaymentEntitlementCorrectionStatus.APPROVED);
+        assertThat(f.userSubscription().getSubscription()).isSameAs(f.premium());
+        assertThat(f.agreement().getStatus()).isEqualTo(BillingAgreementStatus.ACTIVE);
+        verifyNoInteractions(auditLogService, events);
+    }
+
+    @Test
+    @DisplayName("sales applies its own historical disposition even when the original plan is now inactive")
+    void salesHistoricalPlanDriftDoesNotAffectCurrentRights() {
+        var period = org.mockito.Mockito.mock(PeriodCorrection.class);
+        var f = fixture(PaymentRefundStatus.SUCCEEDED);
+        var approved = approvedSalesTarget(f, period);
+        ReflectionTestUtils.setField(f.standard(), "isActive", false);
+        given(period.targetsCurrentPeriod(approved, f.userSubscription())).willReturn(false);
+        given(period.apply(approved, f.userSubscription())).willReturn(false);
+        var result = service.executeCorrection(88L, actor(),
+                new AdminPaymentEntitlementCorrectionExecuteRequest("historical")).getData();
+
+        assertThat(result.status()).isEqualTo(PaymentEntitlementCorrectionStatus.SUCCEEDED);
+        verify(period).apply(approved, f.userSubscription());
+        assertThat(f.userSubscription().getSubscription()).isSameAs(f.premium());
+        assertThat(f.agreement().getStatus()).isEqualTo(BillingAgreementStatus.ACTIVE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"inactive", "wrong type", "elapsed", "unresolved"})
+    @DisplayName("sales closes invalid plans only for a confirmed current order")
+    void salesInvalidTargetRequiresCurrentOrder(String condition) {
+        var period = org.mockito.Mockito.mock(PeriodCorrection.class);
+        var f = fixture(PaymentRefundStatus.SUCCEEDED);
+        var approved = approvedSalesTarget(f, period);
+        switch (condition) {
+            case "wrong type" -> ReflectionTestUtils.setField(f.standard(), "userType", UserType.BUSINESS);
+            case "elapsed" -> {
+                ReflectionTestUtils.setField(approved, "targetStatus", SubscriptionStatus.CANCELLED);
+                LocalDate today = LocalDate.now(PilotAccess.SEOUL);
+                ReflectionTestUtils.setField(approved, "targetExpiresAt", today.minusDays(1));
+                ReflectionTestUtils.setField(f.userSubscription(), "startedAt", today.minusDays(3));
+                ReflectionTestUtils.setField(f.userSubscription(), "expiresAt", today.plusDays(27));
+                ReflectionTestUtils.setField(approved, "beforeExpiresAt", today.plusDays(27));
+            }
+            default -> ReflectionTestUtils.setField(f.standard(), "isActive", false);
+        }
+
+        if (condition.equals("unresolved")) {
+            given(period.targetsCurrentPeriod(approved, f.userSubscription()))
+                    .willThrow(new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION));
+            assertThatThrownBy(() -> service.executeCorrection(88L, actor(),
+                    new AdminPaymentEntitlementCorrectionExecuteRequest("unresolved")))
+                    .isInstanceOf(BusinessException.class);
+            assertThat(approved.getStatus()).isEqualTo(PaymentEntitlementCorrectionStatus.APPROVED);
+            verifyNoInteractions(auditLogService);
+        } else {
+            given(period.targetsCurrentPeriod(approved, f.userSubscription())).willReturn(true);
+            var result = service.executeCorrection(88L, actor(),
+                    new AdminPaymentEntitlementCorrectionExecuteRequest("current")).getData();
+            assertThat(result.status()).isEqualTo(PaymentEntitlementCorrectionStatus.FAILED);
+            assertThat(result.failureCode()).isEqualTo(switch (condition) {
+                case "inactive" -> "TARGET_PLAN_INACTIVE";
+                case "elapsed" -> "TARGET_EXPIRY_ELAPSED";
+                default -> "TARGET_USER_TYPE_MISMATCH";
+            });
+        }
+        verify(period, never()).apply(any(), any());
+        assertThat(f.userSubscription().getSubscription()).isSameAs(f.premium());
+        assertThat(f.agreement().getStatus()).isEqualTo(BillingAgreementStatus.ACTIVE);
+    }
+
+    private PaymentEntitlementCorrection approvedSalesTarget(Fixture f, PeriodCorrection period) {
+        ReflectionTestUtils.setField(service, "periodCorrection", period);
+        var approved = correction(f, PaymentEntitlementCorrectionStatus.APPROVED);
+        given(correctionRepository.findByIdForUpdate(88L)).willReturn(Optional.of(approved));
+        given(userSubscriptionRepository.findByIdForUpdate(f.userSubscription().getId()))
+                .willReturn(Optional.of(f.userSubscription()));
+        given(billingAgreementRepository.findByUserIDAndProviderForUpdate(f.user().getId(), PaymentProviderType.TOSS))
+                .willReturn(Optional.of(f.agreement()));
+        given(subscriptionRepository.findByIdForUpdate(f.standard().getId())).willReturn(Optional.of(f.standard()));
+        given(userRepository.findByIdForUpdate(99L)).willReturn(Optional.of(admin()));
+        return approved;
+    }
+
+    @Test
     @DisplayName("executeCorrection applies explicit target state and local billing cancel")
     void executeCorrection() {
         Fixture fixture = fixture(PaymentRefundStatus.SUCCEEDED);
@@ -218,7 +415,9 @@ class AdminPaymentEntitlementCorrectionServiceTest {
                 correction(fixture, PaymentEntitlementCorrectionStatus.APPROVED);
         User admin = admin();
         given(correctionRepository.findByIdForUpdate(88L)).willReturn(Optional.of(correction));
-        given(userRepository.findById(99L)).willReturn(Optional.of(admin));
+        given(userRepository.findByIdForUpdate(99L)).willReturn(Optional.of(admin));
+        given(subscriptionRepository.findByIdForUpdate(fixture.standard().getId()))
+                .willReturn(Optional.of(fixture.standard()));
         given(userSubscriptionRepository.findByIdForUpdate(fixture.userSubscription().getId()))
                 .willReturn(Optional.of(fixture.userSubscription()));
         given(billingAgreementRepository.findByUserIDAndProviderForUpdate(
@@ -422,6 +621,7 @@ class AdminPaymentEntitlementCorrectionServiceTest {
     @Test
     @DisplayName("executeCorrection returns an already succeeded correction without applying it again")
     void executeCorrectionSucceededRetryIsIdempotent() {
+        given(userRepository.findByIdForUpdate(99L)).willReturn(Optional.of(admin()));
         Fixture fixture = fixture(PaymentRefundStatus.SUCCEEDED);
         PaymentEntitlementCorrection correction =
                 correction(fixture, PaymentEntitlementCorrectionStatus.SUCCEEDED);
@@ -487,7 +687,7 @@ class AdminPaymentEntitlementCorrectionServiceTest {
                 PaymentEntitlementCorrectionStatus.REQUESTED);
         User admin = admin();
         given(correctionRepository.findByIdForUpdate(88L)).willReturn(Optional.of(correction));
-        given(userRepository.findById(99L)).willReturn(Optional.of(admin));
+        given(userRepository.findByIdForUpdate(99L)).willReturn(Optional.of(admin));
 
         var response = service.approveCorrection(
                 88L,
@@ -586,6 +786,28 @@ class AdminPaymentEntitlementCorrectionServiceTest {
                 "unchanged");
         assertThat(previewReason(noOp, noOp.premium(), noOpRequest))
                 .contains("identical");
+    }
+
+    @Test
+    @DisplayName("repeating a cancellation cannot turn an identical entitlement into a new correction")
+    void identicalCorrectionWithTerminalAgreementIsNotExecutable() {
+        var f = fixture(PaymentRefundStatus.SUCCEEDED);
+        f.userSubscription().applyEntitlementCorrection(f.standard(), BillingCycle.MONTHLY,
+                SubscriptionStatus.EXPIRED, LocalDate.now(), true);
+        f.agreement().expire();
+        var request = request(f.standard().getId());
+        assertThat(previewReason(f, f.standard(), request)).contains("identical");
+        assertThat(service.previewCorrection(request).getData().targetBillingAgreementStatus())
+                .isEqualTo(BillingAgreementStatus.EXPIRED);
+        given(userSubscriptionRepository.findByIdForUpdate(f.userSubscription().getId()))
+                .willReturn(Optional.of(f.userSubscription()));
+        given(billingAgreementRepository.findByUserIDAndProviderForUpdate(f.user().getId(), PaymentProviderType.TOSS))
+                .willReturn(Optional.of(f.agreement()));
+        assertThatThrownBy(() -> service.createCorrection(actor(), request))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getErrorCode()).isEqualTo(BUSINESS_ERROR.INVALID_ARGUMENT));
+        verify(correctionRepository, never()).save(any());
+        verifyNoInteractions(auditLogService);
     }
 
     @Test

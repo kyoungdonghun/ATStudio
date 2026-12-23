@@ -235,7 +235,7 @@ class SalesCandidateJourneyIntegrationTest {
         long version = jdbc.queryForObject("select id from subscription_price_changes where subscription_id=?",
                 Long.class, selected.getId());
         String selection = """
-                {"subscriptionId":%d,"billingCycle":"MONTHLY","priceVersion":%d,"quotedAmount":%d}
+                {"subscriptionId":%d,"billingCycle":"MONTHLY","priceVersion":%d,"quotedAmount":%d,"quotedProratedAmount":0}
                 """;
         mvc.perform(local(put("/api/user-subscriptions/me")).header("Authorization", bearer)
                 .content(selection.formatted(selected.getId(), version, 3))).andExpect(status().isBadRequest());

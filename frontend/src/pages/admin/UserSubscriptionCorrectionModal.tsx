@@ -54,6 +54,8 @@ const CORRECTION_STATUS_LABELS: Record<AdminSubscriptionCorrection['status'], st
 const TRIAL_PREVIEW_REASONS = new Set([
   '기존 시험 이용권은 원래 만료일까지 보정할 수 없습니다.',
   '만료된 시험 이용권은 새 구독 결제 없이 다시 활성화하거나 연장할 수 없습니다.',
+  '판매 구독은 상태, 예약, 약정을 유지하면서 결제 기록과 일치하도록 복구할 수 있습니다.',
+  '현재 유효한 결제 기록과 플랜, 주기, 만료일을 확인하세요.',
 ]);
 
 const PREVIEW_REASON_LABELS: Record<string, string> = {
@@ -136,7 +138,7 @@ function initialDraft(target: MySubscription): CorrectionDraft {
     targetBillingCycle: target.billingCycle,
     targetStatus: target.status,
     targetExpiresAt: toDateInput(target.expiresAt),
-    clearPendingChange: target.pendingSubscriptionId !== null,
+    clearPendingChange: !isSalesCandidate() && target.pendingSubscriptionId !== null,
     cancelBillingAgreement: false,
     reasonNote: '',
   };
@@ -197,6 +199,33 @@ function correctionAsPreview(
     executable: true,
     reason: null,
   };
+}
+
+function sameTarget(
+  result: AdminSubscriptionCorrection | AdminSubscriptionCorrectionPreview,
+  reviewed: AdminSubscriptionCorrection | AdminSubscriptionCorrectionRequest,
+) {
+  return (
+    result.userSubscriptionId === reviewed.userSubscriptionId &&
+    result.targetSubscriptionId === reviewed.targetSubscriptionId &&
+    result.targetBillingCycle === reviewed.targetBillingCycle &&
+    result.targetStatus === reviewed.targetStatus &&
+    result.targetExpiresAt === reviewed.targetExpiresAt &&
+    result.clearPendingChange === reviewed.clearPendingChange &&
+    result.cancelBillingAgreement === reviewed.cancelBillingAgreement
+  );
+}
+
+function matchesCorrection(
+  result: AdminSubscriptionCorrection,
+  reviewed: AdminSubscriptionCorrection,
+) {
+  return (
+    result.id === reviewed.id &&
+    result.userId === reviewed.userId &&
+    result.billingAgreementId === reviewed.billingAgreementId &&
+    sameTarget(result, reviewed)
+  );
 }
 
 function isOpenCorrection(correction: AdminSubscriptionCorrection): boolean {
@@ -326,7 +355,12 @@ export default function UserSubscriptionCorrectionModal({
     void fetchOpenAdminSubscriptionCorrection(target.id, controller.signal)
       .then((result) => {
         if (!isCurrent()) return;
-        if (result && (result.userSubscriptionId !== target.id || !isOpenCorrection(result))) {
+        if (
+          result &&
+          (result.userSubscriptionId !== target.id ||
+            result.userId !== target.userId ||
+            !isOpenCorrection(result))
+        ) {
           setOpenLookupState('error');
           setError(
             '진행 중 요청 조회 결과가 올바르지 않아 새 조정을 차단했습니다. 다시 조회하세요.',
@@ -445,10 +479,10 @@ export default function UserSubscriptionCorrectionModal({
       userSubscriptionId: target.id,
       targetSubscriptionId: Number(draft.targetSubscriptionId),
       targetBillingCycle: draft.targetBillingCycle,
-      targetStatus: draft.targetStatus,
+      targetStatus: isSalesCandidate() ? target.status : draft.targetStatus,
       targetExpiresAt: draft.targetExpiresAt,
-      clearPendingChange: draft.clearPendingChange,
-      cancelBillingAgreement: draft.cancelBillingAgreement,
+      clearPendingChange: !isSalesCandidate() && draft.clearPendingChange,
+      cancelBillingAgreement: !isSalesCandidate() && draft.cancelBillingAgreement,
       reasonNote: draft.reasonNote.trim(),
     };
   }
@@ -468,7 +502,14 @@ export default function UserSubscriptionCorrectionModal({
     if (!target) throw new Error('The correction target is no longer open.');
     if (outcome.stage === 'request') {
       const result = await fetchOpenAdminSubscriptionCorrection(target.id, signal);
-      if (result && (result.userSubscriptionId !== target.id || !isOpenCorrection(result))) {
+      const request = buildRequest();
+      if (
+        result &&
+        (!request ||
+          !sameTarget(result, request) ||
+          result.userId !== target.userId ||
+          !isOpenCorrection(result))
+      ) {
         throw new Error('The open correction response does not match the target.');
       }
       return result;
@@ -477,7 +518,12 @@ export default function UserSubscriptionCorrectionModal({
       throw new Error('A correction ID is required to reconcile this mutation.');
     }
     const result = await fetchAdminSubscriptionCorrection(outcome.correctionId, signal);
-    if (result.id !== outcome.correctionId || result.userSubscriptionId !== target.id) {
+    if (
+      result.id !== outcome.correctionId ||
+      result.userSubscriptionId !== target.id ||
+      !correction ||
+      !matchesCorrection(result, correction)
+    ) {
       throw new Error('The correction detail response does not match the target.');
     }
     return result;
@@ -512,8 +558,6 @@ export default function UserSubscriptionCorrectionModal({
       } catch {
         setError('조정 실행은 완료되었지만 구독 목록을 새로고침하지 못했습니다.');
       }
-    } else if (result.status === 'FAILED') {
-      setError('조정 실행에 실패했습니다. 실패 기록과 현재 구독 상태를 확인하세요.');
     }
   }
 
@@ -598,6 +642,11 @@ export default function UserSubscriptionCorrectionModal({
     try {
       const result = await previewAdminSubscriptionCorrection(request, controller.signal);
       if (!isCurrentRequest(generation, controller)) return;
+      if (result.userId !== target?.userId || !sameTarget(result, request)) {
+        setPreview(null);
+        setError('미리보기와 입력한 조정 대상이 다릅니다. 대상을 다시 확인하세요.');
+        return;
+      }
       setPreview(result);
     } catch (requestError: unknown) {
       if (
@@ -612,7 +661,7 @@ export default function UserSubscriptionCorrectionModal({
   }
 
   async function handleCreateRequest() {
-    if (unknownOutcome || pendingMutationRef.current) return;
+    if (isSalesCandidate() || unknownOutcome || pendingMutationRef.current) return;
     if (openLookupState !== 'ready') {
       setError('진행 중 요청 조회를 완료한 뒤 새 요청을 생성하세요.');
       return;
@@ -630,6 +679,9 @@ export default function UserSubscriptionCorrectionModal({
     try {
       const result = await createAdminSubscriptionCorrection(request, controller.signal);
       if (!isCurrentRequest(generation, controller)) return;
+      if (result.userId !== target?.userId || !sameTarget(result, request)) {
+        throw new Error('Correction request does not match the reviewed target.');
+      }
       restoreCorrectionSnapshot(result);
     } catch (requestError: unknown) {
       await handleMutationFailure(
@@ -646,6 +698,7 @@ export default function UserSubscriptionCorrectionModal({
 
   async function handleApprove() {
     if (
+      isSalesCandidate() ||
       !correction ||
       correction.status !== 'REQUESTED' ||
       unknownOutcome ||
@@ -666,6 +719,7 @@ export default function UserSubscriptionCorrectionModal({
         controller.signal,
       );
       if (!isCurrentRequest(generation, controller)) return;
+      if (!matchesCorrection(result, correction)) throw new Error('Unexpected approval target.');
       restoreCorrectionSnapshot(result);
     } catch (requestError: unknown) {
       await handleMutationFailure(
@@ -686,6 +740,7 @@ export default function UserSubscriptionCorrectionModal({
 
   async function handleExecute() {
     if (
+      isSalesCandidate() ||
       !correction ||
       correction.status !== 'APPROVED' ||
       unknownOutcome ||
@@ -707,12 +762,11 @@ export default function UserSubscriptionCorrectionModal({
         controller.signal,
       );
       if (!isCurrentRequest(generation, controller)) return;
+      if (!matchesCorrection(result, correction)) throw new Error('Unexpected execution target.');
       restoreCorrectionSnapshot(result);
       if (result.status === 'SUCCEEDED') {
         await onSucceeded(result);
-      } else if (result.status === 'FAILED') {
-        setError('조정 실행에 실패했습니다. 실패 기록과 현재 구독 상태를 확인하세요.');
-      } else {
+      } else if (result.status !== 'FAILED') {
         setError(
           `조정 실행 결과가 ${CORRECTION_STATUS_LABELS[result.status]} 상태입니다. 감사 기록을 확인하세요.`,
         );
@@ -816,11 +870,18 @@ export default function UserSubscriptionCorrectionModal({
               </p>
             </>
           )}
+          {isSalesCandidate() && (
+            <p>
+              현재 유효한 결제 기록에 맞춰 플랜·결제 주기·만료일만 복구할 수 있습니다. 구독 상태,
+              예약 변경과 자동 갱신 약정은 그대로 유지합니다.
+            </p>
+          )}
           {!isSalesCandidate() && (
             <div className={styles.boundaryNotice} role="note">
               <strong>로컬 구독 권한만 변경합니다.</strong>
               <span>
-                외부 Toss 결제·환불, 결제사업자 빌링키 삭제, 이메일 발송은 실행하지 않습니다.
+                Toss 결제·환불과 빌링키 삭제는 하지 않습니다. 결제 메일 설정이 켜져 있으면 조정 완료
+                후 회원에게 보낼 변경 알림을 등록합니다.
               </span>
             </div>
           )}
@@ -912,24 +973,28 @@ export default function UserSubscriptionCorrectionModal({
               </select>
             </div>
 
-            <div className={styles.modalField}>
-              <label className={styles.modalLabel} htmlFor="correction-status">
-                목표 상태
-              </label>
-              <select
-                id="correction-status"
-                className={styles.modalSelect}
-                value={draft.targetStatus}
-                disabled={locked || busy !== null}
-                onChange={(event) =>
-                  invalidatePreview({ targetStatus: event.target.value as UserSubscriptionStatus })
-                }
-              >
-                <option value="ACTIVE">활성</option>
-                <option value="CANCELLED">취소됨</option>
-                <option value="EXPIRED">만료</option>
-              </select>
-            </div>
+            {!isSalesCandidate() && (
+              <div className={styles.modalField}>
+                <label className={styles.modalLabel} htmlFor="correction-status">
+                  목표 상태
+                </label>
+                <select
+                  id="correction-status"
+                  className={styles.modalSelect}
+                  value={draft.targetStatus}
+                  disabled={locked || busy !== null}
+                  onChange={(event) =>
+                    invalidatePreview({
+                      targetStatus: event.target.value as UserSubscriptionStatus,
+                    })
+                  }
+                >
+                  <option value="ACTIVE">활성</option>
+                  <option value="CANCELLED">취소됨</option>
+                  <option value="EXPIRED">만료</option>
+                </select>
+              </div>
+            )}
 
             <div className={styles.modalField}>
               <label className={styles.modalLabel} htmlFor="correction-expires">
@@ -947,40 +1012,42 @@ export default function UserSubscriptionCorrectionModal({
               <span className={styles.fieldHelp}>{dateHelp}</span>
             </div>
           </div>
-          <div className={styles.checkFields}>
-            <label className={styles.checkField}>
-              <input
-                type="checkbox"
-                checked={draft.clearPendingChange}
-                disabled={locked || busy !== null || !hasPendingChange}
-                onChange={(event) =>
-                  invalidatePreview({ clearPendingChange: event.target.checked })
-                }
-              />
-              <span>
-                <strong>대기 중인 플랜·주기 변경 제거</strong>
-                <small>
-                  {hasPendingChange
-                    ? '선택하지 않으면 기존 예약 변경을 유지합니다.'
-                    : '현재 대기 중인 변경이 없습니다.'}
-                </small>
-              </span>
-            </label>
-            <label className={styles.checkField}>
-              <input
-                type="checkbox"
-                checked={draft.cancelBillingAgreement}
-                disabled={locked || busy !== null}
-                onChange={(event) =>
-                  invalidatePreview({ cancelBillingAgreement: event.target.checked })
-                }
-              />
-              <span>
-                <strong>로컬 자동 갱신 약정 취소</strong>
-                <small>외부 결제사업자의 빌링키는 삭제하지 않습니다.</small>
-              </span>
-            </label>
-          </div>
+          {!isSalesCandidate() && (
+            <div className={styles.checkFields}>
+              <label className={styles.checkField}>
+                <input
+                  type="checkbox"
+                  checked={draft.clearPendingChange}
+                  disabled={locked || busy !== null || !hasPendingChange}
+                  onChange={(event) =>
+                    invalidatePreview({ clearPendingChange: event.target.checked })
+                  }
+                />
+                <span>
+                  <strong>대기 중인 플랜·주기 변경 제거</strong>
+                  <small>
+                    {hasPendingChange
+                      ? '선택하지 않으면 기존 예약 변경을 유지합니다.'
+                      : '현재 대기 중인 변경이 없습니다.'}
+                  </small>
+                </span>
+              </label>
+              <label className={styles.checkField}>
+                <input
+                  type="checkbox"
+                  checked={draft.cancelBillingAgreement}
+                  disabled={locked || busy !== null}
+                  onChange={(event) =>
+                    invalidatePreview({ cancelBillingAgreement: event.target.checked })
+                  }
+                />
+                <span>
+                  <strong>로컬 자동 갱신 약정 취소</strong>
+                  <small>외부 결제사업자의 빌링키는 삭제하지 않습니다.</small>
+                </span>
+              </label>
+            </div>
+          )}
           <div className={styles.modalField}>
             <label className={styles.modalLabel} htmlFor="correction-reason">
               운영 사유 (필수)
@@ -1048,7 +1115,7 @@ export default function UserSubscriptionCorrectionModal({
               >
                 {preview.externalPaymentExecuted
                   ? '외부 결제가 실행된 것으로 보고되어 요청 생성을 차단했습니다.'
-                  : '외부 결제 실행 없음: Toss 결제·환불·빌링키 삭제·이메일 발송을 수행하지 않습니다.'}
+                  : '외부 결제 실행 없음. Toss 결제·환불과 빌링키 삭제는 하지 않습니다. 결제 메일 설정에 따라 변경 알림을 등록합니다.'}
               </div>
               {!preview.executable ? (
                 <div className={styles.previewRejected} role="alert">
@@ -1126,11 +1193,15 @@ export default function UserSubscriptionCorrectionModal({
           ) : null}
           {correction && (correction.status === 'FAILED' || correction.status === 'CANCELLED') ? (
             <div className={styles.previewRejected} role="alert">
-              <strong>{correction.status === 'FAILED' ? '실행 실패' : '요청 취소됨'}</strong>
+              <strong>{correction.status === 'FAILED' ? '조정 실패' : '요청 취소됨'}</strong>
               <span>
-                {correction.failureMessage
-                  ? '감사 기록의 실패 상세를 확인하세요.'
-                  : '현재 구독 상태와 감사 기록을 확인하세요.'}
+                {['TARGET_INACTIVE', 'TARGET_TYPE_MISMATCH', 'TARGET_EXPIRED'].includes(
+                  correction.failureCode ?? '',
+                )
+                  ? '플랜, 회원 유형 또는 만료일 조건이 맞지 않아 요청을 종료했습니다. 구독은 변경되지 않았습니다. 창을 닫고 현재 상태를 확인한 뒤 새로 요청하세요.'
+                  : correction.failureMessage
+                    ? '감사 기록의 실패 상세를 확인하세요.'
+                    : '현재 구독 상태와 감사 기록을 확인하세요.'}
               </span>
             </div>
           ) : null}
@@ -1182,7 +1253,7 @@ export default function UserSubscriptionCorrectionModal({
         }
         message={
           confirmation === 'execute'
-            ? `실행하면 로컬 구독 권한과 선택한 대기 변경·자동 갱신 약정 상태가 즉시 바뀝니다. Toss 결제·환불·빌링키 삭제·이메일 발송은 실행되지 않으며, 되돌리려면 새 조정 요청이 필요합니다. 저장할 실행 메모: ${JSON.stringify(executionNote)}`
+            ? `실행하면 로컬 구독 권한과 선택한 대기 변경·자동 갱신 약정 상태가 즉시 바뀝니다. Toss 결제·환불과 빌링키 삭제는 하지 않습니다. 결제 메일 설정에 따라 변경 알림을 등록합니다. 되돌리려면 새 조정 요청이 필요합니다. 저장할 실행 메모: ${JSON.stringify(executionNote)}`
             : `요청을 승인 상태로 전환합니다. 아직 구독 데이터는 변경되지 않으며, 같은 운영자가 다음 실행 단계를 계속합니다. 저장할 승인 메모: ${JSON.stringify(approvalNote)}`
         }
         confirmLabel={confirmation === 'execute' ? '구독 이용권 조정 실행' : '승인 확정'}

@@ -96,6 +96,27 @@ describe('TrackEditPage thumbnail contract', () => {
     vi.unstubAllEnvs();
   });
 
+  it.each(['ordinary', 'sales-integrated'])(
+    'sends only the changed status and protects unsaved metadata in %s',
+    async (mode) => {
+      vi.stubEnv('VITE_APP_MODE', mode);
+      const saved = track(null);
+      mocks.fetchTrackDetailForAdmin.mockResolvedValue(saved);
+      mocks.updateTrack.mockResolvedValue({ ...saved, isActive: false });
+      renderPage();
+      const title = await screen.findByDisplayValue(saved.title);
+      fireEvent.change(title, { target: { value: 'Revised' } });
+      fireEvent.click(screen.getByRole('button', { name: '음원 활성 상태' }));
+      fireEvent.click(screen.getByRole('button', { name: '저장' }));
+      expect(mocks.updateTrack).not.toHaveBeenCalled();
+      fireEvent.change(title, { target: { value: saved.title } });
+      fireEvent.click(screen.getByRole('button', { name: '저장' }));
+      await waitFor(() => expect(mocks.updateTrack).toHaveBeenCalledTimes(1));
+      const form = mocks.updateTrack.mock.calls[0][1] as FormData;
+      expect(Array.from(form.entries())).toEqual([['isActive', 'false']]);
+    },
+  );
+
   it('can save metadata without replacing audio in sales integration', async () => {
     vi.stubEnv('VITE_APP_MODE', 'sales-integrated');
     mocks.fetchTrackDetailForAdmin.mockResolvedValue(track(null));
@@ -110,6 +131,90 @@ describe('TrackEditPage thumbnail contract', () => {
     const form = mocks.updateTrack.mock.calls[0][1] as FormData;
     expect(form.get('title')).toBe('Revised');
     expect(form.has('audioFile')).toBe(false);
+    expect(Array.from(form.entries())).toEqual([['title', 'Revised']]);
+  });
+
+  it.each(['ordinary', 'sales-integrated'])(
+    'uses the server snapshot after cancelling a replacement, including concurrent edits in %s',
+    async (mode) => {
+      vi.stubEnv('VITE_APP_MODE', mode);
+      const tag = { id: 31, name: 'Rock', type: 'GENRE' as const };
+      mocks.fetchTags.mockImplementation((type: string) =>
+        Promise.resolve(type === 'GENRE' ? [tag] : []),
+      );
+      mocks.fetchTrackDetailForAdmin.mockResolvedValue({
+        ...track(null),
+        audioProcessing: { ...pending, streamReady: true },
+      });
+      const cancelled = {
+        ...track(null, [tag]),
+        title: 'Concurrently revised',
+        isActive: false,
+        audioProcessing: { ...pending, state: 'CANCELLED', generation: 2, streamReady: true },
+      };
+      mocks.updateTrack.mockResolvedValueOnce(cancelled).mockResolvedValueOnce({
+        ...cancelled,
+        isActive: true,
+        audioProcessing: { ...pending, state: 'READY', generation: 0, streamReady: true },
+      });
+      renderPage();
+      const toggle = await screen.findByRole('button', { name: '음원 활성 상태' });
+      const save = screen.getByRole('button', { name: '저장' });
+      fireEvent.click(toggle);
+      fireEvent.click(save);
+      await screen.findByText('변환 취소');
+      expect(screen.getByLabelText('제목')).toHaveValue(cancelled.title);
+      expect(screen.getByRole('button', { name: 'Rock' })).toHaveAttribute('aria-pressed', 'true');
+      if (mode === 'sales-integrated') {
+        expect(toggle).toBeEnabled();
+        expect(screen.getByText(/교체 전 음원을 검증/)).toBeInTheDocument();
+      }
+      fireEvent.click(toggle);
+      fireEvent.click(save);
+      await waitFor(() => expect(mocks.updateTrack).toHaveBeenCalledTimes(2));
+      await screen.findByText('Track management');
+      expect(mocks.updateTrack.mock.calls.map(([, form]) => Array.from(form.entries()))).toEqual([
+        [['isActive', 'false']],
+        [['isActive', 'true']],
+      ]);
+    },
+  );
+
+  it.each(['READY', 'CANCELLED'])(
+    'leaves a %s recording inactive when the integrated registration check fails',
+    async (state) => {
+      vi.stubEnv('VITE_APP_MODE', 'sales-integrated');
+      mocks.fetchTrackDetailForAdmin.mockResolvedValue({
+        ...track(null),
+        isActive: false,
+        audioProcessing: { ...pending, state, generation: 2, streamReady: true },
+      });
+      mocks.updateTrack.mockRejectedValue({ response: { status: 409 } });
+      renderPage();
+      const toggle = await screen.findByRole('button', { name: '음원 활성 상태' });
+      fireEvent.click(toggle);
+      fireEvent.click(screen.getByRole('button', { name: '저장' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('등록된 음원 버전');
+      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      expect(Array.from(mocks.updateTrack.mock.calls[0][1].entries())).toEqual([
+        ['isActive', 'true'],
+      ]);
+    },
+  );
+
+  it('blocks another status update after a lost response until the operator checks', async () => {
+    mocks.fetchTrackDetailForAdmin.mockResolvedValue(track(null));
+    mocks.updateTrack.mockRejectedValue({ code: 'ETIMEDOUT' });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '음원 활성 상태' }));
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('서버의 처리 결과를 확인하지');
+    expect(screen.queryByRole('button', { name: '저장' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '음원 관리에서 저장 여부 확인' })).toHaveAttribute(
+      'href',
+      '/admin/track-manage',
+    );
+    expect(mocks.updateTrack).toHaveBeenCalledTimes(1);
   });
 
   it('guards manual activation until the stream is ready and never auto-activates', async () => {

@@ -1,11 +1,22 @@
-import { isListeningMode, isIntegratedSales } from '@/config/appMode';
+import {
+  isListeningMode,
+  isIntegratedSales,
+  isReadOnlyCandidate,
+  isB2TestMode,
+} from '@/config/appMode';
 import { useListeningCatalog } from '@/hooks/useListeningCatalog';
 import { ListeningCatalogStatus } from '@/components/track/ListeningCatalogControls';
 import { Link } from 'react-router-dom';
-import { useState, useEffect, useRef, type FormEvent, type ChangeEvent } from 'react';
+import { useState, useEffect, useRef, useCallback, type FormEvent, type ChangeEvent } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAdminTrackThumbnail } from '@/hooks/useAdminTrackThumbnail';
-import { fetchTrackDetailForAdmin, updateTrack, type AudioProcessing } from '@/api/tracks';
+import {
+  fetchTrackDetailForAdmin,
+  updateTrack,
+  type AdminTrackDetail,
+  type AudioProcessing,
+} from '@/api/tracks';
+import { classifyLoadError, isAmbiguousMutationError } from '@/api/loadError';
 import { fetchTags } from '@/api/tags';
 import type { TagItem } from '@/types';
 import {
@@ -55,6 +66,31 @@ const TONALITIES = [
   'Bm',
 ];
 
+function matchesEditor(track: AdminTrackDetail | null | undefined, id: number) {
+  return (
+    track?.id === id &&
+    typeof track.isActive === 'boolean' &&
+    (!track.audioProcessing || track.audioProcessing.trackId === id)
+  );
+}
+
+function confirmsRestoration(
+  track: AdminTrackDetail,
+  saved: AdminTrackDetail,
+  cancelled: AudioProcessing,
+) {
+  const ready = track.audioProcessing;
+  return (
+    track.audioFile === saved.audioFile &&
+    ready?.state === 'READY' &&
+    ready.streamReady === true &&
+    Number.isSafeInteger(ready.generation) &&
+    ready.generation >= 0 &&
+    // Enqueue and cancellation each advance the counter. Retries may add more.
+    ready.generation <= cancelled.generation - 2
+  );
+}
+
 /** Screen 7: Track edit */
 export default function TrackEditPage() {
   const { trackId } = useParams<{ trackId: string }>();
@@ -94,6 +130,8 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
   const [bpm, setBpm] = useState('');
   const [tonality, setTonality] = useState('');
   const [description, setDescription] = useState('');
+  const separateStatus = !isListeningMode && !isReadOnlyCandidate() && !isB2TestMode();
+  const original = useRef<Awaited<ReturnType<typeof fetchTrackDetailForAdmin>> | null>(null);
   const [isActive, setIsActive] = useState(false);
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [thumbnail, setThumbnail] = useState<TrackThumbnailSelection>(() =>
@@ -116,13 +154,38 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
   /* ── UI state ── */
   const [pageLoading, setPageLoading] = useState(canonicalTrackID !== null);
   const [submitting, setSubmitting] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [processing, setProcessing] = useState<AudioProcessing | null>(null);
   const [latestProcessing, setLatestProcessing] = useState<AudioProcessing | null>(null);
   const [acceptedMessage, setAcceptedMessage] = useState<string | null>(null);
   const submissionRef = useRef(false);
   const lifecycleRef = useRef(0);
-  const streamBlocked = (latestProcessing ?? processing)?.streamReady === false;
+  const currentProcessing = latestProcessing ?? processing;
+  const streamBlocked = currentProcessing?.streamReady === false;
+  const restorePrior =
+    isIntegratedSales() &&
+    currentProcessing?.state === 'CANCELLED' &&
+    typeof currentAudioFile === 'string' &&
+    currentAudioFile.trim() !== '' &&
+    currentProcessing.streamReady === true &&
+    Number.isSafeInteger(currentProcessing.generation) &&
+    currentProcessing.generation >= 2;
+  const salesBlocked =
+    isIntegratedSales() &&
+    !restorePrior &&
+    (currentProcessing?.state !== 'READY' || !currentProcessing.streamReady);
+  const activationMessage = salesBlocked
+    ? '판매 통합 시험에서는 변환 완료 상태와 재생 파일, 음원 등록 정보를 확인한 뒤 활성화할 수 있습니다.'
+    : '재생 파일이 아직 준비되지 않아 활성화할 수 없습니다.';
+
+  const loadFields = useCallback((track: Awaited<ReturnType<typeof fetchTrackDetailForAdmin>>) => {
+    setTitle(track.title);
+    setBpm(String(track.bpm));
+    setTonality(track.tonality);
+    setDescription(track.description ?? '');
+    setSelectedTagIds(track.tags.map((tag) => tag.id));
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -154,14 +217,15 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
 
         if (cancelled) return;
 
-        setTitle(track.title);
-        setBpm(String(track.bpm));
-        setTonality(track.tonality);
-        setDescription(track.description ?? '');
+        if (isIntegratedSales() && !matchesEditor(track, canonicalTrackID)) {
+          setError('요청한 음원과 응답이 일치하지 않습니다. 음원 관리에서 다시 확인해 주세요.');
+          return;
+        }
+        original.current = track;
+        loadFields(track);
         setIsActive(track.isActive);
         setCurrentAudioFile(track.audioFile);
         setCurrentThumbnail(track.thumbnail);
-        setSelectedTagIds(track.tags.map((t) => t.id));
         setProcessing(track.audioProcessing ?? null);
 
         setGenreTags(genres);
@@ -181,10 +245,11 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
     return () => {
       cancelled = true;
     };
-  }, [canonicalTrackID]);
+  }, [canonicalTrackID, loadFields]);
 
   /* ── Tag toggle ── */
   function toggleTag(tagId: number) {
+    if (separateStatus && submissionRef.current) return;
     setSelectedTagIds((prev) =>
       prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId],
     );
@@ -213,12 +278,13 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
   /* ── Submit ── */
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (submissionRef.current) return;
+    if (submissionRef.current || uncertain) return;
     setError(null);
 
-    if (canonicalTrackID === null) return;
-    if (isActive && streamBlocked) {
-      setError('재생 파일이 아직 준비되지 않아 활성화할 수 없습니다.');
+    const saved = original.current;
+    if (canonicalTrackID === null || !saved) return;
+    if (isActive && (streamBlocked || (!saved.isActive && salesBlocked))) {
+      setError(activationMessage);
       return;
     }
     if (thumbnail.status === 'pending') {
@@ -230,43 +296,67 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
       return;
     }
 
-    const normalizedTitle = title.trim();
-    const parsedBpm = Number(bpm);
-    if (!normalizedTitle) {
-      setError('제목을 입력해 주세요.');
-      return;
-    }
-    if (
-      !/^\d+$/.test(bpm) ||
-      !Number.isInteger(parsedBpm) ||
-      parsedBpm < BPM_MIN ||
-      parsedBpm > BPM_MAX
-    ) {
-      setError(`BPM은 ${BPM_MIN}부터 ${BPM_MAX} 사이의 정수여야 합니다.`);
-      return;
-    }
-    if (!tonality.trim()) {
-      setError('조성을 선택해 주세요.');
-      return;
-    }
-
+    const tagsChanged =
+      selectedTagIds.length !== saved.tags.length ||
+      saved.tags.some((tag) => !selectedTagIds.includes(tag.id));
     const formData = new FormData();
-    formData.append('title', normalizedTitle);
-    formData.append('bpm', String(parsedBpm));
-    formData.append('tonality', tonality.trim());
-    formData.append('description', description.trim());
-    formData.append('isActive', String(isActive));
-    formData.append('replaceTags', 'true');
+    if (separateStatus && saved.isActive !== isActive) {
+      if (
+        title !== saved.title ||
+        bpm !== String(saved.bpm) ||
+        tonality !== saved.tonality ||
+        description !== (saved.description ?? '') ||
+        audioFile ||
+        thumbnail.file ||
+        tagsChanged
+      ) {
+        setError(
+          '활성 상태와 다른 항목은 따로 저장해 주세요. 상태를 되돌리면 다른 수정 사항을 먼저 저장할 수 있습니다.',
+        );
+        return;
+      }
+      formData.append('isActive', String(isActive));
+    } else {
+      const normalizedTitle = title.trim();
+      const parsedBpm = Number(bpm);
+      if (!normalizedTitle) {
+        setError('제목을 입력해 주세요.');
+        return;
+      }
+      if (
+        !/^\d+$/.test(bpm) ||
+        !Number.isInteger(parsedBpm) ||
+        parsedBpm < BPM_MIN ||
+        parsedBpm > BPM_MAX
+      ) {
+        setError(`BPM은 ${BPM_MIN}부터 ${BPM_MAX} 사이의 정수여야 합니다.`);
+        return;
+      }
+      if (!tonality.trim()) {
+        setError('조성을 선택해 주세요.');
+        return;
+      }
 
-    if (audioFile && !isIntegratedSales()) {
-      formData.append('audioFile', audioFile);
+      if (!separateStatus || title !== saved.title) formData.append('title', normalizedTitle);
+      if (!separateStatus || parsedBpm !== saved.bpm) formData.append('bpm', String(parsedBpm));
+      if (!separateStatus || tonality !== saved.tonality)
+        formData.append('tonality', tonality.trim());
+      if (!separateStatus || description !== (saved.description ?? '')) {
+        formData.append('description', description.trim());
+      }
+      if (!separateStatus) formData.append('isActive', String(isActive));
+      if (!separateStatus || tagsChanged) {
+        formData.append('replaceTags', 'true');
+        selectedTagIds.forEach((tagId) => formData.append('tagIds', String(tagId)));
+      }
+
+      if (audioFile && !isIntegratedSales()) {
+        formData.append('audioFile', audioFile);
+      }
+      if (thumbnail.file) {
+        formData.append('thumbnail', thumbnail.file);
+      }
     }
-    if (thumbnail.file) {
-      formData.append('thumbnail', thumbnail.file);
-    }
-    selectedTagIds.forEach((tagId) => {
-      formData.append('tagIds', String(tagId));
-    });
 
     submissionRef.current = true;
     const lifecycle = lifecycleRef.current;
@@ -276,7 +366,25 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
     try {
       const accepted = await updateTrack(canonicalTrackID, formData);
       if (!ownsSubmission()) return;
+      const changingStatus = saved.isActive !== isActive;
+      if (
+        isIntegratedSales() &&
+        (!matchesEditor(accepted, canonicalTrackID) ||
+          (changingStatus && accepted.isActive !== isActive) ||
+          (changingStatus &&
+            isActive &&
+            restorePrior &&
+            !confirmsRestoration(accepted, saved, currentProcessing)))
+      ) {
+        setError(
+          '요청한 음원과 처리 결과를 대조할 수 없습니다. 음원 관리에서 저장 여부를 확인해 주세요.',
+        );
+        setUncertain(true);
+        return;
+      }
       if (accepted?.audioProcessing && accepted.audioProcessing.state !== 'READY') {
+        original.current = accepted;
+        if (separateStatus) loadFields(accepted);
         setProcessing(accepted.audioProcessing);
         setLatestProcessing(null);
         setCurrentAudioFile(accepted.audioFile);
@@ -289,7 +397,24 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
         navigate('/admin/track-manage');
       }
     } catch (err) {
-      if (ownsSubmission()) setError(audioMutationError(err, '음원 수정에 실패했습니다.'));
+      if (!ownsSubmission()) return;
+      if (
+        isIntegratedSales() &&
+        isActive &&
+        !saved.isActive &&
+        (err as { response?: { status?: number } })?.response?.status === 409
+      ) {
+        setIsActive(saved.isActive);
+        setError('활성화하지 못했습니다. 변환 상태와 재생 파일, 등록된 음원 버전을 확인해 주세요.');
+      } else {
+        setError(audioMutationError(err, '음원 수정에 실패했습니다.'));
+        if (
+          separateStatus &&
+          (isAmbiguousMutationError(err) || classifyLoadError(err) === 'cancelled')
+        ) {
+          setUncertain(true);
+        }
+      }
     } finally {
       if (ownsSubmission()) {
         submissionRef.current = false;
@@ -319,6 +444,15 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
             음원 관리로 이동
           </Button>
         </div>
+      </div>
+    );
+  }
+
+  if (uncertain) {
+    return (
+      <div className={styles.page}>
+        <p role="alert">{error}</p>
+        <Link to="/admin/track-manage">음원 관리에서 저장 여부 확인</Link>
       </div>
     );
   }
@@ -399,6 +533,7 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
             type="text"
             maxLength={TITLE_TRACK_MAX}
             value={title}
+            disabled={separateStatus && submitting}
             onChange={(e) => setTitle(e.target.value)}
           />
         </div>
@@ -416,6 +551,7 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
               min={BPM_MIN}
               max={BPM_MAX}
               value={bpm}
+              disabled={separateStatus && submitting}
               onChange={(e) => setBpm(e.target.value)}
             />
           </div>
@@ -427,6 +563,7 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
               id="track-edit-tonality"
               className={styles.select}
               value={tonality}
+              disabled={separateStatus && submitting}
               onChange={(e) => setTonality(e.target.value)}
             >
               <option value="">{'선택'}</option>
@@ -449,6 +586,7 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
             className={styles.textarea}
             maxLength={DESCRIPTION_MAX}
             value={description}
+            disabled={separateStatus && submitting}
             onChange={(e) => setDescription(e.target.value)}
           />
         </div>
@@ -456,6 +594,15 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
         {/* Active toggle */}
         <div className={styles.field}>
           <span className={styles.label}>{'활성화 상태'}</span>
+          {separateStatus && (
+            <p>활성 상태는 따로 저장하세요. 비활성화하면 진행 중인 음원 교체가 취소됩니다.</p>
+          )}
+          {restorePrior && (
+            <p>
+              활성화하면 서버에서 교체 전 음원을 검증한 뒤 복구합니다. 취소한 교체는 재개하지
+              않습니다.
+            </p>
+          )}
           <div className={styles.toggleRow}>
             <button
               type="button"
@@ -463,14 +610,14 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
               onClick={() => setIsActive((v) => !v)}
               aria-label="음원 활성 상태"
               aria-pressed={isActive}
-              disabled={submitting || (!isActive && streamBlocked)}
-              aria-describedby={streamBlocked ? 'track-stream-blocked' : undefined}
+              disabled={submitting || (!isActive && (streamBlocked || salesBlocked))}
+              aria-describedby={streamBlocked || salesBlocked ? 'track-stream-blocked' : undefined}
             />
             <span className={styles.toggleLabel}>{isActive ? '활성' : '비활성'}</span>
           </div>
-          {streamBlocked && (
+          {(streamBlocked || salesBlocked) && (
             <span id="track-stream-blocked" className={styles.currentFile}>
-              재생 파일이 아직 준비되지 않아 활성화할 수 없습니다.
+              {activationMessage}
             </span>
           )}
         </div>

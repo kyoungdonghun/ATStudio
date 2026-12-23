@@ -825,15 +825,12 @@ function AccountSubscription() {
       const res = await changeMySubscription({
         subscriptionId: selectedPlan.id,
         billingCycle: selectedCycle,
-        ...((selectedCycle === 'MONTHLY'
-          ? selectedPlan.monthlyPriceVersion
-          : selectedPlan.yearlyPriceVersion) && {
-          priceVersion:
-            selectedCycle === 'MONTHLY'
-              ? selectedPlan.monthlyPriceVersion
-              : selectedPlan.yearlyPriceVersion,
-          quotedAmount: preview.nextBillingAmount,
-        }),
+        priceVersion:
+          selectedCycle === 'MONTHLY'
+            ? selectedPlan.monthlyPriceVersion
+            : selectedPlan.yearlyPriceVersion,
+        quotedAmount: preview.nextBillingAmount,
+        quotedProratedAmount: preview.proratedAmount,
       });
 
       const reactivatedPrefix = sub?.status === 'CANCELLED' ? '구독 취소가 철회되었습니다. ' : '';
@@ -876,7 +873,15 @@ function AccountSubscription() {
       setSelectedPlan(null);
       setPreview(null);
       await reconcileOperation(responseContext);
-    } catch {
+    } catch (error) {
+      if ((await getApiErrorCode(error)) === 'PAYMENT_AMOUNT_MISMATCH') {
+        setPreview(null);
+        setSelectedPlan(null);
+        setChangeError(
+          '현재 금액과 미리보기가 다릅니다. 페이지를 새로고침한 뒤 금액을 다시 확인하세요.',
+        );
+        return;
+      }
       await reconcileOperation(operationContext);
     } finally {
       mutationInFlightRef.current = false;

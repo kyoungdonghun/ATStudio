@@ -244,6 +244,10 @@ public class BillingAgreement extends BaseEntity {
         this.status = BillingAgreementStatus.SUSPENDED;
     }
 
+    public boolean canCancelLocally() {
+        return status != BillingAgreementStatus.CANCELLED && status != BillingAgreementStatus.EXPIRED;
+    }
+
     public void cancel() {
         this.renewalRetryAt = null;
         this.status = BillingAgreementStatus.CANCELLED;

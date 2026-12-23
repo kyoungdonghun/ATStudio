@@ -136,6 +136,11 @@ describe('AdminLayout mobile drawer', () => {
       vi.stubEnv('VITE_APP_MODE', mode);
       renderAdmin();
       expect(screen.getByRole('link', { name: '음원 관리' })).toBeVisible();
+      const campaignLabel = mode === 'full' ? '정책·광고 메일' : '정책 메일';
+      expect(screen.getByRole('link', { name: campaignLabel })).toHaveAttribute(
+        'href',
+        '/admin/mail-campaigns',
+      );
       expect(Boolean(screen.queryByRole('link', { name: '음원 등록' }))).toBe(
         mode === 'b2-test' || mode === 'full',
       );

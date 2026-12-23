@@ -8,6 +8,7 @@ import com.atstudio.atstudio.entity.enums.PaymentProviderType;
 import com.atstudio.atstudio.entity.enums.PaymentRefundStatus;
 import com.atstudio.atstudio.entity.enums.PaymentSettlementSource;
 import com.atstudio.atstudio.entity.enums.PaymentSettlementStatus;
+import com.atstudio.atstudio.entity.enums.PaymentStatus;
 import com.atstudio.atstudio.repository.PaymentOrderRepository;
 import com.atstudio.atstudio.repository.PaymentRefundRepository;
 import com.atstudio.atstudio.repository.PaymentSettlementRepository;
@@ -68,9 +69,8 @@ public class AdminPaymentSettlementRowTransactionService {
             throw new IllegalArgumentException("Local payment has no payment order.");
         }
         String orderID = payment.getPaymentOrder().getOrderId();
-        if (paymentSettlementRepository.existsByOrderIdAndSourceNot(
-                orderID,
-                PaymentSettlementSource.SYSTEM_RECONCILIATION)) {
+        if (paymentSettlementRepository.existsProviderEvidence(
+                orderID, paymentID, PaymentSettlementSource.SYSTEM_RECONCILIATION, PaymentSettlementStatus.MATCHED)) {
             return ReconciliationRowResult.duplicate();
         }
 
@@ -153,6 +153,21 @@ public class AdminPaymentSettlementRowTransactionService {
         }
 
         SubscriptionPayment subscriptionPayment = payment.get();
+        PaymentOrder linkedOrder = subscriptionPayment.getPaymentOrder();
+        // An unknown order alias may resolve through the provider key. A known order must agree.
+        if (linkedOrder == null || (order.isPresent() && !settlement.getOrderId().equals(linkedOrder.getOrderId()))) {
+            mismatches.add("order_id differs from the payment order.");
+        }
+        if (subscriptionPayment.getProvider() != settlement.getProvider()) {
+            mismatches.add("provider differs from the local payment.");
+        }
+        if (hasText(settlement.getProviderPaymentKey())
+                && !settlement.getProviderPaymentKey().equals(subscriptionPayment.getPgTransactionId())) {
+            mismatches.add("provider_payment_key differs from the local payment.");
+        }
+        if (subscriptionPayment.getPaymentStatus() == PaymentStatus.READY) {
+            mismatches.add("Local payment has not been finalized.");
+        }
         BigDecimal localRefundAmount = paymentRefundRepository.sumAmountBySubscriptionPaymentAndStatuses(
                 subscriptionPayment,
                 SETTLED_REFUND_STATUSES);

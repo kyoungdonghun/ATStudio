@@ -2,6 +2,7 @@ package com.atstudio.atstudio.service;
 
 import com.atstudio.atstudio.dto.payment.PurchaseQuote;
 import com.atstudio.atstudio.entity.PaymentOrder;
+import com.atstudio.atstudio.entity.BillingAgreement;
 import com.atstudio.atstudio.entity.UserSubscription;
 
 import java.time.LocalDate;
@@ -15,6 +16,7 @@ public interface OrderEvidence {
     void checkAccepted(PaymentOrder order);
     LocalDate approvalDay(PaymentOrder order);
     void checkChange(UserSubscription period);
+    boolean matchesPaidCorrection(UserSubscription proposed, BillingAgreement agreement, boolean lock);
     boolean hasSubmittedOrder(long agreementId);
     boolean isLocalUpgrade(PaymentOrder order);
     void captureTerms(PaymentOrder order, LocalDate pricedOn);

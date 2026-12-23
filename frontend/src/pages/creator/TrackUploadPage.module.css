@@ -273,6 +273,9 @@
 }
 
 .trackBody {
+  min-width: 0;
+  margin: 0;
+  border: 0;
   padding: 12px 14px 16px;
   border-top: 1px solid var(--border2);
   display: flex;

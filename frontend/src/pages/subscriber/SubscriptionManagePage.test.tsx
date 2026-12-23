@@ -481,11 +481,29 @@ describe('SubscriptionManagePage', () => {
 
     await waitFor(() => {
       expect(changeMySubscriptionMock).toHaveBeenCalledWith({
+        quotedAmount: 19900,
+        quotedProratedAmount: 5000,
         subscriptionId: 2,
         billingCycle: 'MONTHLY',
       });
     });
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('requests a fresh preview after a rejected quote and never submits twice', async () => {
+    configureChargedUpgrade();
+    changeMySubscriptionMock.mockRejectedValue({
+      response: { status: 400, data: { errorCode: 'PAYMENT_AMOUNT_MISMATCH' } },
+    });
+    fetchMySubscriptionMock.mockResolvedValue(subscriptionState(1, 'ACTIVE'));
+    fetchMyBillingAgreementMock.mockResolvedValue(billingState('ACTIVE'));
+    renderPage();
+    fireEvent.click(await screen.findByText('디럭스'));
+    fireEvent.click(await screen.findByRole('button', { name: '차액 결제 후 변경' }));
+    confirmPaidUpgrade();
+    expect(await screen.findByText(/페이지를 새로고침한 뒤 금액/)).toBeVisible();
+    expect(changeMySubscriptionMock).toHaveBeenCalledTimes(1);
+    expect(fetchSubscriptionUpgradeOutcomeMock).not.toHaveBeenCalled();
   });
 
   it('keeps plan changes available while a next-renewal change is pending', async () => {
@@ -1170,6 +1188,8 @@ describe('SubscriptionManagePage', () => {
       fireEvent.click(confirm);
       expect(changeMySubscriptionMock).toHaveBeenCalledTimes(1);
       expect(changeMySubscriptionMock).toHaveBeenCalledWith({
+        quotedAmount: 19900,
+        quotedProratedAmount: 5000,
         subscriptionId: 2,
         billingCycle: 'MONTHLY',
       });

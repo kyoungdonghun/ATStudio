@@ -105,15 +105,15 @@ function correctionPreview(
     currentBillingCycle: 'MONTHLY',
     currentStatus: 'ACTIVE',
     currentExpiresAt: '2099-08-16',
-    currentPendingSubscriptionId: 30,
-    currentPendingPlanName: 'FUTURE',
-    currentPendingBillingCycle: 'YEARLY',
+    currentPendingSubscriptionId: null,
+    currentPendingPlanName: null,
+    currentPendingBillingCycle: null,
     targetSubscriptionId: 20,
     targetPlanName: 'PREMIUM',
     targetBillingCycle: 'YEARLY',
     targetStatus: 'CANCELLED',
     targetExpiresAt: '2099-09-01',
-    clearPendingChange: true,
+    clearPendingChange: false,
     cancelBillingAgreement: true,
     currentBillingAgreementStatus: 'ACTIVE',
     targetBillingAgreementStatus: 'CANCELLED',
@@ -141,15 +141,15 @@ function correction(
     beforeBillingCycle: 'MONTHLY',
     beforeStatus: 'ACTIVE',
     beforeExpiresAt: '2099-08-16',
-    beforePendingSubscriptionId: 30,
-    beforePendingPlanName: 'FUTURE',
-    beforePendingBillingCycle: 'YEARLY',
+    beforePendingSubscriptionId: null,
+    beforePendingPlanName: null,
+    beforePendingBillingCycle: null,
     targetSubscriptionId: 20,
     targetPlanName: 'PREMIUM',
     targetBillingCycle: 'YEARLY',
     targetStatus: 'CANCELLED',
     targetExpiresAt: '2099-09-01',
-    clearPendingChange: true,
+    clearPendingChange: false,
     cancelBillingAgreement: true,
     beforeBillingAgreementStatus: 'ACTIVE',
     afterBillingAgreementStatus: status === 'SUCCEEDED' ? 'CANCELLED' : 'ACTIVE',
@@ -256,6 +256,78 @@ describe('UserSubscriptionManagePage request fencing', () => {
       plan(20, 'PREMIUM'),
       plan(30, 'FUTURE'),
     ]);
+  });
+
+  it('previews only paid period repairs while sales writes remain held', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-integrated');
+    try {
+      mocks.fetchSubscriptions.mockResolvedValue(page(subscription(1, 'CurrentSubscriber')));
+      mocks.previewCorrection.mockResolvedValue(
+        correctionPreview({
+          targetStatus: 'ACTIVE',
+          targetBillingCycle: 'MONTHLY',
+          targetExpiresAt: '2099-08-16',
+          clearPendingChange: false,
+          cancelBillingAgreement: false,
+          targetBillingAgreementStatus: 'ACTIVE',
+        }),
+      );
+      render(<UserSubscriptionManagePage />);
+      await screen.findByText('CurrentSubscriber');
+      const dialog = await openWorkflow();
+      expect(within(dialog).getByText(/결제 기록에 맞춰/)).toBeVisible();
+      expect(within(dialog).queryByLabelText('목표 상태')).toBeNull();
+      expect(within(dialog).queryAllByRole('checkbox')).toHaveLength(0);
+      fireEvent.change(within(dialog).getByLabelText('목표 활성 플랜'), {
+        target: { value: '20' },
+      });
+      fireEvent.change(within(dialog).getByLabelText('운영 사유 (필수)'), {
+        target: { value: '기간 복구' },
+      });
+      fireEvent.click(within(dialog).getByRole('button', { name: '미리보기' }));
+      await within(dialog).findByRole('region', { name: '구독 이용권 조정 미리보기' });
+      expect(mocks.previewCorrection).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetStatus: 'ACTIVE',
+          clearPendingChange: false,
+          cancelBillingAgreement: false,
+        }),
+        expect.any(AbortSignal),
+      );
+      expect(within(dialog).getByRole('button', { name: '요청 생성' })).toBeDisabled();
+      expect(mocks.createCorrection).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('blocks creation when the preview changes the target', async () => {
+    mocks.fetchSubscriptions.mockResolvedValue(page(subscription(1, 'CurrentSubscriber')));
+    mocks.previewCorrection.mockResolvedValue(correctionPreview({ targetSubscriptionId: 30 }));
+    render(<UserSubscriptionManagePage />);
+    await screen.findByText('CurrentSubscriber');
+    const dialog = await openWorkflow();
+    enterValidDraft(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: '미리보기' }));
+    await within(dialog).findByText(/입력한 조정 대상이 다릅니다/);
+    expect(within(dialog).getByRole('button', { name: '요청 생성' })).toBeDisabled();
+    expect(mocks.createCorrection).not.toHaveBeenCalled();
+  });
+
+  it('shows a closed invalid request after approval without offering execution', async () => {
+    mocks.fetchSubscriptions.mockResolvedValue(page(subscription(1, 'CurrentSubscriber')));
+    mocks.fetchOpenCorrection.mockResolvedValue(correction('REQUESTED'));
+    mocks.approveCorrection.mockResolvedValue(
+      correction('FAILED', { failureCode: 'TARGET_INACTIVE' }),
+    );
+    render(<UserSubscriptionManagePage />);
+    await screen.findByText('CurrentSubscriber');
+    const dialog = await openWorkflow('CurrentSubscriber', 'existing');
+    fireEvent.click(within(dialog).getByRole('button', { name: '승인 단계로 이동' }));
+    fireEvent.click(screen.getByRole('button', { name: '승인 확정' }));
+    await within(dialog).findByText(/구독은 변경되지 않았습니다/);
+    expect(within(dialog).queryByRole('button', { name: '실행 확인' })).toBeNull();
+    expect(mocks.executeCorrection).not.toHaveBeenCalled();
   });
 
   it('only locks the protected grant and leaves a cancelled unprotected row adjustable', async () => {
@@ -416,6 +488,7 @@ describe('UserSubscriptionManagePage request fencing', () => {
     });
     fireEvent.click(within(dialog).getByRole('button', { name: '실행 확인' }));
     const confirmationDialog = screen.getByRole('dialog', { name: '구독 이용권 조정 실행 확인' });
+    expect(confirmationDialog).toHaveTextContent('결제 메일 설정에 따라 변경 알림을 등록합니다.');
     enterExecutionConfirmation(confirmationDialog);
     fireEvent.click(
       within(confirmationDialog).getByRole('button', { name: EXECUTION_CONFIRM_TEXT }),
@@ -712,10 +785,23 @@ describe('UserSubscriptionManagePage request fencing', () => {
       pendingBillingCycle: 'YEARLY',
     });
     mocks.fetchSubscriptions.mockResolvedValue(page(item));
-    mocks.previewCorrection.mockResolvedValue(correctionPreview());
-    mocks.createCorrection.mockResolvedValue(correction('REQUESTED'));
-    mocks.approveCorrection.mockResolvedValue(correction('APPROVED'));
-    mocks.executeCorrection.mockResolvedValue(correction('SUCCEEDED'));
+    mocks.previewCorrection.mockResolvedValue(
+      correctionPreview({
+        currentPendingSubscriptionId: 30,
+        currentPendingPlanName: 'FUTURE',
+        currentPendingBillingCycle: 'YEARLY',
+        clearPendingChange: true,
+      }),
+    );
+    const scheduled = {
+      beforePendingSubscriptionId: 30,
+      beforePendingPlanName: 'FUTURE',
+      beforePendingBillingCycle: 'YEARLY',
+      clearPendingChange: true,
+    } as const;
+    mocks.createCorrection.mockResolvedValue(correction('REQUESTED', scheduled));
+    mocks.approveCorrection.mockResolvedValue(correction('APPROVED', scheduled));
+    mocks.executeCorrection.mockResolvedValue(correction('SUCCEEDED', scheduled));
 
     render(<UserSubscriptionManagePage />);
     expect(await screen.findByText('CurrentSubscriber')).toBeInTheDocument();
@@ -1131,7 +1217,9 @@ describe('UserSubscriptionManagePage request fencing', () => {
     enterValidDraft(dialog);
     fireEvent.click(within(dialog).getByRole('button', { name: '미리보기' }));
     await act(async () =>
-      currentPreview.resolve(correctionPreview({ targetPlanName: 'CURRENT TARGET' })),
+      currentPreview.resolve(
+        correctionPreview({ userSubscriptionId: 2, userId: 2, targetPlanName: 'CURRENT TARGET' }),
+      ),
     );
     expect(await within(dialog).findByText('CURRENT TARGET')).toBeInTheDocument();
 

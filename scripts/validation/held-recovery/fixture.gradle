@@ -1,0 +1,24 @@
+// Isolate the opt-in ordinary application test from release builds and reports.
+gradle.rootProject { root ->
+    root.afterEvaluate {
+        if (['salesRelease', 'salesCandidate', 'b2Test'].any { root.hasProperty(it) }) {
+            throw new GradleException('Use this fixture only with the ordinary test source set')
+        }
+        root.layout.buildDirectory.set(root.layout.projectDirectory.dir('build/wi056'))
+        root.sourceSets.test.java.srcDir('scripts/validation/held-recovery')
+        root.tasks.named('test') {
+            filter {
+                includeTestsMatching 'com.atstudio.atstudio.security.HeldRecoveryTest'
+                includeTestsMatching 'com.atstudio.atstudio.service.EmailServiceTest'
+                includeTestsMatching 'com.atstudio.atstudio.service.VerificationRecoveryIntegrationTest'
+                includeTestsMatching 'com.atstudio.atstudio.service.PasswordResetConsumptionIntegrationTest'
+                includeTestsMatching 'com.atstudio.atstudio.service.B2AccountMailIntegrationTest'
+            }
+            outputs.upToDateWhen { false }
+            def pass = ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA',
+                        'LOCALAPPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'PLAYWRIGHT_MODULE']
+            setEnvironment(System.getenv().findAll { key, value -> pass.any { it.equalsIgnoreCase(key) } })
+            testLogging { showStandardStreams = true; exceptionFormat = 'full' }
+        }
+    }
+}

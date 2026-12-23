@@ -167,29 +167,33 @@ public class UtilService {
         }
 
         User user = findUser(userDetails.getId());
-
+        LocalDate today = evidence == null ? LocalDate.now() : LocalDate.now(PilotAccess.SEOUL);
         UserSubscription current = userSubscriptionRepository
-                .findActiveByUser(user, LocalDate.now())
+                .findActiveByUser(user, today)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
 
         Subscription newPlan = subscriptionRepository.findById(subscriptionId)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.SUBSCRIPTION_NOT_FOUND));
 
+        if (!newPlan.isActive()) {
+            throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+        }
         if (newPlan.getUserType() != user.getUserType()) {
             throw new BusinessException(BUSINESS_ERROR.SUBSCRIPTION_USER_TYPE_MISMATCH);
         }
 
-        BigDecimal currentPriceMonthly = current.getSubscription().getPriceMonthly();
-        BigDecimal newPriceMonthly = newPlan.getPriceMonthly();
+        LocalDate pricedOn = evidence == null ? LocalDate.now(PilotAccess.SEOUL) : today;
+        BigDecimal currentPriceMonthly = current.getSubscription().priceFor(BillingCycle.MONTHLY, pricedOn);
+        BigDecimal newPriceMonthly = newPlan.priceFor(BillingCycle.MONTHLY, pricedOn);
 
         if (current.getSubscription().getId().equals(newPlan.getId())
                 && current.getBillingCycle() == billingCycle) {
             return new SubscriptionChangePreviewResponse(
                     CHANGE_TYPE_NO_CHANGE,
                     BigDecimal.ZERO,
-                    LocalDate.now(),
+                    today,
                     current.getExpiresAt(),
-                    priceFor(current.getSubscription(), current.getBillingCycle()),
+                    current.getSubscription().priceFor(current.getBillingCycle(), pricedOn),
                     current.getSubscription().getName(),
                     current.getBillingCycle().name()
             );
@@ -198,16 +202,11 @@ public class UtilService {
         boolean isUpgrade = newPriceMonthly.compareTo(currentPriceMonthly) > 0;
 
         if (isUpgrade) {
-            LocalDate today = LocalDate.now();
             long remainingDays = Math.max(0, ChronoUnit.DAYS.between(today, current.getExpiresAt()));
             long totalDays = ChronoUnit.DAYS.between(current.getStartedAt(), current.getExpiresAt());
 
-            BigDecimal currentPrice = current.getBillingCycle() == BillingCycle.MONTHLY
-                    ? current.getSubscription().getPriceMonthly()
-                    : current.getSubscription().getPriceYearly();
-
-            BigDecimal newPrice = current.getBillingCycle() == BillingCycle.MONTHLY
-                    ? newPlan.getPriceMonthly() : newPlan.getPriceYearly();
+            BigDecimal currentPrice = current.getSubscription().priceFor(current.getBillingCycle(), pricedOn);
+            BigDecimal newPrice = newPlan.priceFor(current.getBillingCycle(), pricedOn);
 
             BigDecimal priceDifference = newPrice.subtract(currentPrice);
             BigDecimal proratedAmount = totalDays > 0 && remainingDays > 0 && priceDifference.signum() > 0
@@ -221,7 +220,7 @@ public class UtilService {
                     proratedAmount,
                     today,
                     current.getExpiresAt(),
-                    priceFor(newPlan, billingCycle),
+                    newPlan.priceFor(billingCycle, pricedOn),
                     newPlan.getName(),
                     billingCycle.name()
             );
@@ -232,17 +231,11 @@ public class UtilService {
                     BigDecimal.ZERO,
                     current.getExpiresAt(),
                     current.getExpiresAt(),
-                    priceFor(newPlan, billingCycle),
+                    newPlan.priceFor(billingCycle, pricedOn),
                     newPlan.getName(),
                     billingCycle.name()
             );
         }
-    }
-
-    private BigDecimal priceFor(Subscription subscription, BillingCycle billingCycle) {
-        return billingCycle == BillingCycle.MONTHLY
-                ? subscription.getPriceMonthly()
-                : subscription.getPriceYearly();
     }
 
     private User findUser(Long userID) {

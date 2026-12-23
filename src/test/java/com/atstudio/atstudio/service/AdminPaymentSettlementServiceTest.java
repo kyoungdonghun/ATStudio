@@ -158,6 +158,64 @@ class AdminPaymentSettlementServiceTest {
     }
 
     @Test
+    @DisplayName("importSettlements checks supplied payment key and fallback order even at identical amounts")
+    void importSettlementsChecksIdentity() {
+        Fixture fixture = fixture();
+        given(paymentOrderRepository.findByOrderId("ORDER-1")).willReturn(Optional.of(fixture.order()));
+        given(paymentOrderRepository.findByOrderId("OTHER-ORDER")).willReturn(Optional.of(
+                PaymentOrder.builder().id(11L).orderId("OTHER-ORDER").build()));
+        given(subscriptionPaymentRepository.findByPaymentOrder(fixture.order()))
+                .willReturn(Optional.of(fixture.payment()));
+        given(subscriptionPaymentRepository.findFirstByPgTransactionId("payment_key"))
+                .willReturn(Optional.of(fixture.payment()));
+        given(paymentRefundRepository.sumAmountBySubscriptionPaymentAndStatuses(any(), anyCollection()))
+                .willReturn(BigDecimal.ZERO);
+        given(paymentSettlementRepository.saveAndFlush(any(PaymentSettlement.class)))
+                .willAnswer(invocation -> invocation.getArgument(0));
+
+        var result = importSettlements(csv("""
+                provider,provider_payment_key,order_id,gross_amount,net_settlement_amount,settlement_base_date
+                TOSS,another_key,ORDER-1,9900,9900,2026-05-26
+                TOSS,payment_key,OTHER-ORDER,9900,9900,2026-05-26
+                TOSS,,ORDER-1,9900,9900,2026-05-26
+                """), null).getData();
+
+        assertThat(result.statusCounts()).containsEntry("MISMATCHED", 2).containsEntry("MATCHED", 1);
+        var rows = ArgumentCaptor.forClass(PaymentSettlement.class);
+        verify(paymentSettlementRepository, times(3)).saveAndFlush(rows.capture());
+        assertThat(rows.getAllValues().get(0).getMismatchReason())
+                .contains("provider_payment_key").doesNotContain("another_key", " payment_key");
+        assertThat(rows.getAllValues().get(1).getMismatchReason())
+                .contains("order_id").doesNotContain("OTHER-ORDER");
+        assertThat(rows.getAllValues().get(2).getStatus()).isEqualTo(PaymentSettlementStatus.MATCHED);
+    }
+
+    @Test
+    void providerKeyCannotMatchAnOrderlessOrUnfinalizedPayment() {
+        Fixture fixture = fixture();
+        var orderless = fixture().payment();
+        ReflectionTestUtils.setField(orderless, "paymentOrder", null);
+        ReflectionTestUtils.setField(orderless, "pgTransactionId", "orderless");
+        ReflectionTestUtils.setField(fixture.payment(), "paymentStatus", PaymentStatus.READY);
+        given(paymentOrderRepository.findByOrderId("ALIAS")).willReturn(Optional.empty());
+        given(subscriptionPaymentRepository.findFirstByPgTransactionId("orderless"))
+                .willReturn(Optional.of(orderless));
+        given(paymentOrderRepository.findByOrderId("ORDER-1")).willReturn(Optional.of(fixture.order()));
+        given(subscriptionPaymentRepository.findByPaymentOrder(fixture.order()))
+                .willReturn(Optional.of(fixture.payment()));
+        given(paymentRefundRepository.sumAmountBySubscriptionPaymentAndStatuses(any(), anyCollection()))
+                .willReturn(BigDecimal.ZERO);
+        given(paymentSettlementRepository.saveAndFlush(any(PaymentSettlement.class)))
+                .willAnswer(invocation -> invocation.getArgument(0));
+        var result = importSettlements(csv("""
+                provider,provider_payment_key,order_id,gross_amount,net_settlement_amount,settlement_base_date
+                TOSS,orderless,ALIAS,9900,9900,2026-05-26
+                TOSS,payment_key,ORDER-1,9900,9900,2026-05-26
+                """), null).getData();
+        assertThat(result.statusCounts()).containsEntry("MISMATCHED", 2);
+    }
+
+    @Test
     @DisplayName("importSettlements marks amount mismatch")
     void importSettlementsMismatch() {
         Fixture fixture = fixture();
@@ -401,9 +459,8 @@ class AdminPaymentSettlementServiceTest {
                 any()))
                 .willReturn(List.of(fixture.payment()));
         given(subscriptionPaymentRepository.findWithGraphById(30L)).willReturn(Optional.of(fixture.payment()));
-        given(paymentSettlementRepository.existsByOrderIdAndSourceNot(
-                "ORDER-1",
-                PaymentSettlementSource.SYSTEM_RECONCILIATION))
+        given(paymentSettlementRepository.existsProviderEvidence(
+                "ORDER-1", 30L, PaymentSettlementSource.SYSTEM_RECONCILIATION, PaymentSettlementStatus.MATCHED))
                 .willReturn(true);
 
         AdminPaymentSettlementImportResponse result = service.reconcileMissingProviderSettlements(
@@ -1049,8 +1106,8 @@ class AdminPaymentSettlementServiceTest {
                 .willReturn(List.of(withoutOrder, fixture.payment(), duplicate));
         given(subscriptionPaymentRepository.findWithGraphById(30L)).willReturn(Optional.of(fixture.payment()));
         given(subscriptionPaymentRepository.findWithGraphById(32L)).willReturn(Optional.of(duplicate));
-        given(paymentSettlementRepository.existsByOrderIdAndSourceNot(
-                "ORDER-1", PaymentSettlementSource.SYSTEM_RECONCILIATION))
+        given(paymentSettlementRepository.existsProviderEvidence(
+                eq("ORDER-1"), any(), eq(PaymentSettlementSource.SYSTEM_RECONCILIATION), eq(PaymentSettlementStatus.MATCHED)))
                 .willReturn(false, true);
         given(paymentRefundRepository.sumAmountBySubscriptionPaymentAndStatuses(any(), anyCollection()))
                 .willReturn(BigDecimal.valueOf(1000));
@@ -1228,7 +1285,7 @@ class AdminPaymentSettlementServiceTest {
                 eq(PaymentStatus.DONE), any(), any(), any()))
                 .willReturn(List.of(fixture.payment()));
         given(subscriptionPaymentRepository.findWithGraphById(30L)).willReturn(Optional.of(fixture.payment()));
-        given(paymentSettlementRepository.existsByOrderIdAndSourceNot(any(), any())).willReturn(false);
+        given(paymentSettlementRepository.existsProviderEvidence(any(), any(), any(), any())).willReturn(false);
         given(paymentRefundRepository.sumAmountBySubscriptionPaymentAndStatuses(any(), anyCollection()))
                 .willReturn(BigDecimal.ZERO);
         given(paymentSettlementRepository.saveAndFlush(any(PaymentSettlement.class)))

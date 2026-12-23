@@ -56,6 +56,64 @@ describe('campaign entry points', () => {
     vi.resetAllMocks();
     window.history.replaceState(null, '', '/');
   });
+  it.each([
+    ['MARKETING', 'PRIVACY'],
+    ['TERMS', 'MARKETING'],
+  ] as const)('separates %s content and approvals from %s', async (from, to) => {
+    const old = { ...draft, kind: from };
+    vi.mocked(api.listCampaigns).mockResolvedValue([old]);
+    vi.mocked(api.previewCampaign).mockResolvedValue(old);
+    render(
+      <MemoryRouter>
+        <MailCampaignsPage />
+      </MemoryRouter>,
+    );
+    const selectKind = (value: string) =>
+      fireEvent.change(screen.getByRole('combobox', { name: '종류' }), { target: { value } });
+    selectKind(from);
+    for (const name of ['title', 'reason', 'revision', 'sendOn', 'effectiveOn']) {
+      const value = name.endsWith('On') ? '2027-01-01' : 'old-content';
+      fireEvent.change(document.querySelector(`input[name="${name}"]`)!, { target: { value } });
+    }
+    fireEvent.click(await screen.findByRole('button', { name: /합성 변경 · demo1/ }));
+    expect(await screen.findByRole('button', { name: /발송 예약/ })).toBeEnabled();
+    selectKind(to);
+    expect(screen.queryAllByDisplayValue('old-content')).toHaveLength(0);
+    expect(screen.queryAllByDisplayValue('2027-01-01')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: /발송 예약/ })).toBeNull();
+    expect(api.createCampaign).not.toHaveBeenCalled();
+    expect(api.publishCampaign).not.toHaveBeenCalled();
+  });
+  it.each(['sales-candidate', 'sales-integrated'])('keeps writes held for %s', async (mode) => {
+    vi.stubEnv('VITE_APP_MODE', mode);
+    try {
+      const ad: api.Campaign = { ...draft, id: 7, kind: 'MARKETING', title: '광고 초안' };
+      const scheduled: api.Campaign = { ...ad, id: 8, state: 'PUBLISHED', title: '이전 예약' };
+      vi.mocked(api.listCampaigns).mockResolvedValue([ad, draft, scheduled]);
+      vi.mocked(api.previewCampaign)
+        .mockResolvedValueOnce(ad)
+        .mockResolvedValueOnce(draft)
+        .mockResolvedValueOnce(scheduled);
+      render(
+        <MemoryRouter>
+          <MailCampaignsPage />
+        </MemoryRouter>,
+      );
+      expect(screen.queryByRole('button', { name: /초안 저장/ })).not.toBeInTheDocument();
+      fireEvent.click(await screen.findByRole('button', { name: /광고 초안 · demo1/ }));
+      expect(await screen.findByText(/광고 초안을 승인하거나/)).toBeVisible();
+      expect(screen.queryByRole('button', { name: /발송 예약/ })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /합성 변경 · demo1/ }));
+      expect(await screen.findByRole('button', { name: /정책 공지 게시/ })).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: /이전 예약 · demo1/ }));
+      expect(await screen.findByRole('region', { name: '개별 발송 기록' })).toBeVisible();
+      expect(screen.queryByText(/발송 시작일에 대상을 확정합니다/)).toBeNull();
+      expect(screen.getByText(/판매 시험에서는 대상 확정과 메일 발송이 중지됩니다/)).toBeVisible();
+      expect(api.publishCampaign).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it('keeps policy publishing and blocks new and previously drafted B2 ads', async ({
     onTestFinished,
   }) => {

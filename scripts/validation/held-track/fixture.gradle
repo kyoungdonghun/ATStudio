@@ -1,0 +1,26 @@
+// Isolate the opt-in ordinary application test from release builds and reports.
+gradle.rootProject { root ->
+    root.afterEvaluate {
+        if (['salesRelease', 'salesCandidate', 'b2Test'].any { root.hasProperty(it) }) {
+            throw new GradleException('Use this fixture only with the ordinary test source set')
+        }
+        root.layout.buildDirectory.set(root.layout.projectDirectory.dir('build/wi060'))
+        root.sourceSets.test.java.srcDir('scripts/validation/held-track')
+        root.tasks.named('test') {
+            filter {
+                includeTestsMatching '*.HeldTrackTest'
+                includeTestsMatching '*.TrackAudioPipelineIntegrationTest'
+                includeTestsMatching '*.TrackServiceAudioProcessingTest'
+                includeTestsMatching '*.TrackAudioReplacementTransactionIntegrationTest'
+                includeTestsMatching '*.TrackControllerTest'
+            }
+            outputs.upToDateWhen { false }
+            def pass = ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA',
+                        'LOCALAPPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'PLAYWRIGHT_MODULE', 'HELD_FFMPEG']
+            setEnvironment(System.getenv().findAll { key, value -> pass.any { it.equalsIgnoreCase(key) } })
+            environment 'ATS_TEST_FFMPEG_PATH', System.getenv('HELD_FFMPEG')
+            environment 'HELD_TRACK_BUILD_DIR', root.layout.buildDirectory.get().asFile.absolutePath
+            testLogging { showStandardStreams = true; exceptionFormat = 'full' }
+        }
+    }
+}

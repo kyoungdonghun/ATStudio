@@ -87,7 +87,7 @@ public class PaymentCommandTransactionService {
         return claimPlannedUpgrade(userID, currentSubscriptionID, targetSubscriptionID, targetBillingCycle, claimedAt);
     }
 
-    // In the sales candidate, selection, price decision and provider claim share one transaction.
+    // Selection, price decision and provider claim share one transaction. The provider runs after commit.
     @Transactional(propagation = Propagation.MANDATORY)
     public UpgradeClaim claimPlannedUpgrade(Long userID, Long currentSubscriptionID, Long targetSubscriptionID,
                                             BillingCycle targetBillingCycle, LocalDateTime claimedAt) {
@@ -96,7 +96,7 @@ public class PaymentCommandTransactionService {
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_NOT_FOUND));
         UserSubscription current = userSubscriptionRepository.findByIdForUpdate(currentSubscriptionID)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
-        com.atstudio.atstudio.entity.Subscription target = subscriptionRepository.findById(targetSubscriptionID)
+        com.atstudio.atstudio.entity.Subscription target = subscriptionRepository.findByIdForUpdate(targetSubscriptionID)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.SUBSCRIPTION_NOT_FOUND));
 
         validateUpgradeOwner(userID, current, agreement);
@@ -125,10 +125,19 @@ public class PaymentCommandTransactionService {
             }
             return UpgradeClaim.finalizeOnly(agreement.getId(), existing.getOrderId(), targetBillingCycle);
         }
+        if (evidence == null && paymentOrderRepository.findFirstByBillingAgreementAndPurposeInAndStatusInOrderByIdAsc(
+                agreement, java.util.List.of(PaymentPurpose.SUBSCRIBE, PaymentPurpose.RENEWAL),
+                java.util.List.of(PaymentOrderStatus.PROCESSING, PaymentOrderStatus.PENDING_PROVIDER_CONFIRMATION,
+                        PaymentOrderStatus.PROVIDER_SUCCEEDED)).isPresent()) {
+            throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+        }
         validateReusableBillingAgreement(current, agreement);
+        if (!target.isActive()) {
+            throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+        }
         if (evidence != null) {
             evidence.checkChange(current);
-            if (current.getUser().isDeleted() || !target.isActive()
+            if (current.getUser().isDeleted()
                     || agreement.getBillingKeyCleanupStatus()!=com.atstudio.atstudio.entity.enums.BillingKeyCleanupStatus.NONE
                     || agreement.getRenewalRetryAt()!=null
                     || evidence.hasSubmittedOrder(agreement.getId())) {
@@ -332,6 +341,11 @@ public class PaymentCommandTransactionService {
         if (order == null && agreement.getRenewalRetryAt() != null) {
             return RenewalClaim.skipped(billingAgreementID);
         }
+        if ((order == null || order.getStatus() == PaymentOrderStatus.FAILED
+                || order.getStatus() == PaymentOrderStatus.READY) && inactiveScheduledPlan(current)) {
+            agreement.suspend();
+            return RenewalClaim.skipped(billingAgreementID);
+        }
         if ((order == null || order.getStatus() == PaymentOrderStatus.FAILED)
                 && !pricing.permits(current, billingPeriodStart)) {
             agreement.suspend();
@@ -416,6 +430,10 @@ public class PaymentCommandTransactionService {
                 providerIdempotencyKey);
     }
 
+    private boolean inactiveScheduledPlan(UserSubscription current) {
+        return current.hasPending() && !current.renewalSubscription().isActive();
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = RenewalSubmissionStopped.class)
     public void authorizeRenewalProviderCall(Long agreementID, String orderID) {
         BillingAgreement agreement = lockAgreement(agreementID);
@@ -433,6 +451,11 @@ public class PaymentCommandTransactionService {
         }
         validateRenewalOrder(order, agreement, current, agreement.getNextBillingAt());
         validateRenewalCancellationFence(agreement, current);
+        if (inactiveScheduledPlan(current)) {
+            order.markCancelled("Scheduled plan inactive before provider submission.");
+            agreement.suspend();
+            throw new RenewalSubmissionStopped();
+        }
         if (evidence != null) {
             if (!locked.getId().equals(current.getId())) {
                 throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);

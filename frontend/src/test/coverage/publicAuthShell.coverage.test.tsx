@@ -1147,7 +1147,7 @@ describe('creator forms', () => {
     expect(await screen.findByText('update failed')).toBeInTheDocument();
   });
 
-  it('uploads a validated track and keeps a failed item available for retry', async () => {
+  it('keeps an uncertain upload out of blind retries', async () => {
     const { container } = renderAt(<TrackUploadPage />);
     expect(screen.getByRole('button', { name: '업로드' })).toBeDisabled();
 
@@ -1172,9 +1172,12 @@ describe('creator forms', () => {
     expect(screen.getByText(/일부 트랙의 업로드를 완료하지 못했습니다/)).toBeInTheDocument();
     expect(screen.queryByText('upload failed')).not.toBeInTheDocument();
 
-    mocks.createTrack.mockResolvedValueOnce({ ...track, audioFile: 'track.mp3' });
-    fireEvent.click(screen.getByRole('button', { name: '업로드' }));
-    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/admin/track-manage'));
+    expect(screen.getByRole('button', { name: /확인 필요 1곡 제외/ })).toBeDisabled();
+    expect(screen.getByRole('link', { name: '음원 관리에서 확인' })).toHaveAttribute(
+      'href',
+      '/admin/track-manage',
+    );
+    expect(mocks.createTrack).toHaveBeenCalledTimes(1);
   });
 
   it('loads and updates a track while exercising active, tag, and file branches', async () => {
@@ -1201,7 +1204,12 @@ describe('creator forms', () => {
     fireEvent.load(replacementPreview);
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
 
+    expect(await screen.findByRole('alert')).toHaveTextContent('활성 상태와 다른 항목');
+    expect(mocks.updateTrack).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '음원 활성 상태' }));
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
     await waitFor(() => expect(mocks.updateTrack).toHaveBeenCalledWith(21, expect.any(FormData)));
+    expect(mocks.updateTrack.mock.calls[0][1].has('isActive')).toBe(false);
     expect(mocks.navigate).toHaveBeenCalledWith('/admin/track-manage');
   });
 });

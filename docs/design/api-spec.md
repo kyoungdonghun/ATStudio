@@ -1,6 +1,6 @@
 ---
-version: 30.14
-last_updated: 2026-09-09
+version: 30.16
+last_updated: 2026-12-23
 project: ATS
 owner: SA
 category: design
@@ -16,12 +16,15 @@ dependencies:
     reason: Current persistence contract
 ---
 
-# ATStudio API Specification v30.14
+# ATStudio API Specification v30.16
 
 ## Current Contract
 
-The current V1 backend source exposes **155 method-level mappings across 26 controller
-classes**. This count is derived from the current Java source by counting
+The December 23 revisions cover the ordinary ADMIN incident update and settlement
+matching contracts in WI-20261223-ATS-055 and subscription changes and repairs in
+WI-20261223-ATS-062. The inventory retains the September 9
+V1 checkpoint, which recorded **155 method-level mappings across 26 controller
+classes**. This count was derived from the Java source by counting
 method-level `@GetMapping`, `@PostMapping`, `@PutMapping`,
 `@PatchMapping`, and `@DeleteMapping` annotations. Class-level
 `@RequestMapping` declarations are not counted.
@@ -247,10 +250,26 @@ feedback must not be documented as durable server completion.
 - `POST /api/admin/payments/settlements/reconcile`
 - `PUT /api/admin/payments/settlements/{settlementId}/ignore`
 
+#### ADMIN Incident Updates
+
+`GET /api/admin/payments/reconciliation-incidents` returns an opaque `revision`
+for each row. To edit a row, send its unchanged value as `expectedRevision`
+along with `status` and optional `note` (up to 500 characters) to
+`PUT /api/admin/payments/reconciliation-incidents/{incidentId}/status`.
+The server compares the revision under the incident write lock. A missing or
+stale value returns HTTP 409 with `PAYMENT_INCIDENT_CHANGED` and leaves the
+incident and audit history unchanged. A value over 64 characters fails request
+validation. Refresh older clients before editing. Review the latest row after
+a conflict and make a new decision. Never replay the stale update automatically.
+Successful updates return the persisted row and revision, including note-only edits.
+
 #### ADMIN Settlement Integrity Contract
 
 All seven Settlement mappings are ADMIN-only through both `/api/admin/**`
 authorization and controller method authorization.
+
+The [matching rules](payment-settlement-import-design.md#5-row-validation-and-canonicalization)
+cover conflicting payment identifiers and provider-key fallback for unknown order aliases.
 
 `POST /api/admin/payments/settlements/import` consumes `multipart/form-data`.
 It requires the `file` request part and `Idempotency-Key` header and accepts an
@@ -567,6 +586,29 @@ failure, and completion paths cannot replace a newer request state.
 - `GET /api/admin/tracks/audio-analysis/dry-run`
 - `GET /api/admin/storage-integrity`
 
+#### General subscription correction
+
+The operator reviews the exact user subscription, target plan, cycle, status,
+expiry, pending change and agreement options. A nonblank reason is mandatory.
+The same active ADMIN may request, approve and execute. Each write rechecks the
+actor. Approval and execution recheck the saved state, locked plan and provider
+outcomes. A stale subscription or agreement, ambiguous payment or missing sales
+evidence blocks the transition and keeps the existing request for review.
+After a confirmed inactive plan, member-type mismatch or elapsed target date,
+the ordinary application can return a terminal `FAILED` response at approval
+or execution. This saves a failure audit and permits a new request. Check
+`data.status` before reporting success, even on HTTP 200.
+
+Successful execution can register a member notice when billing mail is enabled.
+It does not charge, refund or delete a billing key. Repeating the completed
+execution does not repeat the correction, success audit or notice.
+
+The sales domain limits general correction to restoring a plan, billing cycle
+and expiry supported by a single current paid period, matching agreement and
+license evidence. The original start, status, scheduled changes and agreement
+stay intact. Refund-related adjustments use their own workflow. The sales
+trial route restrictions still block request, approval and execution.
+
 ### Albums, Tracks, Tags, and Playlists (35)
 
 - `GET|POST /api/albums`
@@ -743,6 +785,20 @@ the latest audience or selection request. Retired async completions cannot
 replace a newer audience, subscription, payment-method, or preview state.
 Preview read failure remains visible and retryable rather than becoming an
 empty preview.
+
+`PUT /api/user-subscriptions/me` takes `subscriptionId`, `billingCycle`,
+`quotedAmount` for the next cycle and `quotedProratedAmount` for the immediate
+charge, including zero. Include `priceVersion` for a revised selection.
+The web API requires both amounts for a changed plan or cycle outside B2.
+Keeping the current plan and cycle can clear a pending choice without a new
+quote. Cancellation and resumption use separate endpoints. On HTTP 400
+`PAYMENT_AMOUNT_MISMATCH`, refresh the page and review a new preview before
+confirming. Never replay an uncertain charge.
+
+The server verifies the displayed amounts and claims a paid upgrade within
+one transaction. The provider call follows commit. An upgrade preserves the
+existing period and cycle. A cycle change or downgrade takes effect only after
+successful renewal. An inactive scheduled plan stops new renewal submissions.
 
 #### Billing Agreement Prepare Contract
 

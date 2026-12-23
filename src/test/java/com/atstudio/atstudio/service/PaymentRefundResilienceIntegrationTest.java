@@ -450,6 +450,36 @@ class PaymentRefundResilienceIntegrationTest {
     }
 
     @Test
+    @DisplayName("execution rechecks the administrator before reserving a provider call")
+    void refundExecutionRechecksAdministrator() {
+        var fixture = persistApprovedRefund(BigDecimal.valueOf(9900), BigDecimal.valueOf(4000));
+        assertThatThrownBy(() -> service.executeRefund(fixture.refundID(), actor(fixture.userID()),
+                new AdminPaymentRefundExecuteRequest("execute")))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getErrorCode()).isEqualTo(BUSINESS_ERROR.ADMIN_ROLE_REQUIRED));
+        assertThat(reloadRefund(fixture.refundID()).getStatus()).isEqualTo(PaymentRefundStatus.APPROVED);
+        assertThat(refundProvider.callCount()).isZero();
+        assertThat(auditLogRepository.count()).isZero();
+    }
+
+    @Test
+    @DisplayName("a definitive provider rejection closes the attempt without consuming the refundable balance")
+    void rejectedRefundCannotBeExecutedAgain() {
+        var fixture = persistApprovedRefund(BigDecimal.valueOf(9900), BigDecimal.valueOf(9900));
+        refundProvider.result(PaymentRefundProviderResult.failure("REJECTED", "synthetic refusal", "{}"));
+        var request = new AdminPaymentRefundExecuteRequest("execute");
+        var result = service.executeRefund(fixture.refundID(), actor(fixture.adminID()), request).getData();
+        assertThat(result.status()).isEqualTo(PaymentRefundStatus.FAILED);
+        assertThat(reloadRefund(fixture.refundID()).getFailureCode()).isEqualTo("REJECTED");
+        assertInvalidTransition(() -> service.executeRefund(fixture.refundID(), actor(fixture.adminID()), request));
+        assertThat(service.previewRefund(fixture.subscriptionPaymentID()).getData().refundableAmount())
+                .isEqualByComparingTo("9900");
+        assertThat(refundProvider.callCount()).isOne();
+        assertThat(auditLogRepository.count()).isEqualTo(2);
+        assertThat(notices.stream(BillingMailEvent.class)).isEmpty();
+    }
+
+    @Test
     @DisplayName("provider exception commits pending refund and retry reuses the same idempotency key")
     void providerExceptionCommitsPendingAndRetryReusesIdempotencyKey() {
         RefundFixture fixture = persistApprovedRefund(BigDecimal.valueOf(9900), BigDecimal.valueOf(4000));
@@ -479,6 +509,8 @@ class PaymentRefundResilienceIntegrationTest {
 
         PaymentRefund succeeded = reloadRefund(fixture.refundID());
         assertThat(retryResponse.getData().status()).isEqualTo(PaymentRefundStatus.SUCCEEDED);
+        assertInvalidTransition(() -> service.executeRefund(fixture.refundID(), actor(fixture.adminID()),
+                new AdminPaymentRefundExecuteRequest("already completed")));
         assertThat(succeeded.getStatus()).isEqualTo(PaymentRefundStatus.SUCCEEDED);
         assertThat(succeeded.getProviderRefundTransactionId()).isEqualTo("refund_tx_wi018");
         assertThat(refundProvider.callCount()).isEqualTo(2);

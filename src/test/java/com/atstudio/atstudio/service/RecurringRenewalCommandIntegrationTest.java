@@ -361,6 +361,81 @@ class RecurringRenewalCommandIntegrationTest {
     }
 
     @Test
+    void inactiveScheduledPlanCannotStartOrSubmitRenewal() {
+        LocalDate due = LocalDate.of(2026, 8, 17);
+        Fixture owner = persistRenewalFixture("pending", due, BigDecimal.valueOf(19900));
+        Subscription lower = subscriptionRepository.saveAndFlush(Subscription.builder()
+                .name("Lower").userType(UserType.INDIVIDUAL)
+                .priceMonthly(BigDecimal.valueOf(7900)).priceYearly(BigDecimal.valueOf(79000))
+                .downloadPerDay(3).maxWhitelistChannels(1).build());
+        owner.userSubscription().schedulePendingChange(lower, BillingCycle.YEARLY);
+        userSubscriptionRepository.saveAndFlush(owner.userSubscription());
+        var claim = paymentCommands.claimRenewal(owner.agreementID(), due, due.atStartOfDay());
+        assertThat(claim.action()).isEqualTo(PaymentCommandTransactionService.RenewalAction.CALL_PROVIDER);
+        org.springframework.test.util.ReflectionTestUtils.setField(lower, "isActive", false);
+        subscriptionRepository.saveAndFlush(lower);
+        assertThatThrownBy(() -> paymentCommands.authorizeRenewalProviderCall(owner.agreementID(), claim.orderID()))
+                .isInstanceOf(BusinessException.class);
+        assertThat(renewalOrderFor(owner.agreementID()).getStatus()).isEqualTo(PaymentOrderStatus.CANCELLED);
+        Fixture other = persistRenewalFixture("blocked", due, BigDecimal.valueOf(19900));
+        other.userSubscription().schedulePendingChange(lower, BillingCycle.YEARLY);
+        userSubscriptionRepository.saveAndFlush(other.userSubscription());
+        assertThat(paymentCommands.claimRenewal(other.agreementID(), due, due.atStartOfDay()).action())
+                .isEqualTo(PaymentCommandTransactionService.RenewalAction.SKIPPED);
+        for (Fixture fixture : java.util.List.of(owner, other)) {
+            var current = userSubscriptionRepository.findById(fixture.userSubscriptionID()).orElseThrow();
+            assertThat(current.getExpiresAt()).isEqualTo(due);
+            assertThat(current.getSubscription().getId()).isEqualTo(fixture.subscription().getId());
+            assertThat(current.getPendingSubscription().getId()).isEqualTo(lower.getId());
+            assertThat(billingAgreementRepository.findById(fixture.agreementID()).orElseThrow().getStatus())
+                    .isEqualTo(BillingAgreementStatus.SUSPENDED);
+        }
+        assertThat(paymentOrderRepository.count()).isOne();
+        assertThat(subscriptionPaymentRepository.count()).isZero();
+        assertThat(recurringPaymentProvider.calls()).isEmpty();
+    }
+
+    @Test
+    void scheduledDowngradeAndCycleChangeApplyOnlyToSuccessfulRenewal() {
+        LocalDate due = LocalDate.of(2026, 8, 17);
+        Fixture first = persistRenewalFixture("switch-a", due, BigDecimal.valueOf(19900));
+        Fixture second = persistRenewalFixture("switch-b", due, BigDecimal.valueOf(19900));
+        Subscription lower = subscriptionRepository.saveAndFlush(Subscription.builder()
+                .name("Lower").userType(UserType.INDIVIDUAL)
+                .priceMonthly(BigDecimal.valueOf(7900)).priceYearly(BigDecimal.valueOf(79000))
+                .downloadPerDay(3).maxWhitelistChannels(1).build());
+        for (Fixture fixture : java.util.List.of(first, second)) {
+            fixture.userSubscription().schedulePendingChange(lower, BillingCycle.YEARLY);
+            userSubscriptionRepository.saveAndFlush(fixture.userSubscription());
+        }
+        given(billingKeyCrypto.decrypt("encrypted-key")).willReturn("billing_raw_key");
+        recurringPaymentProvider.chargeResults(
+                BillingChargeResult.success("tx_switch", "CARD", "1234", "{}"),
+                BillingChargeResult.failure("DECLINED", "Second renewal declined."));
+        var result = service.processDueRenewals(due);
+        assertThat(result.succeeded()).isOne();
+        assertThat(result.failed()).isOne();
+        entityManager.clear();
+        var paid = userSubscriptionRepository.findById(first.userSubscription().getId()).orElseThrow();
+        assertThat(paid.getSubscription().getId()).isEqualTo(lower.getId());
+        assertThat(paid.getBillingCycle()).isEqualTo(BillingCycle.YEARLY);
+        assertThat(paid.hasPending()).isFalse();
+        assertThat(paid.getExpiresAt()).isEqualTo(due.plusYears(1));
+        assertThat(renewalOrderFor(first.agreementID()).getAmount()).isEqualByComparingTo("79000");
+        assertThat(subscriptionPaymentRepository.count()).isOne();
+        var declined = userSubscriptionRepository.findById(second.userSubscription().getId()).orElseThrow();
+        assertThat(declined.getSubscription().getId()).isEqualTo(second.userSubscription().getSubscription().getId());
+        assertThat(declined.getBillingCycle()).isEqualTo(BillingCycle.MONTHLY);
+        // In the ordinary application a decline extends access only for the three-day retry grace.
+        assertThat(declined.getExpiresAt()).isEqualTo(due.plusDays(3));
+        var agreement = billingAgreementRepository.findById(second.agreementID()).orElseThrow();
+        assertThat(agreement.getNextBillingAt()).isEqualTo(due);
+        assertThat(agreement.getRenewalRetryAt()).isEqualTo(due.plusDays(1));
+        assertThat(declined.getPendingSubscription().getId()).isEqualTo(lower.getId());
+        assertThat(declined.getPendingBillingCycle()).isEqualTo(BillingCycle.YEARLY);
+    }
+
+    @Test
     @DisplayName("first agreement success stays committed when a later agreement fails")
     void firstAgreementCommitSurvivesLaterAgreementFailure() {
         LocalDate due = LocalDate.of(2026, 8, 17);

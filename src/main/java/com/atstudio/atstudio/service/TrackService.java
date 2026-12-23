@@ -45,6 +45,14 @@ import java.util.List;
 @Transactional(readOnly = true)
 @RequiredArgsConstructor
 public class TrackService {
+    // 판매 통합 시험에서만 고정된 재생 파일과 등록된 음원 버전을 확인한다.
+    public interface ActivationPolicy {
+        boolean prepareActivation(Track track);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ActivationPolicy activationPolicy;
+
     @org.springframework.beans.factory.annotation.Autowired
     private ListeningCatalogService catalog;
     @org.springframework.beans.factory.annotation.Autowired
@@ -338,11 +346,7 @@ public class TrackService {
             track.updateThumbnail(cover.key());
             deleteUnreferencedAudioAfterCommit(oldThumbnail);
         }
-        if (request.getIsActive() != null) {
-            if (request.getIsActive() && !track.isStreamReady()) throw new BusinessException(BUSINESS_ERROR.AUDIO_STREAM_NOT_READY);
-            if (!request.getIsActive() && track.isActive()) cancelPendingAudio(track);
-            track.updateIsActive(request.getIsActive());
-        }
+        applyStatus(track, request, audio != null || cover != null);
         List<Tag> tags;
         if (Boolean.TRUE.equals(request.getReplaceTags())) {
             trackTagRepository.deleteAllByTrack(track);
@@ -390,14 +394,7 @@ public class TrackService {
                     "tracks/thumbnail",
                     oldThumbnail));
         }
-        if (request.getIsActive() != null) {
-            if (request.getIsActive() && !track.isStreamReady()) {
-                throw new BusinessException(BUSINESS_ERROR.AUDIO_STREAM_NOT_READY);
-            }
-            // Explicit deactivation of a published track fences its outstanding replacement.
-            if (!request.getIsActive() && track.isActive()) cancelPendingAudio(track);
-            track.updateIsActive(request.getIsActive());
-        }
+        applyStatus(track, request, audioAnalysis != null || canonicalThumbnail != null);
 
         List<Tag> tags;
         if (Boolean.TRUE.equals(request.getReplaceTags())) {
@@ -543,6 +540,28 @@ public class TrackService {
         } catch (AudioAnalysisException exception) {
             throw new BusinessException(BUSINESS_ERROR.AUDIO_ANALYSIS_FAILED, exception);
         }
+    }
+
+    private void applyStatus(Track track, TrackUpdateRequest request, boolean includesFiles) {
+        Boolean active = request.getIsActive();
+        if (active == null) return;
+        if (active && !track.isActive() && activationPolicy != null
+                && track.getAudioProcessingState() == com.atstudio.atstudio.entity.enums.AudioProcessingState.CANCELLED
+                && (includesFiles || request.getTitle() != null || request.getBpm() != null
+                || request.getTonality() != null || request.getDescription() != null
+                || request.getTagIds() != null || request.getReplaceTags() != null)) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "Restore the prior recording separately from other edits");
+        }
+        if (active && !track.isStreamReady()) {
+            throw new BusinessException(BUSINESS_ERROR.AUDIO_STREAM_NOT_READY);
+        }
+        if (active && !track.isActive() && activationPolicy != null && !activationPolicy.prepareActivation(track)) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "Verify the sales recording and its separate playback file before activation");
+        }
+        if (!active && track.isActive()) cancelPendingAudio(track);
+        track.updateIsActive(active);
     }
 
     private void cancelPendingAudio(Track track) {

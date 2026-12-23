@@ -1,6 +1,7 @@
 package com.atstudio.atstudio.service.campaign;
 
 import com.atstudio.atstudio.config.B2TestRelease;
+import com.atstudio.atstudio.config.SalesDomain;
 import com.atstudio.atstudio.config.ConsentPolicyProperties;
 import com.atstudio.atstudio.entity.User;
 import com.atstudio.atstudio.repository.UserRepository;
@@ -70,10 +71,14 @@ class B2TrialCampaignTest {
         }
     }
 
-    @Test
-    void trialRefusesAdvertisingEvenAfterPublicationOrClaimWithoutChangingExistingRows() {
-        try (var marker = mockStatic(B2TestRelease.class)) {
-            marker.when(B2TestRelease::packaged).thenReturn(true);
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void trialRefusesAdvertisingEvenAfterPublicationOrClaimWithoutChangingExistingRows(boolean sales) {
+        try (var marker = mockStatic(B2TestRelease.class); var domain = mockStatic(SalesDomain.class)) {
+            marker.when(B2TestRelease::packaged).thenReturn(!sales);
+            domain.when(() -> SalesDomain.enabled(CampaignService.class.getClassLoader())).thenReturn(sales);
+            for (var kind : List.of(MailCampaign.Kind.TERMS, MailCampaign.Kind.ADVERSE_TERMS, MailCampaign.Kind.PRIVACY))
+                assertThat(CampaignService.blockedInTrial(kind)).isFalse();
             var campaigns = mock(MailCampaignRepository.class);
             var recipients = mock(CampaignRecipientRepository.class);
             var audience = mock(CampaignAudience.class);

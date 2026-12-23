@@ -199,10 +199,11 @@ describe('admin API contracts', () => {
     await updateAdminPaymentReconciliationIncidentStatus(5, {
       status: 'RESOLVED',
       note: 'Matched',
+      expectedRevision: 'snapshot',
     });
     expect(mockedClient.put).toHaveBeenCalledWith(
       '/admin/payments/reconciliation-incidents/5/status',
-      { status: 'RESOLVED', note: 'Matched' },
+      { status: 'RESOLVED', note: 'Matched', expectedRevision: 'snapshot' },
     );
     await fetchAdminBillingAgreements(2, 20, controller.signal);
     await fetchAdminSubscriptionPayments(2, 20, controller.signal);
