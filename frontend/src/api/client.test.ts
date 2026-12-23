@@ -711,6 +711,60 @@ describe('client session ownership (SEC-04)', () => {
   });
 
   it.each([
+    '/payments/billing-agreements/prepare',
+    '/payments/billing-agreements/consent',
+    '/payments/billing-agreements/confirm',
+    '/user-subscriptions/me',
+    '/admin/payments/fixture',
+  ])('blocks a first request to %s after another tab has signed in', async (url) => {
+    localStorage.setItem('accessToken', 'replacement');
+    localStorage.setItem('refreshToken', 'replacement-refresh');
+    const adapter = vi.fn().mockRejectedValue(new Error('unexpected dispatch'));
+    await expect(client.post(url, {}, { adapter })).rejects.toThrow('Stale authentication session');
+    expect(adapter).not.toHaveBeenCalled();
+  });
+
+  it.each([200, 403])('rejects late payment %i after a tab switch', async (status) => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      expect(config.headers.Authorization).toBe('Bearer session-access');
+      localStorage.setItem('accessToken', 'replacement');
+      localStorage.setItem('refreshToken', 'replacement-refresh');
+      if (status === 403) throw { config, response: { status } };
+      return { data: { ok: true }, status, statusText: 'OK', headers: {}, config };
+    });
+    await expect(client.get('/payments/orders/fixture/outcome', { adapter })).rejects.toThrow(
+      'Stale authentication session',
+    );
+    expect(adapter).toHaveBeenCalledOnce();
+  });
+
+  it.each(['before 401', 'during refresh', 'during failed refresh'])(
+    'never replays a confirmation or clears a replacement tab login (%s)',
+    async (change) => {
+      const refresh = deferred<ReturnType<typeof refreshResponse>>();
+      const post = vi.spyOn(axios, 'post').mockReturnValueOnce(refresh.promise);
+      const pending = protectedWrite('/payments/billing-agreements/confirm');
+      await pending.dispatched;
+      if (change !== 'before 401') {
+        await pending.reject401();
+        await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+      }
+      // A separate tab has written storage, before the storage event reaches this page.
+      localStorage.setItem('accessToken', 'replacement');
+      localStorage.setItem('refreshToken', 'replacement-refresh');
+      if (change === 'before 401') await pending.reject401();
+      if (change === 'during failed refresh') refresh.reject(new Error('refresh unavailable'));
+      else refresh.resolve(refreshResponse());
+      expect(await pending.outcome).toMatchObject([{ status: 'rejected' }]);
+      expect(post).toHaveBeenCalledTimes(change === 'before 401' ? 0 : 1);
+      expect(pending.adapter).toHaveBeenCalledOnce();
+      expect(localStorage.getItem('accessToken')).toBe('replacement');
+      expect(localStorage.getItem('refreshToken')).toBe('replacement-refresh');
+      expect(navigateMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
     ['logout', 'success'],
     ['logout', 'failure'],
     ['replacement', 'success'],

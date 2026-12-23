@@ -61,6 +61,16 @@ import java.util.Set;
 @Slf4j
 public class UserSubscriptionService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrderEvidence evidence;
+
+    private LocalDateTime now() {
+        return evidence == null ? LocalDateTime.now() : LocalDateTime.now(PilotAccess.SEOUL);
+    }
+
+    private LocalDate today() {
+        return now().toLocalDate();
+    }
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private B2TrialService trial;
 
     private static final PaymentProviderType RECURRING_PROVIDER = PaymentProviderType.TOSS;
@@ -91,7 +101,7 @@ public class UserSubscriptionService {
         User user = findUser(userDetails);
         boolean b2 = com.atstudio.atstudio.config.B2TestRelease.packaged()
                 && user.getRole() != com.atstudio.atstudio.entity.enums.UserRole.ADMIN;
-        LocalDate today = b2 ? trial.today() : LocalDate.now();
+        LocalDate today = b2 ? trial.today() : today();
         boolean pilotGrantProtected = b2 && trial.requireDownloadAndCheckPilotProtection(user.getId(), today);
         UserSubscription userSubscription = userSubscriptionRepository
                 .findActiveByUser(user, today)
@@ -138,7 +148,8 @@ public class UserSubscriptionService {
                 plan.userID(),
                 plan.currentSubscriptionID(),
                 plan.targetSubscriptionID(),
-                plan.targetBillingCycle());
+                plan.targetBillingCycle(),
+                plan.claim());
     }
 
     private SubscriptionChangePlan planSubscriptionChange(
@@ -147,12 +158,19 @@ public class UserSubscriptionService {
         User user = findUser(userDetails);
         BillingAgreement agreement = lockAgreementOrNull(user);
         UserSubscription current = userSubscriptionRepository
-                .findActiveByUserForUpdate(user, LocalDate.now())
+                .findActiveByUserForUpdate(user, today())
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
 
         Subscription newPlan = subscriptionRepository.findById(request.subscriptionId())
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.SUBSCRIPTION_NOT_FOUND));
 
+        if (evidence != null) {
+            evidence.checkChange(current);
+            if (!newPlan.isActive() || user.isDeleted() || agreement == null || agreement.getRenewalRetryAt()!=null
+                    || agreement.getBillingKeyCleanupStatus()!=com.atstudio.atstudio.entity.enums.BillingKeyCleanupStatus.NONE) {
+                throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+            }
+        }
         if (newPlan.getUserType() != user.getUserType()) {
             throw new BusinessException(BUSINESS_ERROR.SUBSCRIPTION_USER_TYPE_MISMATCH);
         }
@@ -187,17 +205,30 @@ public class UserSubscriptionService {
         if (isUpgrade) {
             BigDecimal proratedAmount = calculateProratedUpgradeAmount(current, newPlan);
             if (requiresImmediateCharge(proratedAmount)) {
-                return SubscriptionChangePlan.charged(
+                var claim = evidence == null ? null : paymentCommandTransactionService.claimPlannedUpgrade(
+                        user.getId(), current.getId(), newPlan.getId(), request.billingCycle(), now());
+                return new SubscriptionChangePlan(
                         user.getId(),
                         current.getId(),
                         newPlan.getId(),
-                        request.billingCycle());
+                        request.billingCycle(),claim,null);
             }
 
             validateNoUnresolvedMonetaryCommand(agreement);
             validateReusableBillingAgreement(agreement, current);
             reactivateIfCancelled(agreement, current);
             current.upgradeKeepingPeriod(newPlan, request.billingCycle());
+            if (evidence != null) {
+                PaymentOrder change = PaymentOrder.builder()
+                        .orderId(generateUpgradeOrderId()).user(user).purpose(PaymentPurpose.UPGRADE)
+                        .provider(RECURRING_PROVIDER).subscription(newPlan).userSubscription(current)
+                        .billingAgreement(agreement).billingCycle(current.getBillingCycle())
+                        .upgradeTargetBillingCycle(request.billingCycle())
+                        .amount(BigDecimal.ZERO).expiresAt(now().plusMinutes(PAYMENT_EXPIRY_MINUTES)).build();
+                change.markDone(null, current, null);
+                evidence.captureTerms(change, today());
+                evidence.bindPeriod(paymentOrderRepository.saveAndFlush(change), current);
+            }
             publishChange(current, agreement, "새 요금제가 적용되었습니다. 이번 변경의 추가 결제액은 0원입니다.");
 
             return SubscriptionChangePlan.local(new ChangeSubscriptionResponse(
@@ -237,18 +268,21 @@ public class UserSubscriptionService {
         if (com.atstudio.atstudio.config.B2TestRelease.packaged()) trial.requireBilling(userDetails.getId());
         User user = findUser(userDetails);
         BillingAgreement agreement = lockAgreementOrNull(user);
-        UserSubscription userSubscription = userSubscriptionRepository
-                .findActiveByUserForUpdate(user, LocalDate.now())
+        UserSubscription userSubscription = (evidence != null && agreement != null
+                && agreement.getRenewalRetryAt()!=null
+                ? userSubscriptionRepository.findByUserForUpdate(user)
+                : userSubscriptionRepository.findActiveByUserForUpdate(user, today()))
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
         validateNoUnresolvedMonetaryCommand(agreement);
         boolean firstRequest = userSubscription.getStatus() != SubscriptionStatus.CANCELLED;
+        if (evidence != null) userSubscription.clearPendingChange();
         userSubscription.cancel();
         if (agreement != null && agreement.getStatus() != BillingAgreementStatus.CANCELLED
                 && agreement.getStatus() != BillingAgreementStatus.EXPIRED) {
             agreement.cancel();
         }
         if (billingMailEnabled && firstRequest) {
-            events.publishEvent(BillingNotices.cancellation(user.getId(), userSubscription));
+            events.publishEvent(BillingNotices.cancellation(user.getId(), userSubscription, evidence != null));
         }
     }
 
@@ -259,9 +293,10 @@ public class UserSubscriptionService {
         User user = findUser(userDetails);
         BillingAgreement agreement = lockAgreementOrNull(user);
         UserSubscription userSubscription = userSubscriptionRepository
-                .findActiveByUserForUpdate(user, LocalDate.now())
+                .findActiveByUserForUpdate(user, today())
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
         validateNoUnresolvedMonetaryCommand(agreement);
+        if (evidence != null) evidence.checkChange(userSubscription);
         boolean cancelled = userSubscription.getStatus() == SubscriptionStatus.CANCELLED;
         reactivateIfCancelled(agreement, userSubscription);
         if (cancelled) {
@@ -288,8 +323,8 @@ public class UserSubscriptionService {
     }
 
     private void validateNoUnresolvedMonetaryCommand(BillingAgreement agreement) {
-        if (agreement != null && !paymentOrderRepository
-                .findUnresolvedMonetaryCommandsForUpdate(agreement, Pageable.ofSize(1)).isEmpty()) {
+        if (agreement != null && (evidence != null ? evidence.hasSubmittedOrder(agreement.getId())
+                : !paymentOrderRepository.findUnresolvedMonetaryCommandsForUpdate(agreement, Pageable.ofSize(1)).isEmpty())) {
             throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
         }
     }
@@ -319,6 +354,10 @@ public class UserSubscriptionService {
         if (agreement == null) {
             throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_NOT_FOUND);
         }
+        if (evidence != null && agreement.getBillingKeyCleanupStatus()
+                != com.atstudio.atstudio.entity.enums.BillingKeyCleanupStatus.NONE) {
+            throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_INVALID_STATE);
+        }
         if (agreement.getStatus() == BillingAgreementStatus.CANCELLED) {
             try {
                 agreement.resume(subscription.getExpiresAt());
@@ -340,7 +379,7 @@ public class UserSubscriptionService {
     }
 
     private BigDecimal calculateProratedUpgradeAmount(UserSubscription current, Subscription newPlan) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = today();
         long remainingDays = Math.max(0, ChronoUnit.DAYS.between(today, current.getExpiresAt()));
         long totalDays = ChronoUnit.DAYS.between(current.getStartedAt(), current.getExpiresAt());
         if (remainingDays == 0 || totalDays <= 0) {
@@ -376,7 +415,7 @@ public class UserSubscriptionService {
                 .billingCycle(chargedBillingCycle)
                 .amount(amount)
                 .currency("KRW")
-                .expiresAt(LocalDateTime.now().plusMinutes(PAYMENT_EXPIRY_MINUTES))
+                .expiresAt(now().plusMinutes(PAYMENT_EXPIRY_MINUTES))
                 .build());
         order.markInProgress("{\"source\":\"subscription-upgrade\"}");
         return order;
@@ -399,14 +438,15 @@ public class UserSubscriptionService {
             Long userID,
             Long currentSubscriptionID,
             Long targetSubscriptionID,
-            BillingCycle targetBillingCycle) {
+            BillingCycle targetBillingCycle,
+            PaymentCommandTransactionService.UpgradeClaim plannedClaim) {
         PaymentCommandTransactionService.UpgradeClaim claim =
-                paymentCommandTransactionService.claimUpgrade(
+                plannedClaim != null ? plannedClaim : paymentCommandTransactionService.claimUpgrade(
                         userID,
                         currentSubscriptionID,
                         targetSubscriptionID,
                         targetBillingCycle,
-                        LocalDateTime.now());
+                        now());
         if (claim.action() == PaymentCommandTransactionService.UpgradeAction.FINALIZE_ONLY) {
             return paymentCommandTransactionService.finalizeUpgrade(
                     userID,
@@ -525,7 +565,7 @@ public class UserSubscriptionService {
     }
 
     private String generateUpgradeOrderId() {
-        return "ATS-UPG-" + LocalDate.now().toString().replace("-", "") + "-"
+        return "ATS-UPG-" + today().toString().replace("-", "") + "-"
                 + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
     }
 
@@ -563,23 +603,11 @@ public class UserSubscriptionService {
             Long currentSubscriptionID,
             Long targetSubscriptionID,
             BillingCycle targetBillingCycle,
+            PaymentCommandTransactionService.UpgradeClaim claim,
             ChangeSubscriptionResponse localResponse) {
 
-        private static SubscriptionChangePlan charged(
-                Long userID,
-                Long currentSubscriptionID,
-                Long targetSubscriptionID,
-                BillingCycle targetBillingCycle) {
-            return new SubscriptionChangePlan(
-                    userID,
-                    currentSubscriptionID,
-                    targetSubscriptionID,
-                    targetBillingCycle,
-                    null);
-        }
-
         private static SubscriptionChangePlan local(ChangeSubscriptionResponse response) {
-            return new SubscriptionChangePlan(null, null, null, null, response);
+            return new SubscriptionChangePlan(null, null, null, null, null, response);
         }
     }
 }

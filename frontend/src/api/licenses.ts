@@ -17,7 +17,27 @@ export interface LicenseListItem {
   issuedAt: string;
 }
 
+export interface LicensePeriod {
+  orderId: string;
+  planName: string;
+  userType: string;
+  rightsScope: string;
+  rightsVersion: string;
+  termsVersion: string;
+  startsOn: string;
+  endsOn: string;
+  title: string;
+  isrc: string | null;
+  audioGeneration: number;
+  audioSha256: string;
+  recordedAt: string;
+  validUntil?: string;
+  revoked?: boolean;
+  supersededAtKst?: string | null;
+}
+
 export interface LicenseDetail {
+  periods?: LicensePeriod[] | null;
   id: number;
   track: LicenseTrack;
   licenseCode: string;

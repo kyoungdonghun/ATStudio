@@ -1,4 +1,5 @@
-import { audioDownloadsPaused, isListeningMode } from '@/config/appMode';
+import { useAudioDownloadsPaused } from '@/hooks/useAudioDownloadsPaused';
+import { isListeningMode, isReadOnlyCandidate } from '@/config/appMode';
 import { Link } from 'react-router-dom';
 import type { TrackListItem } from '@/types';
 import { toUploadUrl } from '@/api/client';
@@ -35,6 +36,7 @@ export default function TrackRow({
   downloadPending = false,
   onGuestAction,
 }: TrackRowProps) {
+  const downloadsPaused = useAudioDownloadsPaused();
   const rowClass = [styles.row, playing ? styles.playing : ''].filter(Boolean).join(' ');
 
   const genreTags = track.tags.filter((t) => t.type === 'GENRE');
@@ -140,7 +142,7 @@ export default function TrackRow({
       {/* Actions */}
       <td className={styles.cellActs}>
         <div className={styles.actions}>
-          {showAuthActions ? (
+          {isReadOnlyCandidate() ? null : showAuthActions ? (
             <>
               <button
                 className={`${styles.actBtn} ${liked ? styles.liked : ''}`}
@@ -159,7 +161,7 @@ export default function TrackRow({
               >
                 +
               </button>
-              {!audioDownloadsPaused() && (
+              {!downloadsPaused && (
                 <button
                   className={styles.actBtn}
                   onClick={() => onDownload?.(track)}
@@ -185,7 +187,7 @@ export default function TrackRow({
                 >
                   +
                 </button>
-                {!audioDownloadsPaused() && (
+                {!downloadsPaused && (
                   <button
                     className={styles.actBtn}
                     onClick={() => onGuestAction?.()}

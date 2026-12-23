@@ -1,4 +1,6 @@
+import { storefront, pricingStorefront, isLocalSubscription } from '@/config/storefront';
 import { useState, useEffect, useCallback, useRef } from 'react';
+import PricingRenewal from './PricingRenewal';
 import PricingConsentPanel from './PricingConsentPanel';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
@@ -21,7 +23,8 @@ import {
   type BillingAgreementResponse,
 } from '@/api/payments';
 import { getApiErrorCode } from '@/api/client';
-import { isB2TestMode, PILOT_GRANT_NOTICE } from '@/config/appMode';
+import { isB2TestMode, isSalesCandidate, PILOT_GRANT_NOTICE } from '@/config/appMode';
+import { SalesSubscriptionNotice } from './SalesMemberNotice';
 import { formatDate } from '@/utils/format';
 import type { UserType } from '@/types';
 import Button from '@/components/ui/Button';
@@ -325,6 +328,7 @@ function recoveredOperationMessage(kind: ManageOperationKind): string {
 
 export default function SubscriptionManagePage() {
   const owner = useAuthStore((s) => s.user?.id);
+  if (isSalesCandidate() && !storefront) return <SalesSubscriptionNotice />;
   return <AccountSubscription key={owner} />;
 }
 
@@ -340,6 +344,7 @@ function AccountSubscription() {
 
   /* ── State ── */
   const [sub, setSub] = useState<MySubscription | null>(null);
+  const [checkWithdrawal, setCheckWithdrawal] = useState(false);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -439,6 +444,7 @@ function AccountSubscription() {
     setError(null);
     setPlans([]);
     setSub(null);
+    setCheckWithdrawal(false);
     setBillingAgreement(null);
     setBillingAgreementReadState('idle');
     setSelectedPlan(null);
@@ -447,9 +453,17 @@ function AccountSubscription() {
 
     try {
       const userType = authenticatedUserType ?? 'INDIVIDUAL';
+      const denied = Symbol('paid access denied');
       const subscriptionPromise = fetchMySubscription(controller.signal).catch(
         (subscriptionError: unknown) => {
           if (isNoActiveSubscriptionError(subscriptionError)) return null;
+          // Expired buyers lose paid access before their last renewal retry.
+          // Only the separate offers endpoint can establish a right to withdraw.
+          if (
+            pricingStorefront &&
+            (subscriptionError as { response?: { status?: number } })?.response?.status === 403
+          )
+            return denied;
           return Promise.reject(subscriptionError);
         },
       );
@@ -458,9 +472,15 @@ function AccountSubscription() {
         subscriptionPromise,
       ]);
       if (version !== loadVersionRef.current || controller.signal.aborted) return;
+      if (subRes === denied) {
+        setCheckWithdrawal(true);
+        return;
+      }
+      if (storefront && subRes && !isLocalSubscription(subRes, useAuthStore.getState().user?.id))
+        throw Error(MANAGE_LOAD_ERROR_MESSAGE);
       setPlans(plansRes);
       setSub(subRes);
-      if (subRes && !(isB2TestMode() && subRes.pilotGrantProtected)) {
+      if (!storefront && subRes && !(isB2TestMode() && subRes.pilotGrantProtected)) {
         await loadBillingAgreement();
       }
     } catch {
@@ -607,7 +627,7 @@ function AccountSubscription() {
 
   /* ── Pre-select plan from URL params (from SubscriptionPlanPage) ── */
   useEffect(() => {
-    if (protectedGrant) return;
+    if (storefront || protectedGrant) return;
     const urlPlanId = toPositiveInteger(searchParams.get('planId'));
     const urlUserType = searchParams.get('userType');
     const urlCycle = searchParams.get('billingCycle');
@@ -972,11 +992,52 @@ function AccountSubscription() {
       <div className={styles.page}>
         <h1 className={styles.pageTitle}>{'내 구독'}</h1>
         <div className={styles.noSub}>
-          {'현재 활성 구독이 없습니다. '}
-          <Link to="/subscriptions" className={styles.noSubLink}>
-            {'구독 플랜 보기'}
+          {checkWithdrawal ? (
+            '현재 유효한 이용권을 확인할 수 없습니다.'
+          ) : (
+            <>
+              {'현재 활성 구독이 없습니다. '}
+              <Link to="/subscriptions" className={styles.noSubLink}>
+                {'구독 플랜 보기'}
+              </Link>
+            </>
+          )}
+        </div>
+        {pricingStorefront && <PricingConsentPanel member={null} />}
+      </div>
+    );
+  }
+
+  if (storefront) {
+    return (
+      <div className={styles.page}>
+        <h1 className={styles.pageTitle}>내 구독</h1>
+        <div className={styles.planCard}>
+          <div className={styles.planName}>
+            {getDisplayName(sub.subscription.name)} · {getBillingCycleLabel(sub.billingCycle)}
+          </div>
+          <p className={styles.actionDesc}>
+            {sub.status === 'CANCELLED'
+              ? `자동 갱신 해지 · 만료일 ${sub.expiresAt.replace(/-/g, '.')}까지 이용 가능`
+              : `이용 중 · 만료일 ${sub.expiresAt.replace(/-/g, '.')}`}
+          </p>
+          {pricingStorefront ? (
+            <PricingRenewal
+              key={sub.status}
+              member={sub}
+              plans={plans}
+              onVerified={setSub}
+              onFailure={setError}
+            />
+          ) : (
+            <p>로컬 모의 결제입니다. 구독 변경과 해지는 지원하지 않습니다.</p>
+          )}
+          <Link className={styles.noSubLink} to="/tracks">
+            음원 둘러보기
           </Link>
         </div>
+        {pricingStorefront && sub.status === 'ACTIVE' && <PricingConsentPanel member={sub} />}
+        <SalesSubscriptionNotice />
       </div>
     );
   }

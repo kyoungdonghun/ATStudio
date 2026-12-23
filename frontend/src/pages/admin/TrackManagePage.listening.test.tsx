@@ -10,7 +10,11 @@ const mocks = vi.hoisted(() => ({
   reconcile: vi.fn(),
   processing: vi.fn(),
 }));
-vi.mock('@/config/appMode', () => ({ isListeningMode: true }));
+vi.mock('@/config/appMode', () => ({
+  isListeningMode: true,
+  isSalesCandidate: () => false,
+  isReadOnlyCandidate: () => false,
+}));
 vi.mock('@/api/tracks', () => ({
   fetchAdminTracks: (...args: unknown[]) => mocks.list(...args),
   fetchListeningCatalog: (...args: unknown[]) => mocks.catalog(...args),

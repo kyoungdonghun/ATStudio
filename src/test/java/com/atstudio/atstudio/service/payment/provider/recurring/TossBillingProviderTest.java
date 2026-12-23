@@ -75,7 +75,7 @@ class TossBillingProviderTest {
     @DisplayName("confirmAgreement issues billing key and returns sanitized payload")
     void confirmAgreementSuccess() throws IOException {
         CapturedRequest captured = new CapturedRequest();
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/billing/authorizations/issue", exchange -> {
             captured.authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             captured.body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
@@ -115,7 +115,7 @@ class TossBillingProviderTest {
     @Test
     @DisplayName("confirmAgreement masks raw card number before returning or storing provider payload")
     void confirmAgreementMasksRawCardNumber() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/billing/authorizations/issue", exchange -> {
             String response = """
                     {
@@ -145,7 +145,7 @@ class TossBillingProviderTest {
     @Test
     @DisplayName("confirmAgreement treats a Toss server error as an unknown provider outcome")
     void confirmAgreementServerErrorIsUnknown() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/billing/authorizations/issue", exchange -> send(
                 exchange,
                 500,
@@ -163,7 +163,7 @@ class TossBillingProviderTest {
     @DisplayName("charge calls Toss billing API with idempotency key and sanitized response")
     void chargeSuccess() throws IOException {
         CapturedRequest captured = new CapturedRequest();
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/billing/billing_secret_key", exchange -> {
             captured.authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             captured.idempotencyKey.set(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
@@ -228,7 +228,7 @@ class TossBillingProviderTest {
     @Test
     @DisplayName("charge treats mismatched successful evidence as an unknown provider outcome")
     void chargeMismatch() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/billing/billing_secret_key", exchange -> {
             String response = """
                     {
@@ -258,7 +258,7 @@ class TossBillingProviderTest {
     @Test
     @DisplayName("charge treats a Toss server error as an unknown provider outcome")
     void chargeServerErrorIsUnknown() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/billing/billing_secret_key", exchange -> send(
                 exchange,
                 500,
@@ -283,7 +283,7 @@ class TossBillingProviderTest {
     @DisplayName("cancelAgreement deletes billing key")
     void cancelAgreementSuccess() throws IOException {
         CapturedRequest captured = new CapturedRequest();
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/billing/billing_secret_key", exchange -> {
             captured.authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             captured.method.set(exchange.getRequestMethod());
@@ -304,7 +304,7 @@ class TossBillingProviderTest {
     @Test
     @DisplayName("cancelAgreement treats a Toss server error as an unknown provider outcome")
     void cancelAgreementServerErrorIsUnknown() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/billing/billing_secret_key", exchange -> send(
                 exchange,
                 503,
@@ -322,7 +322,7 @@ class TossBillingProviderTest {
     @DisplayName("findPaymentByOrderId retrieves Toss payment state with sanitized payload")
     void findPaymentByOrderIdSuccess() throws IOException {
         CapturedRequest captured = new CapturedRequest();
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/payments/orders/ORDER-1", exchange -> {
             captured.authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             captured.method.set(exchange.getRequestMethod());
@@ -363,7 +363,7 @@ class TossBillingProviderTest {
     @DisplayName("cancelPayment calls Toss payment cancel API with idempotency key and sanitized response")
     void cancelPaymentSuccess() throws IOException {
         CapturedRequest captured = new CapturedRequest();
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/payments/payment_key/cancel", exchange -> {
             captured.authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             captured.idempotencyKey.set(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
@@ -420,7 +420,7 @@ class TossBillingProviderTest {
     @DisplayName("cancelPayment uses the AT.M default reason when the requested reason is blank")
     void cancelPaymentUsesDefaultReasonWhenReasonIsBlank() throws IOException {
         CapturedRequest captured = new CapturedRequest();
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/payments/payment_key/cancel", exchange -> {
             captured.body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             send(exchange, 200, """
@@ -455,7 +455,7 @@ class TossBillingProviderTest {
     @Test
     @DisplayName("cancelPayment uses the latest refund transaction key for repeated partial cancellations")
     void cancelPaymentUsesLatestTransactionKey() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/payments/payment_key/cancel", exchange -> send(exchange, 200, """
                 {
                   "paymentKey": "payment_key",
@@ -486,7 +486,7 @@ class TossBillingProviderTest {
     @Test
     @DisplayName("cancelPayment keeps server errors pending instead of finalizing a failure")
     void cancelPaymentServerErrorIsPending() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/payments/payment_key/cancel", exchange -> send(
                 exchange,
                 503,
@@ -510,7 +510,7 @@ class TossBillingProviderTest {
     @Test
     @DisplayName("cancelPayment does not infer refund identity when lastTransactionKey is missing")
     void cancelPaymentMissingTransactionKeyIsPending() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/payments/payment_key/cancel", exchange -> send(exchange, 200, """
                 {
                   "paymentKey": "payment_key",
@@ -583,7 +583,7 @@ class TossBillingProviderTest {
     @Test
     @DisplayName("Toss client errors remain final failures while a missing payment remains not found")
     void providerClientErrorsAreClassified() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/billing/authorizations/issue", exchange -> send(
                 exchange, 400, "{\"code\":\"INVALID_AUTH\",\"message\":\"bad auth\"}"));
         server.createContext("/v1/billing/billing_secret_key", exchange -> send(
@@ -638,7 +638,7 @@ class TossBillingProviderTest {
     @Test
     @DisplayName("lookup and billing authorization sanitize sparse transfer evidence")
     void sparseTransferEvidenceIsSanitized() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/billing/authorizations/issue", exchange -> send(exchange, 200, """
                 {
                   "billingKey": "billing_secret_key",
@@ -675,7 +675,7 @@ class TossBillingProviderTest {
     @Test
     @DisplayName("successful responses without durable identity remain unknown or pending")
     void successfulResponsesRequireDurableIdentity() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = createLoopbackServer();
         server.createContext("/v1/billing/authorizations/issue", exchange -> send(
                 exchange, 200, "{\"method\":\"CARD\"}"));
         server.createContext("/v1/payments/payment_key/cancel", exchange -> send(
@@ -765,8 +765,12 @@ class TossBillingProviderTest {
                 idempotencyKey);
     }
 
+    private static HttpServer createLoopbackServer() throws IOException {
+        return HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    }
+
     private String baseUrl() {
-        return "http://localhost:" + server.getAddress().getPort();
+        return "http://127.0.0.1:" + server.getAddress().getPort();
     }
 
     private String basicAuth() {

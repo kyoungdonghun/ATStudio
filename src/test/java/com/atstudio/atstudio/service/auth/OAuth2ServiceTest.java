@@ -2,6 +2,8 @@ package com.atstudio.atstudio.service.auth;
 
 import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
 import com.atstudio.atstudio.common.exception.BusinessException;
+import com.atstudio.atstudio.config.B2TestRelease;
+import com.atstudio.atstudio.config.SalesDomain;
 import com.atstudio.atstudio.entity.SocialAccount;
 import com.atstudio.atstudio.entity.User;
 import com.atstudio.atstudio.entity.enums.SocialProvider;
@@ -37,6 +39,23 @@ class OAuth2ServiceTest {
     @Mock RestClient restClient;
 
     @InjectMocks OAuth2Service oAuth2Service;
+
+    @Test
+    void rehearsalSocialLoginStopsBeforeProviderOrAccountAccess() {
+        try (var sales = mockStatic(SalesDomain.class);
+             var b2 = mockStatic(B2TestRelease.class)) {
+            for (boolean isSales : new boolean[] {true, false}) {
+                sales.when(() -> SalesDomain.enabled(OAuth2Service.class.getClassLoader())).thenReturn(isSales);
+                b2.when(B2TestRelease::packaged).thenReturn(!isSales);
+                for (SocialProvider provider : SocialProvider.values()) {
+                    assertThatThrownBy(() -> oAuth2Service.processSocialLogin(provider, "unused", null))
+                            .isInstanceOfSatisfying(BusinessException.class, failure ->
+                                    assertThat(failure.getErrorCode()).isEqualTo(BUSINESS_ERROR.SOCIAL_AUTH_FAILED));
+                }
+                verifyNoInteractions(restClient, userRepository, socialAccountRepository);
+            }
+        }
+    }
 
     // RestClient chaining mocks
     @Mock RestClient.RequestBodyUriSpec requestBodyUriSpec;

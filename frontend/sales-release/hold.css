@@ -1,0 +1,107 @@
+body {
+  margin: 0;
+  background: #111827;
+  color: #f9fafb;
+  font-family: system-ui, sans-serif;
+  text-align: center;
+  word-break: keep-all;
+}
+main {
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  padding: 2rem 1rem;
+}
+.brand {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #34d399;
+  margin-bottom: 3rem;
+}
+path {
+  stroke: #34d399;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+h1 {
+  margin: 1.5rem 0 0;
+  font-size: clamp(1.35rem, 5vw, 2rem);
+  letter-spacing: -0.04em;
+}
+p {
+  color: #cbd5e1;
+  line-height: 1.75;
+}
+#status {
+  margin-top: 1.5rem;
+  font-size: 0.875rem;
+  color: #94a3b8;
+}
+.restricted {
+  max-width: 36rem;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+.restricted fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.restricted form,
+.restricted article {
+  display: grid;
+  gap: 0.9rem;
+  background: #1f2937;
+  margin: 1rem 0;
+  padding: 1rem;
+  border-radius: 12px;
+}
+.restricted [role='status'] {
+  position: sticky;
+  top: 0;
+  background: #111827;
+  color: #34d399;
+  line-height: 2;
+}
+.restricted input:not([type='checkbox']),
+.restricted select,
+.restricted button,
+.restricted audio {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+}
+.restricted input:not([type='checkbox']),
+.restricted select,
+.restricted button {
+  border: 1px solid #64748b;
+  border-radius: 0.5rem;
+  padding: 0.7rem;
+  background: #111827;
+  color: white;
+  margin-top: 0.3rem;
+}
+.restricted button {
+  cursor: pointer;
+  background: #34d399;
+  color: #111827;
+  font-weight: 700;
+}
+.restricted :disabled {
+  opacity: 0.8;
+}
+.restricted label {
+  line-height: 1.5;
+}
+.restricted h2 {
+  font-size: 1.15rem;
+  margin: 0;
+}

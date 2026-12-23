@@ -1,4 +1,11 @@
-import { isB2TestMode, isListeningMode } from '@/config/appMode';
+import { storefront } from '@/config/storefront';
+import {
+  isB2TestMode,
+  isListeningMode,
+  isIntegratedSales,
+  isReadOnlyCandidate,
+  isSalesCandidate,
+} from '@/config/appMode';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { UNCONFIRMED_LOGOUT_WARNING, useAuthStore } from '@/store/authStore';
@@ -82,11 +89,15 @@ function SidebarContent({
       </div>
 
       <nav className={styles.sidebarNav}>
-        {MENU_ITEMS.filter(
-          (item) =>
+        {MENU_ITEMS.filter(({ path }) => {
+          if (isSalesCandidate() && path === '/admin/tracks/upload') return false;
+          if (isReadOnlyCandidate())
+            return !['/admin/payments', '/admin/notices/new'].includes(path);
+          return (
             !isListeningMode ||
-            ['/admin/track-manage', '/admin/tracks/upload', '/admin/tags'].includes(item.path),
-        ).map((item) => (
+            ['/admin/track-manage', '/admin/tracks/upload', '/admin/tags'].includes(path)
+          );
+        }).map((item) => (
           <Link
             key={item.path}
             to={item.path}
@@ -346,6 +357,16 @@ export default function AdminLayout() {
 
         {/* Main content */}
         <main className={styles.content} {...backgroundIsolationProps}>
+          {storefront && (
+            <p role="note">로컬 판매 시험 · 합성 주문 조회 전용 · 실제 결제 및 외부 발송 없음</p>
+          )}
+          {!storefront && isIntegratedSales() && (
+            <p role="note">
+              판매 통합 시험 · 조회와 일부 내부 변경만 가능합니다. 음원 등록·삭제, 회원 권한 변경,
+              결제 처리, 메일 발송과 외부 전달은 중단되어 있습니다.
+            </p>
+          )}
+          {isReadOnlyCandidate() && <p role="note">판매 준비 화면에서는 조회만 가능합니다.</p>}
           <Outlet />
         </main>
 

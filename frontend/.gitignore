@@ -1,8 +1,15 @@
 node_modules/
 dist/
+dist-sales-candidate/
+dist-sales-release/
+dist-sales-integrated/
 dist-ssr/
 /coverage/
 /tsconfig.tsbuildinfo
 *.local
 .env
 .env.*
+
+dist-sales-journey/
+dist-sales-storefront/
+dist-sales-pc-test/

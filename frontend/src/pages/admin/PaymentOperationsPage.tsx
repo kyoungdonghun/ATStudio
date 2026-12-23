@@ -1,3 +1,4 @@
+import { isIntegratedSales } from '@/config/appMode';
 /** Admin payment operations view */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -51,6 +52,9 @@ import { fetchAdminSubscriptionPlans, type SubscriptionPlan } from '@/api/subscr
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Pagination from '@/components/ui/Pagination';
 import { useToastStore } from '@/store/toastStore';
+import { annualStorefront, canReviewAnnual } from '@/config/storefront';
+import { getAuthSessionGeneration } from '@/store/authStore';
+import AnnualRefundPreview from './AnnualRefundPreview';
 import type { PageInfo } from '@/types';
 import { formatDate, formatDateTime, formatPrice } from '@/utils/format';
 import { getSafeReceiptUrl } from '@/utils/safeReceiptUrl';
@@ -744,6 +748,7 @@ export default function PaymentOperationsPage() {
   }
 
   async function confirmOperation() {
+    if (isIntegratedSales()) return;
     const current = confirmation;
     if (!current || confirmationBusy) return;
 
@@ -1524,6 +1529,12 @@ export default function PaymentOperationsPage() {
   return (
     <div className={styles.page}>
       <h1 className={styles.title}>{'결제 운영'}</h1>
+      {isIntegratedSales() && (
+        <p>
+          판매 시험에서는 정산 파일 등록·누락 대조·제외 처리, 사고 상태 변경, 환불 및 구독 이용권
+          조정 요청 생성·승인·실행이 보류됩니다.
+        </p>
+      )}
 
       <div className={styles.tabs}>
         <TabButton active={tab === 'orders'} onClick={() => changeTab('orders')}>
@@ -1638,7 +1649,10 @@ export default function PaymentOperationsPage() {
         </>
       )}
 
-      {tab === 'refunds' && (
+      {tab === 'refunds' && annualStorefront && (
+        <p>결제내역에서 연간 환급액을 검토할 수 있습니다. 환불 요청·승인·실행은 차단됩니다.</p>
+      )}
+      {tab === 'refunds' && !annualStorefront && (
         <RefundOperationPanel
           amount={refundAmount}
           busy={refundBusy}
@@ -1825,6 +1839,7 @@ function SettlementOperationPanel({
         <label className={styles.fieldWide}>
           <span>{'정산 CSV'}</span>
           <input
+            disabled={isIntegratedSales()}
             accept=".csv,text/csv"
             className={styles.fileInput}
             key={fileInputKey}
@@ -1841,6 +1856,7 @@ function SettlementOperationPanel({
             </small>
           </span>
           <textarea
+            disabled={isIntegratedSales()}
             aria-describedby="settlement-operator-note-security-hint"
             className={styles.noteInput}
             maxLength={500}
@@ -1895,7 +1911,7 @@ function SettlementOperationPanel({
       <div className={styles.actionBar}>
         <button
           className={styles.saveBtn}
-          disabled={!file || busy === 'import'}
+          disabled={isIntegratedSales() || !file || busy === 'import'}
           onClick={onImport}
           type="button"
         >
@@ -1913,7 +1929,7 @@ function SettlementOperationPanel({
         )}
         <button
           className={styles.secondaryBtn}
-          disabled={busy === 'reconcile'}
+          disabled={isIntegratedSales() || busy === 'reconcile'}
           onClick={onReconcile}
           type="button"
         >
@@ -2033,7 +2049,7 @@ function RefundOperationPanel({
         </button>
         <button
           className={styles.saveBtn}
-          disabled={!preview?.refundable || busy === 'create'}
+          disabled={isIntegratedSales() || !preview?.refundable || busy === 'create'}
           onClick={onRequest}
           type="button"
         >
@@ -2209,7 +2225,9 @@ function EntitlementCorrectionPanel({
         </button>
         <button
           className={styles.saveBtn}
-          disabled={!preview?.executable || busy === 'create' || mutationBlocked}
+          disabled={
+            isIntegratedSales() || !preview?.executable || busy === 'create' || mutationBlocked
+          }
           onClick={onRequest}
           type="button"
         >
@@ -2318,8 +2336,21 @@ function PaymentTable({
   payments: AdminSubscriptionPayment[];
   onRefundSelect: (payment: AdminSubscriptionPayment) => void;
 }) {
+  const [review, setReview] = useState<{
+    payment: AdminSubscriptionPayment;
+    session: number;
+  } | null>(null);
+  const closeReview = useCallback(() => setReview(null), []);
   return (
     <div className={styles.tableWrap}>
+      {annualStorefront && review && payments.includes(review.payment) && (
+        <AnnualRefundPreview
+          key={`${review.session}-${review.payment.id}-${review.payment.orderId}`}
+          payment={review.payment}
+          session={review.session}
+          onClose={closeReview}
+        />
+      )}
       <table className={styles.table}>
         <thead>
           <tr>
@@ -2351,14 +2382,28 @@ function PaymentTable({
               <td>{formatPrice(payment.amount)}</td>
               <td>{formatDateTime(payment.createdAt)}</td>
               <td>
-                <button
-                  className={styles.compactBtn}
-                  disabled={payment.paymentStatus !== 'DONE'}
-                  onClick={() => onRefundSelect(payment)}
-                  type="button"
-                >
-                  {'환불'}
-                </button>
+                {annualStorefront ? (
+                  canReviewAnnual(payment) ? (
+                    <button
+                      className={styles.compactBtn}
+                      onClick={() => setReview({ payment, session: getAuthSessionGeneration() })}
+                      type="button"
+                    >
+                      연간 환급액 검토
+                    </button>
+                  ) : (
+                    '조회 전용'
+                  )
+                ) : (
+                  <button
+                    className={styles.compactBtn}
+                    disabled={payment.paymentStatus !== 'DONE'}
+                    onClick={() => onRefundSelect(payment)}
+                    type="button"
+                  >
+                    {'환불'}
+                  </button>
+                )}
               </td>
             </tr>
           ))}
@@ -2550,6 +2595,7 @@ function SettlementTable({
               <td>
                 <div className={styles.operationActions}>
                   <textarea
+                    disabled={isIntegratedSales()}
                     className={styles.noteInput}
                     maxLength={500}
                     value={ignoreNotes[settlement.id] ?? ''}
@@ -2558,7 +2604,11 @@ function SettlementTable({
                   />
                   <button
                     className={styles.compactBtn}
-                    disabled={settlement.status === 'IGNORED' || busy === `ignore-${settlement.id}`}
+                    disabled={
+                      isIntegratedSales() ||
+                      settlement.status === 'IGNORED' ||
+                      busy === `ignore-${settlement.id}`
+                    }
                     onClick={() => onIgnore(settlement)}
                     type="button"
                   >
@@ -2661,50 +2711,57 @@ function RefundTable({
                 <div className={styles.subtle}>{formatDateTime(refund.executedAt)}</div>
               </td>
               <td>
-                <div className={styles.operationActions}>
-                  <textarea
-                    className={styles.noteInput}
-                    maxLength={500}
-                    value={actionNotes[refund.id] ?? ''}
-                    onChange={(e) => onNoteChange(refund.id, e.target.value)}
-                    placeholder="승인/실행 메모"
-                  />
-                  <div className={styles.buttonRow}>
-                    <button
-                      className={styles.compactBtn}
-                      disabled={
-                        refund.status !== 'REQUESTED' ||
-                        busy === `approve-${refund.id}` ||
-                        isMutationBlocked(refund.id)
-                      }
-                      onClick={() => onApprove(refund)}
-                      type="button"
-                    >
-                      {'승인'}
-                    </button>
-                    <button
-                      className={styles.compactDangerBtn}
-                      disabled={
-                        refund.status !== 'APPROVED' ||
-                        busy === `execute-${refund.id}` ||
-                        isMutationBlocked(refund.id)
-                      }
-                      title={`실행하려면 '${REFUND_EXECUTION_CONFIRM_TEXT}' 입력이 필요합니다.`}
-                      onClick={() => onExecute(refund)}
-                      type="button"
-                    >
-                      {'실행'}
-                    </button>
-                    <button
-                      className={styles.compactBtn}
-                      disabled={refund.status !== 'SUCCEEDED' || isMutationBlocked(refund.id)}
-                      onClick={() => onPrepareCorrection(refund)}
-                      type="button"
-                    >
-                      {'구독 이용권 조정'}
-                    </button>
+                {annualStorefront ? (
+                  '조회 전용'
+                ) : (
+                  <div className={styles.operationActions}>
+                    <textarea
+                      disabled={isIntegratedSales()}
+                      className={styles.noteInput}
+                      maxLength={500}
+                      value={actionNotes[refund.id] ?? ''}
+                      onChange={(e) => onNoteChange(refund.id, e.target.value)}
+                      placeholder="승인/실행 메모"
+                    />
+                    <div className={styles.buttonRow}>
+                      <button
+                        className={styles.compactBtn}
+                        disabled={
+                          isIntegratedSales() ||
+                          refund.status !== 'REQUESTED' ||
+                          busy === `approve-${refund.id}` ||
+                          isMutationBlocked(refund.id)
+                        }
+                        onClick={() => onApprove(refund)}
+                        type="button"
+                      >
+                        {'승인'}
+                      </button>
+                      <button
+                        className={styles.compactDangerBtn}
+                        disabled={
+                          isIntegratedSales() ||
+                          refund.status !== 'APPROVED' ||
+                          busy === `execute-${refund.id}` ||
+                          isMutationBlocked(refund.id)
+                        }
+                        title={`실행하려면 '${REFUND_EXECUTION_CONFIRM_TEXT}' 입력이 필요합니다.`}
+                        onClick={() => onExecute(refund)}
+                        type="button"
+                      >
+                        {'실행'}
+                      </button>
+                      <button
+                        className={styles.compactBtn}
+                        disabled={refund.status !== 'SUCCEEDED' || isMutationBlocked(refund.id)}
+                        onClick={() => onPrepareCorrection(refund)}
+                        type="button"
+                      >
+                        {'구독 이용권 조정'}
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
               </td>
             </tr>
           ))}
@@ -2817,6 +2874,7 @@ function EntitlementCorrectionTable({
               <td>
                 <div className={styles.operationActions}>
                   <textarea
+                    disabled={isIntegratedSales()}
                     className={styles.noteInput}
                     maxLength={500}
                     value={actionNotes[correction.id] ?? ''}
@@ -2827,6 +2885,7 @@ function EntitlementCorrectionTable({
                     <button
                       className={styles.compactBtn}
                       disabled={
+                        isIntegratedSales() ||
                         correction.status !== 'REQUESTED' ||
                         busy === `approve-${correction.id}` ||
                         isMutationBlocked(correction)
@@ -2839,6 +2898,7 @@ function EntitlementCorrectionTable({
                     <button
                       className={styles.compactDangerBtn}
                       disabled={
+                        isIntegratedSales() ||
                         correction.status !== 'APPROVED' ||
                         busy === `execute-${correction.id}` ||
                         isMutationBlocked(correction)
@@ -2937,6 +2997,7 @@ function IncidentTable({
                 <td>
                   <div className={styles.incidentActions}>
                     <select
+                      disabled={isIntegratedSales()}
                       className={styles.statusSelect}
                       value={edit.status}
                       onChange={(e) =>
@@ -2952,6 +3013,7 @@ function IncidentTable({
                       ))}
                     </select>
                     <textarea
+                      disabled={isIntegratedSales()}
                       className={styles.noteInput}
                       value={edit.note}
                       maxLength={500}
@@ -2961,7 +3023,7 @@ function IncidentTable({
                     <button
                       className={styles.saveBtn}
                       type="button"
-                      disabled={saving}
+                      disabled={isIntegratedSales() || saving}
                       onClick={() => onSave(incident)}
                     >
                       {saving ? '저장 중' : '저장'}

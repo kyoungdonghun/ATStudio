@@ -83,4 +83,20 @@ class LicenseControllerTest {
         mockMvc.perform(get("/api/users/1/licenses"))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    @WithMockUser(roles = "USER")
+    void userCannotOpenAdminLicenseDetail() throws Exception {
+        mockMvc.perform(get("/api/users/1/licenses/5"))
+                .andExpect(status().isForbidden());
+        org.mockito.Mockito.verifyNoInteractions(licenseService);
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void adminLicenseDetailKeepsRequestedMemberAndLicense() throws Exception {
+        mockMvc.perform(get("/api/users/1/licenses/5"))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verify(licenseService).getUserLicense(1L, 5L);
+    }
 }

@@ -177,6 +177,10 @@ public class UserService {
     @Transactional
     @com.atstudio.atstudio.service.storage.StorageReferenceMutation
     public void withdraw(Long userID, WithdrawRequest request) {
+        // Sales withdrawal requires manual review before any billing or evidence mutation.
+        if (com.atstudio.atstudio.config.SalesDomain.enabled(UserService.class.getClassLoader())) {
+            throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS);
+        }
         if (listeningCatalog != null) listeningCatalog.requireUnselectedUploader(userID);
         User authenticationSnapshot = userRepository.findById(userID)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
@@ -498,7 +502,9 @@ public class UserService {
     }
 
     private void validateRequiredConsents(RegisterRequest request) {
-        if ((B2TestRelease.packaged() && !Boolean.TRUE.equals(request.getAgeConfirmed()))
+        if ((com.atstudio.atstudio.config.SalesDomain.enabled(UserService.class.getClassLoader())
+                && !Boolean.TRUE.equals(request.getAdultConfirmed()))
+                || (B2TestRelease.packaged() && !Boolean.TRUE.equals(request.getAgeConfirmed()))
                 || !Boolean.TRUE.equals(request.getTermsAgreed())
                 || !Boolean.TRUE.equals(request.getPrivacyAgreed())) {
             throw new BusinessException(BUSINESS_ERROR.INVALID_ARGUMENT);

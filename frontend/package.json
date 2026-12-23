@@ -5,8 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "build:sales-candidate": "tsc -b && vite build --mode sales-candidate",
+    "build:sales-integrated": "tsc -b && vite build --mode sales-integrated",
+    "build:sales-release": "tsc -b && vite build --mode sales-release",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "preview:sales-candidate": "vite preview --mode sales-candidate",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",

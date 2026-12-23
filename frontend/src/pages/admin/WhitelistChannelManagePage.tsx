@@ -12,7 +12,7 @@ import {
 import Button from '@/components/ui/Button';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Pagination from '@/components/ui/Pagination';
-import { isB2TestMode } from '@/config/appMode';
+import { isB2TestMode, isSalesCandidate } from '@/config/appMode';
 import { channelStatus, TRIAL_CHANNEL_NOTICE } from '@/config/whitelistCopy';
 import type { PageInfo, WhitelistChannelStatus } from '@/types';
 import { formatDateTime } from '@/utils/format';
@@ -305,15 +305,17 @@ export default function WhitelistChannelManagePage() {
         <div>
           <h1 className={styles.title}>{'화이트리스트 운영'}</h1>
           <p className={styles.subtitle}>
-            {trial
-              ? TRIAL_CHANNEL_NOTICE
-              : '사용자가 요청한 YouTube 채널을 확인하고, 외부 등록 처리용 CSV를 내보냅니다.'}
+            {isSalesCandidate()
+              ? '채널 및 기존 CSV 이력을 조회할 수 있습니다. 상태 변경과 새 CSV 생성은 보류 중입니다.'
+              : trial
+                ? TRIAL_CHANNEL_NOTICE
+                : '사용자가 요청한 YouTube 채널을 확인하고, 외부 등록 처리용 CSV를 내보냅니다.'}
           </p>
         </div>
         <Button
           onClick={() => void handleExport()}
           loading={busy === 'export'}
-          disabled={!statusFilter && !keyword}
+          disabled={isSalesCandidate() || (!statusFilter && !keyword)}
         >
           {trial ? '내부 검토용 CSV 받기' : 'CSV 내보내기'}
         </Button>
@@ -475,7 +477,7 @@ export default function WhitelistChannelManagePage() {
                     <td className={styles.actionCell}>
                       <select
                         value={edit.status}
-                        disabled={statusTargets.length === 0}
+                        disabled={isSalesCandidate() || statusTargets.length === 0}
                         onChange={(e) =>
                           setEdits((prev) => ({
                             ...prev,
@@ -493,6 +495,7 @@ export default function WhitelistChannelManagePage() {
                         ))}
                       </select>
                       <textarea
+                        disabled={isSalesCandidate()}
                         value={edit.adminNote}
                         placeholder="운영자 메모"
                         maxLength={ADMIN_NOTE_MAX}
@@ -517,7 +520,7 @@ export default function WhitelistChannelManagePage() {
                         size="sm"
                         onClick={() => void handleStatusUpdate(channel)}
                         loading={busy === `status-${channel.id}`}
-                        disabled={edit.status === channel.status}
+                        disabled={isSalesCandidate() || edit.status === channel.status}
                       >
                         {'저장'}
                       </Button>

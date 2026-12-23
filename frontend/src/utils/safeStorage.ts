@@ -6,17 +6,32 @@
  * not just on setItem. Always use these wrappers.
  */
 
+const SALES_PREFIX = 'atstudio.sales-candidate.';
+declare const __SALES_RELEASE_ID__: string;
+
+// A locally served preview must never pick up a regular login or playback queue.
+function scopedStorage(): [Storage, string] {
+  if (import.meta.env.MODE === 'sales-pc-test') return [sessionStorage, sessionPrefix];
+  if (import.meta.env.VITE_APP_MODE === 'sales-integrated')
+    return [sessionStorage, `atstudio.sales-integrated.${__SALES_RELEASE_ID__}.`];
+  return import.meta.env.VITE_APP_MODE === 'sales-candidate'
+    ? [sessionStorage, SALES_PREFIX]
+    : [localStorage, ''];
+}
+
 export const safeStorage = {
   getItem(key: string): string | null {
     try {
-      return localStorage.getItem(key);
+      const [storage, prefix] = scopedStorage();
+      return storage.getItem(prefix + key);
     } catch {
       return null;
     }
   },
   setItem(key: string, value: string): boolean {
     try {
-      localStorage.setItem(key, value);
+      const [storage, prefix] = scopedStorage();
+      storage.setItem(prefix + key, value);
       return true;
     } catch {
       return false;
@@ -24,31 +39,38 @@ export const safeStorage = {
   },
   removeItem(key: string): void {
     try {
-      localStorage.removeItem(key);
+      const [storage, prefix] = scopedStorage();
+      storage.removeItem(prefix + key);
     } catch {
       // ignore
     }
   },
   clear(): void {
     try {
-      localStorage.clear();
+      const [storage, prefix] = scopedStorage();
+      if (!prefix) return storage.clear();
+      for (const key of Object.keys(storage)) {
+        if (key.startsWith(prefix)) storage.removeItem(key);
+      }
     } catch {
       // ignore
     }
   },
 };
 
+const sessionPrefix =
+  import.meta.env.MODE === 'sales-pc-test' ? 'atstudio.pc.' + __SALES_RELEASE_ID__ + '.' : '';
 export const safeSessionStorage = {
   getItem(key: string): string | null {
     try {
-      return sessionStorage.getItem(key);
+      return sessionStorage.getItem(sessionPrefix + key);
     } catch {
       return null;
     }
   },
   setItem(key: string, value: string): boolean {
     try {
-      sessionStorage.setItem(key, value);
+      sessionStorage.setItem(sessionPrefix + key, value);
       return true;
     } catch {
       return false;
@@ -56,7 +78,7 @@ export const safeSessionStorage = {
   },
   removeItem(key: string): boolean {
     try {
-      sessionStorage.removeItem(key);
+      sessionStorage.removeItem(sessionPrefix + key);
       return true;
     } catch {
       return false;

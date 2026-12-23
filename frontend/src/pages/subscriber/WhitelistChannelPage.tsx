@@ -17,7 +17,7 @@ import {
 import { classifyLoadError, getLoadErrorMessage } from '@/api/loadError';
 import Button from '@/components/ui/Button';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import { isB2TestMode } from '@/config/appMode';
+import { isB2TestMode, isSalesCandidate, isReadOnlyCandidate } from '@/config/appMode';
 import { channelStatus, TRIAL_CHANNEL_NOTICE } from '@/config/whitelistCopy';
 import { formatDate, formatDateTime } from '@/utils/format';
 import { getSafeYoutubeUrl } from '@/utils/safeYoutubeUrl';
@@ -219,7 +219,9 @@ export default function WhitelistChannelPage() {
         setMessage(
           trial
             ? '채널을 저장했습니다. 구독 후 내부 확인을 요청할 수 있습니다.'
-            : '채널이 저장되었습니다. 필요하면 화이트리스트 등록 요청을 진행해주세요.',
+            : isSalesCandidate()
+              ? '채널 정보가 저장되었습니다.'
+              : '채널이 저장되었습니다. 필요하면 화이트리스트 등록 요청을 진행해주세요.',
         );
       }
       resetForm();
@@ -268,6 +270,7 @@ export default function WhitelistChannelPage() {
   }
 
   async function handleRequest(channel: WhitelistChannel) {
+    if (isSalesCandidate()) return;
     if (!hasSubscription) {
       setError(
         trial
@@ -383,76 +386,82 @@ export default function WhitelistChannelPage() {
         <div>
           <h1 className={styles.pageTitle}>{'화이트리스트 채널'}</h1>
           <p className={styles.subtitle}>
-            {trial
-              ? TRIAL_CHANNEL_NOTICE
-              : 'YouTube에서 음원을 사용할 채널 정보를 저장하고, 구독 플랜 한도 안에서 등록 요청을 진행합니다.'}
+            {isSalesCandidate()
+              ? '신규 등록 요청은 보류 중입니다. CSV 생성만으로 외부 업체의 접수나 등록을 확인할 수 없습니다.'
+              : trial
+                ? TRIAL_CHANNEL_NOTICE
+                : 'YouTube에서 음원을 사용할 채널 정보를 저장하고, 구독 플랜 한도 안에서 등록 요청을 진행합니다.'}
           </p>
         </div>
         <div className={styles.limitBox}>
-          <span>{trial ? '확인 요청 한도' : '등록 슬롯'}</span>
+          <span>
+            {trial ? '확인 요청 한도' : isSalesCandidate() ? '채널 한도 예시' : '등록 슬롯'}
+          </span>
           <strong>{hasSubscription ? `${usedSlots}/${maxSlots}` : '구독 필요'}</strong>
         </div>
       </div>
 
-      <form className={styles.formPanel} onSubmit={handleSubmit}>
-        <div className={styles.formHeader}>
-          <strong>{editId ? '채널 수정' : '채널 추가'}</strong>
-          {editId && (
-            <button className={styles.textButton} type="button" onClick={resetForm}>
-              {'새 채널 입력'}
-            </button>
-          )}
-        </div>
-        <div className={styles.formGrid}>
-          <Field
-            id="whitelist-channel-name"
-            label="채널명"
-            value={form.channelName}
-            placeholder="예: AT.M Shorts"
-            maxLength={CHANNEL_NAME_MAX}
-            onChange={(value) => updateForm('channelName', value)}
-          />
-          <Field
-            id="whitelist-youtube-handle"
-            label="유튜브 아이디"
-            value={form.youtubeHandle}
-            placeholder="예: @your_channel"
-            maxLength={YOUTUBE_HANDLE_MAX}
-            onChange={(value) => updateForm('youtubeHandle', value)}
-          />
-          <Field
-            id="whitelist-channel-url"
-            label="채널 링크"
-            value={form.channelUrl}
-            placeholder="예: https://www.youtube.com/@your_channel"
-            maxLength={CHANNEL_URL_MAX}
-            onChange={(value) => updateForm('channelUrl', value)}
-          />
-          <Field
-            id="whitelist-channel-id"
-            label="채널 ID"
-            value={form.youtubeChannelId}
-            placeholder="예: UCxxxxxxxxxxxxxxxxxxxxxx"
-            maxLength={YOUTUBE_CHANNEL_ID_MAX}
-            onChange={(value) => updateForm('youtubeChannelId', value)}
-          />
-        </div>
-        {editId &&
-          requiresWhitelistReprocessingConfirmation(
-            channels.find((channel) => channel.id === editId)?.status ?? 'DRAFT',
-          ) && (
-            <p className={styles.requeueNotice}>
-              {trial
-                ? '저장하면 관리자에게 내부 확인을 다시 요청합니다.'
-                : '저장하면 채널이 등록 요청 상태로 돌아가며 관리자 재처리가 필요합니다.'}
-            </p>
-          )}
-        <div className={styles.formActions}>
-          <Button type="submit" loading={busyKey === 'save'}>
-            {editId ? '수정 저장' : '채널 저장'}
-          </Button>
-        </div>
-      </form>
+      {!isReadOnlyCandidate() && (
+        <form className={styles.formPanel} onSubmit={handleSubmit}>
+          <div className={styles.formHeader}>
+            <strong>{editId ? '채널 수정' : '채널 추가'}</strong>
+            {editId && (
+              <button className={styles.textButton} type="button" onClick={resetForm}>
+                {'새 채널 입력'}
+              </button>
+            )}
+          </div>
+          <div className={styles.formGrid}>
+            <Field
+              id="whitelist-channel-name"
+              label="채널명"
+              value={form.channelName}
+              placeholder="예: AT.M Shorts"
+              maxLength={CHANNEL_NAME_MAX}
+              onChange={(value) => updateForm('channelName', value)}
+            />
+            <Field
+              id="whitelist-youtube-handle"
+              label="유튜브 아이디"
+              value={form.youtubeHandle}
+              placeholder="예: @your_channel"
+              maxLength={YOUTUBE_HANDLE_MAX}
+              onChange={(value) => updateForm('youtubeHandle', value)}
+            />
+            <Field
+              id="whitelist-channel-url"
+              label="채널 링크"
+              value={form.channelUrl}
+              placeholder="예: https://www.youtube.com/@your_channel"
+              maxLength={CHANNEL_URL_MAX}
+              onChange={(value) => updateForm('channelUrl', value)}
+            />
+            <Field
+              id="whitelist-channel-id"
+              label="채널 ID"
+              value={form.youtubeChannelId}
+              placeholder="예: UCxxxxxxxxxxxxxxxxxxxxxx"
+              maxLength={YOUTUBE_CHANNEL_ID_MAX}
+              onChange={(value) => updateForm('youtubeChannelId', value)}
+            />
+          </div>
+          {editId &&
+            requiresWhitelistReprocessingConfirmation(
+              channels.find((channel) => channel.id === editId)?.status ?? 'DRAFT',
+            ) && (
+              <p className={styles.requeueNotice}>
+                {trial
+                  ? '저장하면 관리자에게 내부 확인을 다시 요청합니다.'
+                  : '저장하면 채널이 등록 요청 상태로 돌아가며 관리자 재처리가 필요합니다.'}
+              </p>
+            )}
+          <div className={styles.formActions}>
+            <Button type="submit" loading={busyKey === 'save'}>
+              {editId ? '수정 저장' : '채널 저장'}
+            </Button>
+          </div>
+        </form>
+      )}
 
       {message && <div className={styles.success}>{message}</div>}
       {error && <div className={styles.error}>{error}</div>}
@@ -460,7 +469,7 @@ export default function WhitelistChannelPage() {
       {channels.length === 0 ? (
         <div className={styles.empty}>
           <p>{'저장된 채널이 없습니다.'}</p>
-          <p>{'위 폼에서 YouTube 채널 정보를 추가해주세요.'}</p>
+          {!isReadOnlyCandidate() && <p>{'위 폼에서 YouTube 채널 정보를 추가해주세요.'}</p>}
         </div>
       ) : (
         <div className={styles.channelList}>
@@ -494,57 +503,59 @@ export default function WhitelistChannelPage() {
                       <span>{`요청 ${formatDateTime(channel.requestedAt)}`}</span>
                     )}
                     {channel.exportedAt && (
-                      <span>{`${trial ? '내부 검토용 CSV 생성' : '외부 전달'} ${formatDateTime(channel.exportedAt)}`}</span>
+                      <span>{`${isSalesCandidate() ? 'CSV 생성' : trial ? '내부 검토용 CSV 생성' : '외부 전달'} ${formatDateTime(channel.exportedAt)}`}</span>
                     )}
                   </div>
                 </div>
-                <div className={styles.cardActions}>
-                  {!channel.primary && isWhitelistChannelPrimaryEligible(channel.status) && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void handlePrimary(channel)}
-                      loading={busyKey === `primary-${channel.id}`}
-                    >
-                      {'대표 설정'}
-                    </Button>
-                  )}
-                  {REQUESTABLE_STATUSES.has(channel.status) && (
-                    <Button
-                      size="sm"
-                      onClick={() => void handleRequest(channel)}
-                      loading={busyKey === `request-${channel.id}`}
-                      disabled={
-                        hasSubscription &&
-                        usedSlots >= maxSlots &&
-                        !LIMIT_COUNT_STATUSES.has(channel.status)
-                      }
-                    >
-                      {channel.status === 'REVISION_REQUESTED'
-                        ? '수정 후 재요청'
-                        : channelStatus('PENDING')}
-                    </Button>
-                  )}
-                  {isWhitelistChannelEditable(channel.status) && (
-                    <Button variant="ghost" size="sm" onClick={() => startEdit(channel)}>
-                      {'수정'}
-                    </Button>
-                  )}
-                  {isWhitelistChannelDeleteActionVisible(channel.status) ? (
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      onClick={() => void handleDelete(channel)}
-                      loading={busyKey === `delete-${channel.id}`}
-                    >
-                      {channel.status === 'EXPORTED' || channel.status === 'REGISTERED'
-                        ? '해제 요청'
-                        : '삭제'}
-                    </Button>
-                  ) : (
-                    <span className={styles.removalPending}>{'해제 요청 처리 중'}</span>
-                  )}
-                </div>
+                {!isReadOnlyCandidate() && (
+                  <div className={styles.cardActions}>
+                    {!channel.primary && isWhitelistChannelPrimaryEligible(channel.status) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handlePrimary(channel)}
+                        loading={busyKey === `primary-${channel.id}`}
+                      >
+                        {'대표 설정'}
+                      </Button>
+                    )}
+                    {!isSalesCandidate() && REQUESTABLE_STATUSES.has(channel.status) && (
+                      <Button
+                        size="sm"
+                        onClick={() => void handleRequest(channel)}
+                        loading={busyKey === `request-${channel.id}`}
+                        disabled={
+                          hasSubscription &&
+                          usedSlots >= maxSlots &&
+                          !LIMIT_COUNT_STATUSES.has(channel.status)
+                        }
+                      >
+                        {channel.status === 'REVISION_REQUESTED'
+                          ? '수정 후 재요청'
+                          : channelStatus('PENDING')}
+                      </Button>
+                    )}
+                    {isWhitelistChannelEditable(channel.status) && (
+                      <Button variant="ghost" size="sm" onClick={() => startEdit(channel)}>
+                        {'수정'}
+                      </Button>
+                    )}
+                    {isWhitelistChannelDeleteActionVisible(channel.status) ? (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => void handleDelete(channel)}
+                        loading={busyKey === `delete-${channel.id}`}
+                      >
+                        {channel.status === 'EXPORTED' || channel.status === 'REGISTERED'
+                          ? '해제 요청'
+                          : '삭제'}
+                      </Button>
+                    ) : (
+                      <span className={styles.removalPending}>{'해제 요청 처리 중'}</span>
+                    )}
+                  </div>
+                )}
               </article>
             );
           })}
@@ -564,7 +575,9 @@ export default function WhitelistChannelPage() {
           deleteConfirmation?.removalFlow
             ? trial
               ? '내부 검토용 CSV를 생성했거나 내부 확인을 마친 채널입니다. 관리자에게 해제를 요청할까요?'
-              : '이미 외부 처리 중이거나 등록 완료된 채널입니다. 삭제 대신 등록 해제를 요청할까요?'
+              : isSalesCandidate()
+                ? '채널은 삭제되지 않고 내부 해제 요청으로 기록됩니다. 외부 등록 상태는 별도 확인이 필요합니다. 요청할까요?'
+                : '이미 외부 처리 중이거나 등록 완료된 채널입니다. 삭제 대신 등록 해제를 요청할까요?'
             : '이 채널을 삭제할까요?'
         }
         confirmLabel={deleteConfirmation?.removalFlow ? '해제 요청' : '삭제'}
@@ -579,7 +592,9 @@ export default function WhitelistChannelPage() {
         message={
           trial
             ? '수정한 채널 정보를 저장하고 관리자에게 내부 확인을 다시 요청할까요?'
-            : '이 채널은 외부 처리 이력이 있습니다. 저장하면 등록 요청 상태로 돌아가며 관리자 재처리가 필요합니다. 계속할까요?'
+            : isSalesCandidate()
+              ? '저장하면 기존 채널이 등록 요청 상태로 돌아가 관리자 재처리 대상이 됩니다. 외부 업체에 자동 전송되지 않습니다. 계속할까요?'
+              : '이 채널은 외부 처리 이력이 있습니다. 저장하면 등록 요청 상태로 돌아가며 관리자 재처리가 필요합니다. 계속할까요?'
         }
         confirmLabel={trial ? '저장 후 내부 확인 요청' : '저장 후 재처리 요청'}
         busy={busyKey === 'save'}

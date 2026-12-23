@@ -1,6 +1,7 @@
+import { useAudioDownloadsPaused } from '@/hooks/useAudioDownloadsPaused';
 import { isPilotMode } from '@/config/pilotMode';
 import {
-  audioDownloadsPaused,
+  isSalesCandidate,
   B2_LICENSE_NOTICE,
   B2_USAGE_NOTICE,
   isB2TestMode,
@@ -23,6 +24,7 @@ import Pagination from '@/components/ui/Pagination';
 import Modal from '@/components/ui/Modal';
 import { createOwnerKey, createReadKey, getCurrentOwnerKey } from '@/utils/ownerProjection';
 import styles from './LicenseListPage.module.css';
+import { SalesRightsNotice } from './SalesMemberNotice';
 
 const PAGE_SIZE = 20;
 
@@ -32,6 +34,7 @@ function truncateCode(code: string): string {
 }
 
 export default function LicenseListPage() {
+  const downloadsPaused = useAudioDownloadsPaused();
   const toast = useToastStore((s) => s.show);
   const userID = useAuthStore((s) => s.user?.id ?? null);
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -193,6 +196,7 @@ export default function LicenseListPage() {
         </div>
       </div>
 
+      {isSalesCandidate() && <SalesRightsNotice />}
       {/* Content */}
       {currentLoading ? (
         <div className={styles.loading}>{'라이선스를 불러오는 중...'}</div>
@@ -200,7 +204,7 @@ export default function LicenseListPage() {
         <div className={styles.error}>{currentError}</div>
       ) : currentLicenses.length === 0 ? (
         <div className={styles.empty}>
-          {audioDownloadsPaused()
+          {downloadsPaused
             ? '보유한 라이선스가 없습니다.'
             : '보유한 라이선스가 없습니다. 음원을 다운로드하면 자동으로 발급됩니다.'}
         </div>
@@ -222,7 +226,7 @@ export default function LicenseListPage() {
                   <td className={styles.cellCode}>{truncateCode(lic.licenseCode)}</td>
                   <td className={styles.cellDate}>{formatDate(lic.issuedAt)}</td>
                   <td className={styles.cellActions}>
-                    {!audioDownloadsPaused() && (
+                    {!downloadsPaused && (
                       <button
                         className={styles.dlBtn}
                         onClick={() => handleRedownload(lic)}
@@ -237,7 +241,7 @@ export default function LicenseListPage() {
                         {'↓ 다운로드'}
                       </button>
                     )}
-                    {isPilotMode ? (
+                    {isPilotMode || isSalesCandidate() ? (
                       <Link className={styles.detailLink} to={`/licenses/${lic.id}`}>
                         상세
                       </Link>
@@ -299,7 +303,7 @@ export default function LicenseListPage() {
                 {'코드 복사'}
               </button>
             </div>
-            {!audioDownloadsPaused() && (
+            {!downloadsPaused && (
               <div className={styles.modalFooter}>
                 <button
                   className={styles.dlBtn}

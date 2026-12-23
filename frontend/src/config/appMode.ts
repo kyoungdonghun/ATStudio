@@ -1,3 +1,4 @@
+import { storefront } from '@/config/storefront';
 import { isPilotMode } from '@/config/pilotMode';
 /** Build-time presentation mode. Backend policy must be enabled separately. */
 export const isListeningMode = import.meta.env.VITE_APP_MODE === 'listening' || isPilotMode;
@@ -6,9 +7,25 @@ export function isB2TestMode(): boolean {
   return import.meta.env.VITE_APP_MODE === 'b2-test';
 }
 
-// Keep the B2 UI in sync with the temporary proxy block on audio downloads.
+export function isIntegratedSales(): boolean {
+  return import.meta.env.VITE_APP_MODE === 'sales-integrated';
+}
+
+export function isReadOnlyCandidate(): boolean {
+  return import.meta.env.VITE_APP_MODE === 'sales-candidate';
+}
+
+export function isSalesCandidate(): boolean {
+  return isReadOnlyCandidate() || isIntegratedSales();
+}
+
+// Neither rehearsal can opt out. Ordinary builds can pause downloads without changing payment mode.
 export function audioDownloadsPaused(): boolean {
-  return isB2TestMode();
+  return (
+    isB2TestMode() ||
+    (isSalesCandidate() && !storefront) ||
+    import.meta.env.VITE_AUDIO_DOWNLOADS_PAUSED === 'true'
+  );
 }
 
 export const PILOT_GRANT_NOTICE =

@@ -52,6 +52,8 @@ public class BillingAgreementPrepareTransactionService {
     private final CompanyCertificationRepository companyCertificationRepository;
     private final BillingCustomerKeyGenerator billingCustomerKeyGenerator;
     private final PaymentCommandKeyFactory keyFactory;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrderEvidence evidence;
 
     public BillingAgreementPrepareTransactionService(
             UserRepository userRepository,
@@ -290,6 +292,11 @@ public class BillingAgreementPrepareTransactionService {
     }
 
     private void validateAgreementForNewAttempt(BillingAgreement agreement) {
+        if (evidence != null && (agreement.getBillingKeyCleanupStatus() !=
+                com.atstudio.atstudio.entity.enums.BillingKeyCleanupStatus.NONE
+                || evidence.hasSubmittedOrder(agreement.getId()))) {
+            throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_INVALID_STATE);
+        }
         if (agreement.getStatus() == BillingAgreementStatus.ACTIVE) {
             throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_ALREADY_ACTIVE);
         }

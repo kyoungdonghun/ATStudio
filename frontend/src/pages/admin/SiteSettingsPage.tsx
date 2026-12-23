@@ -1,6 +1,6 @@
 /** Screen K-10: Site settings (admin) */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isB2TestMode } from '@/config/appMode';
+import { isB2TestMode, isSalesCandidate } from '@/config/appMode';
 import { getSetting, updateSetting } from '@/api/settings';
 import { useToastStore } from '@/store/toastStore';
 import Button from '@/components/ui/Button';
@@ -34,6 +34,7 @@ export default function SiteSettingsPage() {
   }, [loadSetting]);
 
   async function handleSave() {
+    if (isSalesCandidate()) return;
     if (savePendingRef.current) return;
     const submittedValue = value;
     let updateCompleted = false;
@@ -83,22 +84,25 @@ export default function SiteSettingsPage() {
       <div className={styles.card}>
         <h2 className={styles.cardTitle}>{'기업 인증 가이드'}</h2>
         <p className={styles.cardDesc}>
-          {isB2TestMode()
-            ? '가오픈 신청 화면에는 모의 서류 전용 안내만 표시됩니다. 아래에 저장한 문구는 정식 운영용입니다.'
-            : '기업 인증 신청 페이지에 표시되는 안내 문구입니다. 줄바꿈으로 항목을 구분합니다.'}
+          {isSalesCandidate()
+            ? '판매 시험에서는 기업 인증 가이드를 조회만 할 수 있습니다.'
+            : isB2TestMode()
+              ? '가오픈 신청 화면에는 모의 서류 전용 안내만 표시됩니다. 아래에 저장한 문구는 정식 운영용입니다.'
+              : '기업 인증 신청 페이지에 표시되는 안내 문구입니다. 줄바꿈으로 항목을 구분합니다.'}
         </p>
         <textarea
           className={styles.textarea}
           value={value}
           disabled={saving}
+          readOnly={isSalesCandidate()}
           onChange={(e) => setValue(e.target.value)}
           placeholder={'예: 필요 서류 안내\n1. 사업자등록증 사본\n2. 법인인감증명서'}
         />
         <div className={styles.actions}>
           <Button variant="ghost" onClick={loadSetting} disabled={saving}>
-            {'초기화'}
+            {isSalesCandidate() ? '다시 불러오기' : '초기화'}
           </Button>
-          <Button onClick={handleSave} loading={saving}>
+          <Button disabled={isSalesCandidate()} onClick={handleSave} loading={saving}>
             {'저장'}
           </Button>
         </div>

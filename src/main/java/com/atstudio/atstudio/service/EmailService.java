@@ -90,6 +90,11 @@ public class EmailService {
                 emailTokenRepository.delete(verificationToken);
                 b2Predecessor.recordResendAttempt(verificationToken.getCreatedAt());
             }
+        } else if (!accepted && com.atstudio.atstudio.config.SalesDomain.enabled(EmailService.class.getClassLoader())) {
+            // Roll back registration and its token together. A delivered but unacknowledged
+            // verification link will then be unusable, and the buyer can start again.
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "인증 메일 발송을 확인하지 못했습니다.");
         }
     }
 
@@ -113,6 +118,8 @@ public class EmailService {
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.INVALID_TOKEN));
         User user = userRepository.findByIdForUpdate(userId)
                 .filter(candidate -> !candidate.isDeleted())
+                .filter(candidate -> !candidate.isVerified()
+                        || !com.atstudio.atstudio.config.SalesDomain.enabled(EmailService.class.getClassLoader()))
                 .filter(candidate -> !B2TestRelease.packaged() || trial.accountAction(candidate))
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.INVALID_TOKEN));
         EmailVerificationToken verificationToken = emailTokenRepository.findByTokenForUpdate(token, userId)
@@ -156,7 +163,8 @@ public class EmailService {
             String body = buildResetEmailBody(user.getNickname(), resetUrl);
 
             if (!sendEmail(user.getEmail(), subject, body)
-                    && B2TestRelease.packaged()) {
+                    && (B2TestRelease.packaged()
+                    || com.atstudio.atstudio.config.SalesDomain.enabled(EmailService.class.getClassLoader()))) {
                 // Keep the previous link and discard the unconfirmed one without revealing account existence.
                 TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             }

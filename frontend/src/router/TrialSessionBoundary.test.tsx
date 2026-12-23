@@ -387,18 +387,38 @@ describe('B2 trial status before mounting routes', () => {
     expect(mutations).not.toHaveBeenCalled();
   });
 
-  it('handles a download error body and drops the session on trial closure', async () => {
+  it('holds the original download before dispatch without changing consent', async () => {
+    signIn({ ...me, trialConsentRequired: false });
+    const adapter = vi.fn();
+    const status = useAuthStore.getState().trialStatus;
+    await expect(
+      client.get('/tracks/1/download', { responseType: 'blob', adapter }),
+    ).rejects.toThrow('조회만');
+    expect(adapter).not.toHaveBeenCalled();
+    expect(useAuthStore.getState().trialStatus).toBe(status);
+    expect(useAuthStore.getState().user?.id).toBe(me.id);
+  });
+
+  it('handles an authenticated Blob error and drops the session on trial closure', async () => {
     signIn({ ...me, trialConsentRequired: false });
     mount();
-    const blob = new Blob();
-    Object.defineProperty(blob, 'text', {
-      value: async () => JSON.stringify({ errorCode: 'TRIAL_CONSENT_REQUIRED' }),
+    const body = JSON.stringify({ errorCode: 'TRIAL_CONSENT_REQUIRED' });
+    const blob = new Blob([body], { type: 'application/json' });
+    if (typeof blob.text !== 'function') {
+      Object.defineProperty(blob, 'text', { value: async () => body });
+    }
+    const adapter = vi.fn<import('axios').AxiosAdapter>(async (config) => {
+      throw { config, response: { status: 403, data: blob } };
     });
-    mutations.mockReturnValueOnce({ errorCode: 'blob', status: 403, blob });
     await act(async () => {
-      await expect(client.get('/tracks/1/download')).rejects.toBeDefined();
+      await expect(
+        client.get('/licenses/me', { responseType: 'blob', adapter }),
+      ).rejects.toMatchObject({ response: { status: 403, data: blob } });
     });
     await screen.findByText('가오픈 이용 조건 확인');
+    expect(adapter).toHaveBeenCalledTimes(1);
+    expect(adapter.mock.calls[0][0].headers.get('Authorization')).toBe('Bearer local');
+    expect(useAuthStore.getState().trialStatus).toBe('required');
     mutations.mockReturnValueOnce({ errorCode: 'TRIAL_CLOSED', status: 403 });
     await act(async () => {
       await expect(client.post('/users/me/trial-consent')).rejects.toBeDefined();

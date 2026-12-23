@@ -1,3 +1,4 @@
+import { isReadOnlyCandidate } from '@/config/appMode';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -162,7 +163,8 @@ export default function PlaylistListPage() {
     capacityState === 'known' &&
     maxPlaylists !== null &&
     capacityOwnerKey === ownerKey;
-  const canCreate = playlistCurrent && capacityKnown && count < maxPlaylists;
+  const canCreate =
+    !isReadOnlyCandidate() && playlistCurrent && capacityKnown && count < maxPlaylists;
   const fillPercent = capacityKnown ? Math.min(100, Math.round((count / maxPlaylists) * 100)) : 0;
   const currentCapacityState: CapacityState =
     capacityOwnerKey === ownerKey || capacityState === 'loading' ? capacityState : 'loading';
@@ -384,7 +386,11 @@ export default function PlaylistListPage() {
               <span>{'재생목록 생성 한도를 확인하는 중입니다.'}</span>
             )}
             {currentCapacityState === 'known' && capacityKnown && (
-              <span>{`재생목록은 최대 ${maxPlaylists}개까지 만들 수 있어요`}</span>
+              <span>
+                {isReadOnlyCandidate()
+                  ? '재생목록 조회 전용'
+                  : `재생목록은 최대 ${maxPlaylists}개까지 만들 수 있어요`}
+              </span>
             )}
             {currentCapacityState === 'error' && (
               <span>{'재생목록 생성 한도를 확인하지 못했습니다.'}</span>
@@ -444,17 +450,19 @@ export default function PlaylistListPage() {
                 onClick={() => handleCardClick(pl)}
                 aria-label={`${pl.title} 재생목록 보기`}
               />
-              <div className={styles.plOverlay}>
-                <div />
-                <button
-                  type="button"
-                  className={styles.deleteBtn}
-                  onClick={() => openDeleteModal(pl)}
-                  aria-label="Delete playlist"
-                >
-                  {'\u2715'}
-                </button>
-              </div>
+              {!isReadOnlyCandidate() && (
+                <div className={styles.plOverlay}>
+                  <div />
+                  <button
+                    type="button"
+                    className={styles.deleteBtn}
+                    onClick={() => openDeleteModal(pl)}
+                    aria-label="Delete playlist"
+                  >
+                    {'\u2715'}
+                  </button>
+                </div>
+              )}
               <div className={styles.plPlayOverlay}>
                 <span className={styles.plPlayBtn} aria-hidden="true">
                   {'\u25B6'}

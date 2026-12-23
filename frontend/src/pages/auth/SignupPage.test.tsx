@@ -11,6 +11,10 @@ import {
   type PublicCapabilitiesResponse,
 } from '@/api/auth';
 
+const mode = vi.hoisted(() => ({ storefront: false, pcTest: false, pcNotice: 'PC TEST' }));
+vi.mock('@/config/storefront', () => mode);
+vi.mock('@/salesRelease/pcTest', () => mode);
+
 const authState = {
   isAuthenticated: () => false,
 };
@@ -77,6 +81,8 @@ function renderPage() {
 
 describe('SignupPage', () => {
   beforeEach(() => {
+    mode.storefront = false;
+    mode.pcTest = false;
     vi.clearAllMocks();
     authState.isAuthenticated = () => false;
     usePublicCapabilitiesMock.mockReset();
@@ -99,6 +105,86 @@ describe('SignupPage', () => {
       isVerified: false,
       createdAt: '2026-04-18T00:00:00',
     });
+  });
+
+  it.each(['storefront', 'pcTest'] as const)('requires adult confirmation for %s', async (key) => {
+    mode[key] = true;
+    usePublicCapabilitiesMock.mockReturnValue({
+      capabilities: buildCapabilities({ signupPolicies: trialSignupPolicies }),
+      loading: false,
+      error: '',
+    });
+    const { container } = renderPage();
+    const adult = screen.getByRole('checkbox', { name: /만 19세 이상/ });
+    expect(adult).not.toBeChecked();
+    const fill = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    if (mode.storefront) {
+      fill('닉네임', 'Buyer14');
+      fill('연락처', '010-0000-0014');
+      fill('직업', 'EDITOR');
+    }
+    fill('이메일', 'buyer@example.invalid');
+    fill('비밀번호', 'password123');
+    fill('비밀번호 확인', 'password123');
+    fireEvent.click(screen.getByRole('checkbox', { name: '이용약관 동의 (필수)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '개인정보 수집·이용 동의 (필수)' }));
+    const form = container.querySelector('form')!;
+    fireEvent.submit(form);
+    expect(screen.getByRole('alert')).toHaveTextContent('만 19세 이상인지 확인해 주세요.');
+    expect(register).not.toHaveBeenCalled();
+    fireEvent.click(adult);
+    fireEvent.submit(form);
+    await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+    const [body] = vi.mocked(register).mock.calls[0];
+    expect(body.adultConfirmed).toBe(true);
+    expect(body).not.toHaveProperty('ageConfirmed');
+  });
+
+  it('previews only versioned consent and discards all checks on a revision', ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-candidate');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const view = renderPage();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    const update = (version: string) => {
+      const signupPolicies = {
+        terms: { version, text: '약관 내용' },
+        privacy: { version: '2', text: '개인정보 내용' },
+        marketing: { version: '3', text: '광고 안내' },
+      };
+      usePublicCapabilitiesMock.mockReturnValue({
+        capabilities: buildCapabilities({ signupPolicies }),
+        loading: false,
+        error: '',
+      });
+      view.rerender(
+        <MemoryRouter>
+          <SignupPage />
+        </MemoryRouter>,
+      );
+    };
+    update('1');
+    expect(screen.getByRole('checkbox', { name: /만 19세 이상/ })).not.toBeChecked();
+    expect(screen.queryByText(/만 14세 이상/)).toBeNull();
+    fireEvent.click(screen.getByText(/정식 판매 조건 검토안/));
+    expect(screen.getByText(/한국 시각으로 환불 신청/)).toBeVisible();
+    expect(screen.getByText(/요금 인상/)).toHaveTextContent('별도로 동의');
+    expect(screen.getByText(/해지하면 다음 결제/)).toHaveTextContent('환불은 별도로 신청');
+    expect(screen.getByText('약관 내용')).toBeInTheDocument();
+    const boxes = screen.getAllByRole('checkbox');
+    expect(boxes).toHaveLength(4);
+    expect(boxes.filter((box) => box.hasAttribute('required'))).toHaveLength(3);
+    boxes.forEach((box) => fireEvent.click(box));
+    expect(screen.getByText('개인정보 내용')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(document.querySelector('form, a[href^="/trial/"]')).toBeNull();
+    update('1b');
+    screen.getAllByRole('checkbox').forEach((box) => expect(box).not.toBeChecked());
+    expect(register).not.toHaveBeenCalled();
   });
 
   it('explains the B2 reset and blocks signup without the policy bundle', ({ onTestFinished }) => {

@@ -119,6 +119,7 @@ describe('AdminLayout mobile drawer', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       value: originalMatchMedia,
@@ -128,6 +129,21 @@ describe('AdminLayout mobile drawer', () => {
       value: originalRequestAnimationFrame,
     });
   });
+
+  it.each(['sales-candidate', 'sales-integrated', 'b2-test', 'full'])(
+    'keeps navigation consistent with available admin actions in %s',
+    (mode) => {
+      vi.stubEnv('VITE_APP_MODE', mode);
+      renderAdmin();
+      expect(screen.getByRole('link', { name: '음원 관리' })).toBeVisible();
+      expect(Boolean(screen.queryByRole('link', { name: '음원 등록' }))).toBe(
+        mode === 'b2-test' || mode === 'full',
+      );
+      for (const name of ['결제 운영', '공지사항']) {
+        expect(Boolean(screen.queryByRole('link', { name }))).toBe(mode !== 'sales-candidate');
+      }
+    },
+  );
 
   it('keeps the desktop sidebar mounted and omits the closed mobile drawer', () => {
     const { container } = renderAdmin();

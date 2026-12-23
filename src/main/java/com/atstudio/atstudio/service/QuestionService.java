@@ -4,6 +4,7 @@ import com.atstudio.atstudio.common.dto.PageInfo;
 import com.atstudio.atstudio.common.dto.ResponseDTO;
 import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
 import com.atstudio.atstudio.common.exception.BusinessException;
+import com.atstudio.atstudio.config.SalesDomain;
 import com.atstudio.atstudio.dto.question.*;
 import com.atstudio.atstudio.entity.Answer;
 import com.atstudio.atstudio.entity.Question;
@@ -42,6 +43,16 @@ import java.util.List;
 @Transactional(readOnly = true)
 @RequiredArgsConstructor
 public class QuestionService {
+    private static final List<QuestionStatus> ACTIVE = List.of(QuestionStatus.OPEN, QuestionStatus.IN_PROGRESS);
+    private static final String WITHDRAWAL_TITLE = "회원 탈퇴 요청";
+    private static final String WITHDRAWAL_CONTENT = "회원 탈퇴를 요청합니다. 미사용 기간과 환불 가능 여부를 확인한 뒤 처리해 주세요.";
+
+    private static boolean salesWithdrawal(QuestionCategory category, String title, String content) {
+        return category == QuestionCategory.PRIVACY_DELETION
+                && WITHDRAWAL_TITLE.equals(title)
+                && WITHDRAWAL_CONTENT.equals(content)
+                && SalesDomain.enabled(QuestionService.class.getClassLoader());
+    }
 
     private final QuestionRepository questionRepository;
     private final AnswerRepository answerRepository;
@@ -57,13 +68,26 @@ public class QuestionService {
     @com.atstudio.atstudio.service.storage.StorageReferenceMutation
     public QuestionResponse createQuestion(QuestionCreateRequest request,
                                             CustomUserDetails userDetails) {
-        User user = userRepository.findById(userDetails.getId())
+        boolean withdrawal = salesWithdrawal(request.getCategory(), request.getTitle(), request.getContent());
+        // Serialize even the first submission when no ticket row exists yet.
+        User user = (withdrawal ? userRepository.findByIdForUpdate(userDetails.getId())
+                : userRepository.findById(userDetails.getId()))
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
 
         boolean rights = request.getCategory().isRightsRequest();
         if (rights && request.getAttachments() != null && request.getAttachments().stream()
                 .anyMatch(file -> file != null && !file.isEmpty())) {
             throw new BusinessException(BUSINESS_ERROR.INVALID_ARGUMENT);
+        }
+        if (withdrawal) {
+            var active = questionRepository.findByUser_IdAndCategoryAndStatusInOrderByIdDesc(
+                    user.getId(), request.getCategory(), ACTIVE);
+            for (Question existing : active) {
+                if (!existing.isPublic() && request.getTitle().equals(existing.getTitle())
+                        && request.getContent().equals(existing.getContent())) {
+                    return QuestionResponse.fromCreate(existing, List.of());
+                }
+            }
         }
         Question question = Question.builder()
                 .user(user)
@@ -88,13 +112,17 @@ public class QuestionService {
     public AnswerResponse createAnswer(Long questionId,
                                         AnswerCreateRequest request,
                                         CustomUserDetails userDetails) {
-        Question question = findQuestionById(questionId);
+        Question question = findQuestionForMutation(questionId);
 
         // Only the question owner or ADMIN can answer
         boolean isOwner = question.getUser().getId().equals(userDetails.getId());
         boolean isAdmin = userDetails.getRole() == UserRole.ADMIN;
         if (!isOwner && !isAdmin) {
             throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS);
+        }
+        if (question.getStatus() == QuestionStatus.CLOSED
+                && salesWithdrawal(question.getCategory(), question.getTitle(), question.getContent())) {
+            throw new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION);
         }
 
         User user = userRepository.findById(userDetails.getId())
@@ -184,7 +212,7 @@ public class QuestionService {
     @Transactional
     public QuestionResponse updateQuestionStatus(Long questionId,
                                                   QuestionStatusUpdateRequest request) {
-        Question question = findQuestionById(questionId);
+        Question question = findQuestionForMutation(questionId);
         question.updateStatus(request.status());
         if (request.status() == QuestionStatus.RESOLVED || request.status() == QuestionStatus.CLOSED) {
             events.publishEvent(BillingMailEvent.inquiryUpdated(question.getUser().getId(), questionId,
@@ -199,12 +227,16 @@ public class QuestionService {
     @Transactional
     @com.atstudio.atstudio.service.storage.StorageReferenceMutation
     public void deleteQuestion(Long questionId, CustomUserDetails userDetails) {
-        Question question = findQuestionById(questionId);
+        Question question = findQuestionForMutation(questionId);
 
         boolean isOwner = question.getUser().getId().equals(userDetails.getId());
         boolean isAdmin = userDetails.getRole() == UserRole.ADMIN;
 
-        // Owner can only delete OPEN questions; ADMIN can delete any
+        if (ACTIVE.contains(question.getStatus())
+                && salesWithdrawal(question.getCategory(), question.getTitle(), question.getContent())) {
+            throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS);
+        }
+        // Ordinary questions retain the existing owner and administrator rules.
         if (!isAdmin && !(isOwner && question.getStatus() == QuestionStatus.OPEN)) {
             throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS);
         }
@@ -225,6 +257,16 @@ public class QuestionService {
     private Question findQuestionById(Long questionId) {
         return questionRepository.findById(questionId)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
+    }
+
+    private Question findQuestionForMutation(Long questionId) {
+        // Lock before loading a managed entity. A stale OPEN answer must never undo closure.
+        if (SalesDomain.enabled(QuestionService.class.getClassLoader())) {
+            return questionRepository.findByIdAndCategoryAndTitleAndContent(questionId,
+                    QuestionCategory.PRIVACY_DELETION, WITHDRAWAL_TITLE, WITHDRAWAL_CONTENT)
+                    .orElseGet(() -> findQuestionById(questionId));
+        }
+        return findQuestionById(questionId);
     }
 
     private void checkReadAccess(Question question, CustomUserDetails userDetails) {

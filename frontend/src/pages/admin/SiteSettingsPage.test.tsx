@@ -35,6 +35,24 @@ describe('SiteSettingsPage canonical save', () => {
     mocks.showToast.mockReset();
   });
 
+  describe.each(['sales-candidate', 'sales-integrated'])('%s', (mode) => {
+    beforeEach(() => {
+      vi.stubEnv('VITE_APP_MODE', mode);
+      return () => vi.unstubAllEnvs();
+    });
+
+    it('keeps guide reload available without offering writable settings', async () => {
+      mocks.getSetting.mockResolvedValue('Original guide');
+      render(<SiteSettingsPage />);
+      expect(await screen.findByDisplayValue('Original guide')).toHaveAttribute('readonly');
+      const save = screen.getByRole('button', { name: '저장' });
+      expect(save).toBeDisabled();
+      fireEvent.click(save);
+      expect(mocks.updateSetting).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }));
+      await waitFor(() => expect(mocks.getSetting).toHaveBeenCalledTimes(2));
+    });
+  });
   it('freezes the submitted draft and shows the canonical public-read value before success', async () => {
     const saveRequest = deferred<void>();
     mocks.getSetting

@@ -1,4 +1,7 @@
-import { isB2TestMode } from '@/config/appMode';
+import { storefront, release } from '@/config/storefront';
+import { pcContext, pcMember, pcTest } from '@/salesRelease/pcTest';
+import { isB2TestMode, isIntegratedSales } from '@/config/appMode';
+import { matchesIntegrated } from '@/salesRelease/hold';
 import client from '@/api/client';
 import type { ApiResponse, UserJob, UserRole, UserType } from '@/types';
 import { normalizeNickname } from '@/utils/validation';
@@ -23,6 +26,7 @@ export interface RegisterRequest {
   privacyVersion?: string;
   marketingVersion?: string;
   ageConfirmed?: boolean;
+  adultConfirmed?: boolean;
   termsAgreed: boolean;
   privacyAgreed: boolean;
   marketingAgreed: boolean;
@@ -114,7 +118,7 @@ function postWithMail<T = void>(
   body: object,
 ) {
   // 가오픈은 SMTP 응답을 기다린다. 자동 재호출로 발급된 링크가 교체되지 않도록 한다.
-  if (isB2TestMode()) {
+  if (isB2TestMode() && !pcTest) {
     return client.post<T>(path, body, { timeout: 75_000, skipAuthReplay: true });
   }
   return client.post<T>(path, body);
@@ -133,6 +137,7 @@ export async function fetchMe(accessToken?: string): Promise<MeResponse> {
     headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
     ...(accessToken && { skipAuthReplay: true }),
   });
+  if (pcTest && !pcMember(data.data)) throw Error('시험 참여 계정을 확인할 수 없습니다.');
   return data.data;
 }
 
@@ -228,10 +233,36 @@ export async function verifyEmail(token: string): Promise<void> {
   await client.get('/auth/verify-email', { params: { token } });
 }
 
+declare const __SALES_RELEASE_ID__: string;
+
 /** GET /api/utils/public-capabilities -- public auth/runtime capability hints */
 export async function fetchPublicCapabilities(): Promise<PublicCapabilitiesResponse> {
+  if (pcTest) return pcContext().capabilities;
   const { data } = await client.get<ApiResponse<PublicCapabilitiesResponse>>(
     '/utils/public-capabilities',
   );
+  if (isIntegratedSales()) {
+    const policies = storefront
+      ? (await import('../salesRelease/journey')).checkPolicy(
+          data,
+          release === 'ats-local-15r-20261220' ? undefined : release,
+        )
+      : undefined;
+    if (!storefront && !matchesIntegrated(data, __SALES_RELEASE_ID__)) {
+      throw new Error('판매 시험 환경이 변경되었습니다. 페이지를 다시 열어 주세요.');
+    }
+    const disabled = { enabled: false, clientId: null, redirectUri: null };
+    return {
+      passwordLoginEnabled: data.data.passwordLoginEnabled === true,
+      testUsersEnabled: false,
+      signupPolicies: policies,
+      emailVerification: {
+        enabled: storefront,
+        deliveryMode: storefront ? 'LOCAL_SMTP' : 'UNCONFIGURED',
+      },
+      passwordReset: { enabled: false, deliveryMode: 'UNCONFIGURED' },
+      socialLogin: { google: disabled, kakao: disabled, naver: disabled },
+    };
+  }
   return data.data;
 }

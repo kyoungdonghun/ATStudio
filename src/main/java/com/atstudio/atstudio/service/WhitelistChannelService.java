@@ -29,7 +29,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class WhitelistChannelService {
 
-    private static final Set<WhitelistChannelStatus> PLAN_LIMIT_STATUSES = Set.of(
+    static final Set<WhitelistChannelStatus> PLAN_LIMIT_STATUSES = Set.of(
             WhitelistChannelStatus.PENDING,
             WhitelistChannelStatus.EXPORTED,
             WhitelistChannelStatus.REGISTERED,
@@ -43,6 +43,8 @@ public class WhitelistChannelService {
     private final WhitelistChannelProperties whitelistChannelProperties;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.jdbc.core.JdbcTemplate trialDb;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LicenseEvidence evidence;
 
     // ── 12.1 POST /api/whitelist-channels ────────────────────────────────────
 
@@ -101,7 +103,8 @@ public class WhitelistChannelService {
             throw new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION);
         }
 
-        if (requiresReprocessingOnUpdate(currentStatus)) {
+        if (requiresReprocessingOnUpdate(currentStatus)
+                || (evidence != null && currentStatus == WhitelistChannelStatus.PENDING)) {
             ensureCanEnterPending(channel, currentStatus);
         }
 
@@ -139,15 +142,18 @@ public class WhitelistChannelService {
 
     private void ensureCanEnterPending(WhitelistChannel channel, WhitelistChannelStatus currentStatus) {
         User user = channel.getUser();
-        UserSubscription subscription = userSubscriptionRepository
-                .findActiveByUser(user, LocalDate.now())
+        LocalDate today = evidence == null ? LocalDate.now() : LocalDate.now(PilotAccess.SEOUL);
+        UserSubscription subscription = (evidence == null
+                ? userSubscriptionRepository.findActiveByUser(user, today)
+                : userSubscriptionRepository.findActiveByUserForUpdate(user, today))
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
 
         long currentCount = whitelistChannelRepository.countByUserAndStatusIn(user, PLAN_LIMIT_STATUSES);
         if (WhitelistChannel.countsAgainstPlanLimit(currentStatus)) {
             currentCount = Math.max(0L, currentCount - 1L);
         }
-        int maxChannels = subscription.getSubscription().getMaxWhitelistChannels();
+        int maxChannels = evidence == null ? subscription.getSubscription().getMaxWhitelistChannels()
+                : evidence.grant(user, subscription, today).maxWhitelistChannels();
         if (currentCount >= maxChannels) {
             throw new BusinessException(BUSINESS_ERROR.WHITELIST_CHANNEL_LIMIT_EXCEEDED);
         }

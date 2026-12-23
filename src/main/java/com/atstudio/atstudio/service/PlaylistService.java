@@ -41,6 +41,8 @@ public class PlaylistService {
     private final StorageMutationCoordinator storageMutationCoordinator;
     private final CanonicalImageService canonicalImageService;
     private final PilotAccess pilot;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LicenseEvidence evidence;
 
     // ── 3.1 POST /api/playlists ──────────────────────────────────────────────
 
@@ -52,7 +54,7 @@ public class PlaylistService {
         PilotAccess.Library library = writeLibrary(userDetails, true);
         User user = library.grant().getUser();
         rejectPilotThumbnail(library, thumbnailFile);
-        int maxPlaylists = library.grant().getSubscription().getMaxPlaylists();
+        int maxPlaylists = library.maxPlaylists();
         if (playlistRepository.countByUserAndIsActiveTrue(user) >= maxPlaylists) {
             throw new BusinessException(BUSINESS_ERROR.PLAYLIST_LIMIT_EXCEEDED);
         }
@@ -302,12 +304,12 @@ public class PlaylistService {
 
     private PilotAccess.Library readLibrary(CustomUserDetails userDetails) {
         if (pilot.enabled()) return pilot.libraryForRead(userDetails.getId());
-        return ordinaryLibrary(getUser(userDetails, false));
+        return ordinaryLibrary(getUser(userDetails, false), false);
     }
 
     private PilotAccess.Library writeLibrary(CustomUserDetails userDetails, boolean creating) {
-        User user = getUser(userDetails, creating || pilot.enabled());
-        return pilot.enabled() ? pilot.libraryForWrite(user) : ordinaryLibrary(user);
+        User user = getUser(userDetails, creating || pilot.enabled() || evidence != null);
+        return pilot.enabled() ? pilot.libraryForWrite(user) : ordinaryLibrary(user, true);
     }
 
     private User getUser(CustomUserDetails userDetails, boolean lock) {
@@ -315,9 +317,17 @@ public class PlaylistService {
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
     }
 
-    private PilotAccess.Library ordinaryLibrary(User user) {
-        return PilotAccess.Library.ordinary(userSubscriptionRepository.findActiveByUser(user, LocalDate.now())
-                .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION)));
+    private PilotAccess.Library ordinaryLibrary(User user, boolean write) {
+        LocalDate today = evidence == null ? LocalDate.now() : LocalDate.now(PilotAccess.SEOUL);
+        var subscription = (evidence != null && write
+                ? userSubscriptionRepository.findActiveByUserForUpdate(user, today)
+                : userSubscriptionRepository.findActiveByUser(user, today))
+                .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
+        if (evidence == null) return PilotAccess.Library.ordinary(subscription);
+        var paid = write ? evidence.grant(user, subscription, today)
+                : evidence.inspect(user, subscription, today)
+                        .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
+        return new PilotAccess.Library(subscription, java.util.Optional.empty(), paid.maxPlaylists());
     }
 
     private Map<Long, Long> countsFor(List<Long> playlistIds, PilotAccess.Library library) {

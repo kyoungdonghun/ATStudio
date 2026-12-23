@@ -8,6 +8,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Supplier;
@@ -16,6 +17,22 @@ import java.util.function.Supplier;
 @Component
 @Lazy(false)
 public final class B2TrialWorkGate {
+    // Reviewed B2 archive inventory. An added sales table or a same-count substitution
+    // must be reconciled offline before a close or replay can change the ledger.
+    private static final Set<String> ARCHIVE_TABLES = Set.of("""
+            users subscriptions tags social_accounts user_consents user_subscriptions
+            company_certifications company_certification_documents company_certification_audit_logs
+            tracks playlists whitelist_channels whitelist_export_batches whitelist_export_items
+            questions notices track_tags playlist_tracks track_downloads likes licenses
+            billing_agreements payment_orders subscription_payments payment_settlement_import_attempts
+            payment_settlements payment_refunds payment_entitlement_corrections payment_reconciliation_incidents
+            payment_receipts payment_operation_audit_logs answers question_attachments notice_attachments
+            albums album_tracks album_likes email_verification_tokens password_reset_tokens site_settings
+            admin_operation_audit_logs admin_subscription_corrections storage_mutations billing_mail_notices
+            subscription_price_changes subscription_price_decisions mail_campaigns campaign_recipients
+            marketing_choices b2_trial_control b2_trial_members b2_trial_file_cleanup
+            """.strip().split("\\s+"));
+
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock(true);
     private final JdbcTemplate jdbc;
     private final boolean enabled;
@@ -51,6 +68,7 @@ public final class B2TrialWorkGate {
 
     void verifyStartup() {
         blocked = true;
+        requireTrialData(false);
         var snapshot = exclusions.read();
         if (snapshot.closed() || !snapshot.head().equals(jdbc.queryForObject(
                 "SELECT erasure_head FROM b2_trial_control WHERE id=1 AND closed_at IS NULL", String.class))) {
@@ -74,6 +92,24 @@ public final class B2TrialWorkGate {
             throw B2TrialExclusions.unavailable();
         }
         blocked = false;
+    }
+
+    void requireTrialData(boolean offline) {
+        var tables = jdbc.queryForList("""
+                SELECT LOWER(table_name) FROM information_schema.tables
+                WHERE table_schema=SCHEMA() AND (table_type='BASE TABLE' OR LOWER(LEFT(table_name,6))='sales_')
+                """, String.class);
+        // Nonpositive IDs would be invisible to the paginated startup, close and replay scans.
+        if (tables.stream().anyMatch(name -> name.startsWith("sales_"))
+                || !tables.contains("b2_trial_members")
+                || (offline && (tables.size() != ARCHIVE_TABLES.size() || !tables.containsAll(ARCHIVE_TABLES)))
+                || !Boolean.FALSE.equals(jdbc.queryForObject("""
+                        SELECT EXISTS(SELECT 1 FROM b2_trial_members m LEFT JOIN users u ON u.id=m.user_id
+                        WHERE m.user_id<=0 OR u.id IS NULL OR u.role<>'USER' OR m.source NOT IN ('PILOT','SIGNUP'))
+                        """, Boolean.class))) {
+            blocked = true;
+            throw B2TrialExclusions.unavailable();
+        }
     }
 
     public void requireFresh(UUID key) {

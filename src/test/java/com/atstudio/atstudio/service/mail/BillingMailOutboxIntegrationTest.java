@@ -173,12 +173,35 @@ class BillingMailOutboxIntegrationTest {
         assertThat(notices.findAll()).extracting(BillingMailNotice::getStatus).containsExactly(Status.SUPPRESSED);
         var restored = new BillingMailEvent(reminder.userId(), reminder.kind(), reminder.eventKey(), "현재 이용권 명칭");
         when(reminders.matchesCurrent(restored)).thenReturn(true);
+        when(reminders.reminderAtDispatch(restored)).thenReturn(java.util.Optional.of(restored));
         record(restored);
         dispatcher.dispatch();
         record(restored);
         dispatcher.dispatch();
         assertThat(notices.findAll()).extracting(BillingMailNotice::getStatus).containsExactly(Status.ACCEPTED);
         assertThat(notices.findAll()).extracting(BillingMailNotice::getDetails).containsExactly(restored.details());
+        verify(relay, times(1)).send(any(MimeMessage.class));
+    }
+
+    @Test
+    void refreshesOnlyPendingReminderAndNeverSendsStaleRetryInstructions() {
+        var customer = owner();
+        var stale = event(customer, RENEWAL_REMINDER);
+        var current = new BillingMailEvent(stale.userId(), stale.kind(), stale.eventKey(), "연간 99,000원");
+        var retry = event(customer, RENEWAL_FAILED);
+        when(reminders.reminderAtDispatch(stale)).thenReturn(java.util.Optional.of(current));
+        when(reminders.retryStillScheduled(retry)).thenReturn(false);
+        record(stale);
+        record(retry);
+        dispatcher.dispatch();
+        when(reminders.matchesCurrent(current)).thenReturn(true);
+        record(current);
+        dispatcher.dispatch();
+        var reminder = notices.findAll().stream().filter(n -> n.getKind() == RENEWAL_REMINDER).findFirst().orElseThrow();
+        assertThat(reminder.getDetails()).isEqualTo(current.details());
+        assertThat(reminder.getStatus()).isEqualTo(Status.ACCEPTED);
+        assertThat(notices.findAll()).filteredOn(n -> n.getKind() == RENEWAL_FAILED)
+                .extracting(BillingMailNotice::getStatus).containsExactly(Status.SUPPRESSED);
         verify(relay, times(1)).send(any(MimeMessage.class));
     }
 

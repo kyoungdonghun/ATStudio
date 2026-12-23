@@ -23,7 +23,7 @@ public class SubscriptionPricingController {
     private final PricingConsentService pricing;
     public record Schedule(@NotNull BillingCycle cycle, @NotNull @Positive BigDecimal amount,
                            @NotNull LocalDate effectiveOn) {}
-    public record Decision(@NotNull Choice choice) {}
+    public record Decision(@NotNull Choice choice, Long decisionVersion) {}
 
     @PostMapping("/api/admin/subscriptions/{planId}/price-changes")
     @PreAuthorize("hasRole('ADMIN')")
@@ -43,6 +43,7 @@ public class SubscriptionPricingController {
     @PreAuthorize("hasRole('USER')")
     public ResponseDTO<Offer> decide(@AuthenticationPrincipal CustomUserDetails actor,
                                     @PathVariable long changeId, @Valid @RequestBody Decision req) {
-        return ResponseDTO.<Offer>withSingleData().data(pricing.decide(actor.getId(), changeId, req.choice())).build();
+        return ResponseDTO.<Offer>withSingleData().data(pricing.decide(
+                actor.getId(), changeId, req.choice(), req.decisionVersion())).build();
     }
 }

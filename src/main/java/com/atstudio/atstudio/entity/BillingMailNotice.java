@@ -38,6 +38,14 @@ public class BillingMailNotice {
         return new BillingMailEvent(owner == null ? 0 : owner.getId(), kind, eventKey, details);
     }
 
+    public void refreshReminder(BillingMailEvent current) {
+        if (status != Status.PENDING || kind != BillingMailEvent.Kind.RENEWAL_REMINDER
+                || !fingerprint.equals(current.fingerprint())) {
+            throw new IllegalStateException("Only the same pending reminder can be refreshed");
+        }
+        details = current.details();
+    }
+
     public void changeStatus(Status status) {
         this.status = status;
         updatedAt = LocalDateTime.now();

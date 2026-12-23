@@ -80,13 +80,16 @@ export async function fetchQuestionDetail(
 }
 
 /** 8.1 POST /api/questions — create (multipart) */
-export async function createQuestion(body: {
-  title: string;
-  content: string;
-  category: string;
-  isPublic: boolean;
-  attachments?: File[];
-}): Promise<QuestionDetail> {
+export async function createQuestion(
+  body: {
+    title: string;
+    content: string;
+    category: string;
+    isPublic: boolean;
+    attachments?: File[];
+  },
+  options?: { skipAuthReplay: boolean },
+): Promise<QuestionDetail> {
   const form = new FormData();
   form.append('title', body.title);
   form.append('content', body.content);
@@ -96,6 +99,7 @@ export async function createQuestion(body: {
     body.attachments.forEach((file) => form.append('attachments', file));
   }
   const { data } = await client.post<ApiResponse<QuestionDetail>>('/questions', form, {
+    ...options,
     timeout: 60_000, // 1 minute for attachment upload
   });
   return data.data;

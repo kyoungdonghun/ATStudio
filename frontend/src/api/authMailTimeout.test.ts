@@ -107,3 +107,16 @@ it('keeps ordinary mail requests on their existing defaults', async () => {
     expect(config.skipAuthReplay).toBeUndefined();
   }
 });
+
+it('retains the independent PC test budget', async () => {
+  vi.stubEnv('MODE', 'sales-pc-test');
+  vi.stubEnv('VITE_APP_MODE', 'sales-pc-test');
+  vi.stubGlobal('__SALES_RELEASE_ID__', 'ats-pc-15-20261220');
+  vi.resetModules();
+  try {
+    const { default: pcClient } = await import('@/api/client');
+    expect(pcClient.defaults.timeout).toBe(110_000);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

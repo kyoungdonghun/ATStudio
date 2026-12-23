@@ -105,6 +105,97 @@ describe('SubscriptionPlanPage', () => {
     fetchMySubscriptionMock.mockRejectedValue(noActiveSubscriptionError());
   });
 
+  it('distinguishes existing placements from new usage and certification from paid rights', async () => {
+    renderPage();
+    await screen.findByRole('button', { name: /구독 취소 후에도/ });
+    expect(screen.getByText(/적법하게 제작하고 처음 게시/)).toHaveTextContent(
+      '신규 사용과 원본 다운로드·재다운로드는 중단',
+    );
+    fireEvent.click(screen.getByRole('button', { name: /상업 채널 라이선스/ }));
+    expect(screen.getByText(/사업자 스탠다드/)).toHaveTextContent('고객 납품과 광고는 제외');
+    fireEvent.click(screen.getByRole('button', { name: /기업 인증은 어떻게/ }));
+    expect(screen.getByText(/기업용 구독을 처음 결제/)).toHaveTextContent('선택한 상품');
+  });
+
+  it('shows read-only candidate plans and no trial promotions', async ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-candidate');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    renderPage();
+    const buttons = await screen.findAllByRole('button', { name: '판매 준비 중' });
+    expect(buttons).toHaveLength(2);
+    expect(screen.getByText(/화이트리스트 신규 등록 요청/)).toBeVisible();
+    expect(screen.getAllByText(/한도 예시/).length).toBeGreaterThan(1);
+    expect(screen.queryByText('언제든 가능')).toBeNull();
+    buttons.forEach((button) => expect(button).toBeDisabled());
+    expect(screen.queryByText(/가오픈|무제한 사용/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /갱신 결제에 실패/ }));
+    expect(screen.getByText(/첫 시도 포함 최대 3회/)).toHaveTextContent('D+3');
+    fireEvent.click(screen.getByRole('button', { name: /정식 구독이 만료/ }));
+    expect(screen.getByText(/유예 없이/)).toHaveTextContent('화이트리스트는 유지되지 않습니다');
+    expect(screen.getByText(/실질적 재편집/)).toHaveTextContent('다른 채널이나 프로젝트');
+    fireEvent.click(screen.getByRole('button', { name: /자동갱신을 해지/ }));
+    expect(screen.getByText(/해지하면 다음 결제/)).toHaveTextContent('환불은 별도로 신청');
+    fireEvent.click(screen.getByRole('button', { name: /기업 인증은 어떻게/ }));
+    expect(screen.getByText(/기업용 구독을 처음 결제/)).toHaveTextContent('선택한 상품');
+    fireEvent.click(screen.getByRole('button', { name: /이용권을 전액 환불/ }));
+    expect(screen.getByText(/해당 파일을 삭제/)).toHaveTextContent('중복 청구액 반환');
+    fireEvent.click(screen.getByRole('button', { name: /연간 구독의 중도해지/ }));
+    expect(screen.getByText(/구매 당시 월 정상가/)).toHaveTextContent('별도로 검토');
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('shows the six candidate order scopes and separates annual equivalents from list prices', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-candidate');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    fetchSubscriptionPlansMock.mockImplementation(async (type: 'INDIVIDUAL' | 'BUSINESS') => [
+      plan(1, 'STANDARD', type),
+      plan(2, 'DELUXE', type),
+      plan(3, 'PREMIUM', type),
+    ]);
+    renderPage();
+    expect(await screen.findAllByText(/개인 채널 일반 영상/)).toHaveLength(2);
+    expect(screen.getAllByText(/개인 채널 콘텐츠 \(고객 광고 제외\)/)).toHaveLength(2);
+    expect(screen.getAllByText(/프리랜서·소기업 작업 및 고객 납품 콘텐츠/)).toHaveLength(2);
+    expect(screen.queryByText(/우선 지원|72시간|무제한 사용/)).toBeNull();
+    expect(screen.getByText(/월 정상가 ₩9,900/)).toBeVisible();
+    expect(screen.getAllByText(/월 환산액/).length).toBeGreaterThanOrEqual(3);
+    fireEvent.click(screen.getByRole('button', { name: '기업' }));
+    expect(await screen.findAllByText(/자사 채널 일반 영상만 허용 .*광고 제외/)).toHaveLength(2);
+    expect(screen.getAllByText(/기업·브랜드·광고 콘텐츠/)).toHaveLength(2);
+    expect(screen.getAllByText(/프리랜서·소기업 작업 및 고객 납품 콘텐츠/)).toHaveLength(2);
+    expect(screen.queryByText(/개인 채널 일반 영상/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '연간 결제 선택됨' }));
+    expect(screen.queryByText(/월 정상가 ₩9,900/)).toBeNull();
+    for (const button of screen.getAllByRole('button', { name: '판매 준비 중' })) {
+      expect(button).toBeDisabled();
+    }
+  });
+
+  it.each([
+    ['b2-test', 'false', true],
+    ['sales-candidate', 'false', true],
+    ['full', 'true', true],
+    ['full', 'false', false],
+  ] as const)('keeps quotas and reports the download hold in %s (%s)', async (mode, flag, held) => {
+    vi.stubEnv('VITE_APP_MODE', mode);
+    vi.stubEnv('VITE_AUDIO_DOWNLOADS_PAUSED', flag);
+    try {
+      renderPage();
+      expect(await screen.findAllByText(/일 5곡 다운로드/)).toHaveLength(2);
+      expect(screen.getAllByText('5곡')).toHaveLength(2);
+      expect(Boolean(screen.queryByText(/표시된 다운로드 한도와 관계없이/))).toBe(held);
+      if (held) expect(screen.getByRole('note')).toHaveTextContent('원본 다운로드·재다운로드');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('disables plan changes during a protected pilot grant in B2', async ({ onTestFinished }) => {
     vi.stubEnv('VITE_APP_MODE', 'b2-test');
     onTestFinished(() => {
@@ -169,10 +260,14 @@ describe('SubscriptionPlanPage', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /이용 기간이 끝나면/ }));
     expect(screen.getByText(/이전에 받은 곡도 다시 다운로드할 수 없습니다/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /갱신 결제에 실패/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /정식 판매 시 이용 범위/ }));
     expect(screen.getByText(/기업 인증을 받아도/)).toHaveTextContent('같은 시험용 조건');
+    expect(screen.getByText(/기업 인증을 받아도/)).toHaveTextContent('회원 유형과 상품');
     fireEvent.click(screen.getByRole('button', { name: /정식 구독을 종료해도/ }));
-    expect(screen.getByText(/적법하게 게시한/)).toHaveTextContent('가오픈에는 적용되지 않습니다.');
+    expect(screen.getByText(/적법하게 제작하고 처음 게시한/)).toHaveTextContent(
+      '가오픈에는 적용되지 않습니다.',
+    );
   });
 
   it('starts new subscriptions through Toss recurring billing after documented absence', async () => {

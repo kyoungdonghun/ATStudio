@@ -52,6 +52,7 @@ public class B2TrialErasureService {
         gate.exclusive(() -> {
             boolean present = transact(() -> {
                 var control = lockControl();
+                gate.requireTrialData(false);
                 var users = db.query("SELECT role,password FROM users WHERE id=? FOR UPDATE", (rs, i) ->
                         "USER".equals(rs.getString("role")) && matches(verifiedPasswordHash, rs.getString("password")), userId);
                 if (users.isEmpty()) {
@@ -123,6 +124,7 @@ public class B2TrialErasureService {
                         || (latest.pilotSealed() && B2TrialExclusions.EMPTY.equals(current.head()))) {
                     throw B2TrialExclusions.unavailable();
                 }
+                gate.requireTrialData(true);
                 updateControl(latest);
                 return null;
             });
@@ -187,6 +189,7 @@ public class B2TrialErasureService {
     }
 
     private Plan plan(Control control) {
+        gate.requireTrialData(true);
         int count = 0;
         long cursor = 0;
         String digest = B2TrialExclusions.hash("B2:close:" + control.head());
@@ -196,7 +199,7 @@ public class B2TrialErasureService {
             for (var m : page) {
                 records.verifyOwnership(m.id());
                 cursor = m.id();
-                digest = B2TrialExclusions.hash(digest + ":" + m.key());
+                digest = B2TrialExclusions.hash(digest + ":" + m.id() + ":" + m.key());
                 count++;
             }
         }

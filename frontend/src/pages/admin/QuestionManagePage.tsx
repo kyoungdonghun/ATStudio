@@ -1,3 +1,4 @@
+import { isReadOnlyCandidate } from '@/config/appMode';
 /** Screen K-4: Question management (admin) */
 import { questionCategories } from '@/utils/questionCategories';
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -173,7 +174,7 @@ export default function QuestionManagePage() {
   }
 
   async function handleStatusChange(questionId: number, newStatus: QuestionStatus) {
-    if (pendingMutationRef.current !== null) return;
+    if (isReadOnlyCandidate() || pendingMutationRef.current !== null) return;
     const currentItem = items.find((item) => item.id === questionId);
     if (!currentItem || !LEGAL_STATUS_TRANSITIONS[currentItem.status].includes(newStatus)) return;
     const initiatingProjectionKey = currentProjectionRef.current.key;
@@ -299,7 +300,9 @@ export default function QuestionManagePage() {
                         className={styles.statusSelect}
                         value={item.status}
                         disabled={
-                          updatingId !== null || LEGAL_STATUS_TRANSITIONS[item.status].length === 0
+                          isReadOnlyCandidate() ||
+                          updatingId !== null ||
+                          LEGAL_STATUS_TRANSITIONS[item.status].length === 0
                         }
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) =>

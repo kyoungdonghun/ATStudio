@@ -1,3 +1,6 @@
+import { isIntegratedSales } from '@/config/appMode';
+import { pendingWithdrawal } from '@/utils/withdrawalRequest';
+import { isReadOnlyCandidate } from '@/config/appMode';
 /** Screen 15: Question detail */
 import { questionCategories } from '@/utils/questionCategories';
 import { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
@@ -297,7 +300,9 @@ export default function QuestionDetailPage() {
   const currentAttachmentError =
     attachmentError?.readKey === readKey ? attachmentError.message : null;
   const isOwner = currentQuestion.user?.id === currentUser?.id;
-  const canDelete = role === 'ADMIN' || (isOwner && currentQuestion.status === 'OPEN');
+  const canDelete =
+    !(isIntegratedSales() && pendingWithdrawal(currentQuestion)) &&
+    (role === 'ADMIN' || (isOwner && currentQuestion.status === 'OPEN'));
 
   return (
     <div className={styles.page}>
@@ -381,7 +386,8 @@ export default function QuestionDetailPage() {
       )}
 
       {/* Answer Form — ADMIN or question owner, not CLOSED */}
-      {currentQuestion.status !== 'CLOSED' &&
+      {!isReadOnlyCandidate() &&
+        currentQuestion.status !== 'CLOSED' &&
         currentUser &&
         (role === 'ADMIN' || currentQuestion.user?.id === currentUser.id) && (
           <div className={styles.section}>
@@ -412,7 +418,7 @@ export default function QuestionDetailPage() {
         )}
 
       {/* Actions — OPEN owner or ADMIN */}
-      {canDelete && (
+      {!isReadOnlyCandidate() && canDelete && (
         <div className={styles.actions}>
           <Button
             variant="danger"
@@ -428,7 +434,7 @@ export default function QuestionDetailPage() {
 
       {/* Delete confirm modal */}
       <Modal
-        open={projectionCurrent && deleteOpen}
+        open={projectionCurrent && canDelete && deleteOpen}
         onClose={() => setDeleteOpen(false)}
         title="문의 삭제"
       >

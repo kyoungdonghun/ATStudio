@@ -135,6 +135,65 @@ function deferred<T>() {
 }
 
 describe('WhitelistChannelPage load states', () => {
+  it('holds new registration requests while keeping channel edits available in integrated sales', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-integrated');
+    mockLoadedChannel('DRAFT');
+    render(<WhitelistChannelPage />);
+    expect(await screen.findByRole('button', { name: '수정' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: '등록 요청' })).not.toBeInTheDocument();
+    expect(screen.getByText(/등록 요청은 보류/)).toBeVisible();
+  });
+  it.each(['EXPORTED', 'REGISTERED', 'REVISION_REQUESTED'] as const)(
+    'keeps internal reprocessing for %s',
+    async (status) => {
+      vi.stubEnv('VITE_APP_MODE', 'sales-integrated');
+      mockLoadedChannel(status);
+      render(<WhitelistChannelPage />);
+      fireEvent.click(await screen.findByRole('button', { name: '수정' }));
+      fireEvent.click(screen.getByRole('button', { name: '수정 저장' }));
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveTextContent('외부 업체에 자동 전송되지 않습니다');
+      fireEvent.click(within(dialog).getByRole('button', { name: '저장 후 재처리 요청' }));
+      await waitFor(() => expect(updateChannel).toHaveBeenCalledTimes(1));
+      expect(requestWhitelistRegistration).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['EXPORTED', 'REGISTERED'] as const)(
+    'describes internal removal for %s',
+    async (status) => {
+      vi.stubEnv('VITE_APP_MODE', 'sales-integrated');
+      mockLoadedChannel(status);
+      render(<WhitelistChannelPage />);
+      fireEvent.click(await screen.findByRole('button', { name: '해제 요청' }));
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveTextContent('내부 해제 요청');
+      fireEvent.click(within(dialog).getByRole('button', { name: '해제 요청' }));
+      await waitFor(() => expectOnlyMutationCall(deleteChannel, channel.id));
+    },
+  );
+  it.each([
+    ['REGISTERED', '등록 완료 (내부 기록)'],
+    ['CANCELLED', '해제 완료 (내부 기록)'],
+  ] as const)('qualifies historical %s in the sales preview', async (status, label) => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-candidate');
+    mockLoadedChannel(status);
+    render(<WhitelistChannelPage />);
+    expect(await screen.findByText(label)).toBeVisible();
+    expect(screen.queryByRole('button', { name: '수정' })).not.toBeInTheDocument();
+  });
+
+  it('shows saved channels as a preview without external registration or edits', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-candidate');
+    fetchWhitelistChannels.mockResolvedValue({
+      dataList: [{ ...channelWithStatus('EXPORTED'), exportedAt: channel.createdAt }],
+    });
+    fetchMySubscription.mockResolvedValue(subscription);
+    render(<WhitelistChannelPage />);
+    expect(await screen.findByText(channel.channelName)).toBeVisible();
+    expect(screen.queryByText(/외부 전달|외부 처리 중/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '수정' })).not.toBeInTheDocument();
+  });
   afterEach(() => {
     vi.unstubAllEnvs();
   });

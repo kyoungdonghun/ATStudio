@@ -1,3 +1,4 @@
+import { isSalesCandidate } from '@/config/appMode';
 /** Screen K-2: Subscription plan management (read-only) */
 import { useEffect, useState } from 'react';
 import { fetchAdminSubscriptionPlans, type SubscriptionPlan } from '@/api/subscriptions';
@@ -45,7 +46,11 @@ export default function AdminSubscriptionManagePage() {
   return (
     <div className={styles.page}>
       <h1 className={styles.title}>구독 플랜 관리</h1>
-      <PlanPriceAnnouncement plans={plans} />
+      {isSalesCandidate() ? (
+        <p>판매 시험에서는 가격 변경 공지를 새로 등록할 수 없습니다.</p>
+      ) : (
+        <PlanPriceAnnouncement plans={plans} />
+      )}
 
       <div className={styles.tableWrap}>
         <table className={styles.table}>

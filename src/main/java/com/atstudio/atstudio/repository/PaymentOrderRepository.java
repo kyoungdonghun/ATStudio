@@ -186,6 +186,11 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, Long
             Collection<PaymentPurpose> purposes,
             Collection<PaymentOrderStatus> statuses);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from PaymentOrder o where o.status in :statuses and o.expiresAt <= :now order by o.id")
+    List<PaymentOrder> findSalesExpirableForUpdate(@Param("statuses") Collection<PaymentOrderStatus> statuses,
+                                                  @Param("now") LocalDateTime now);
+
     List<PaymentOrder> findByStatusInAndExpiresAtBefore(
             Collection<PaymentOrderStatus> statuses,
             LocalDateTime expiresAt);

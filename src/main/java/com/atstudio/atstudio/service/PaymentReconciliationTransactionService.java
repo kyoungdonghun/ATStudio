@@ -45,6 +45,8 @@ public class PaymentReconciliationTransactionService {
     private final PaymentRefundRepository paymentRefundRepository;
     private final UserSubscriptionRepository userSubscriptionRepository;
     private final PaymentCommandTransactionService paymentCommandTransactionService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrderEvidence evidence;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
     public LocalReconciliationBatch reconcileDoneOrderBatch(
@@ -58,7 +60,8 @@ public class PaymentReconciliationTransactionService {
         List<PaymentReconciliationService.LocalReconciliationIssue> issues = new ArrayList<>();
 
         for (PaymentOrder order : orders) {
-            if (!subscriptionPaymentRepository.existsByPaymentOrder(order)) {
+            if (!subscriptionPaymentRepository.existsByPaymentOrder(order)
+                    && (evidence == null || !evidence.isLocalUpgrade(order))) {
                 issues.add(localIssue(order, PaymentReconciliationIssueType.DONE_ORDER_WITHOUT_PAYMENT));
             }
         }
@@ -80,12 +83,28 @@ public class PaymentReconciliationTransactionService {
             boolean hasActiveSubscription = userSubscriptionRepository
                     .findActiveByUser(agreement.getUser(), today)
                     .isPresent();
-            if (!hasActiveSubscription) {
+            if (!hasActiveSubscription && !expectedRenewalRetry(agreement,today)) {
                 issues.add(localIssue(agreement));
             }
         }
 
         return localBatch(lastSeenID, pageSize, agreements, issues);
+    }
+
+    private boolean expectedRenewalRetry(BillingAgreement agreement, LocalDate today) {
+        LocalDate due = agreement.getNextBillingAt();
+        LocalDate retry = agreement.getRenewalRetryAt();
+        if (evidence == null || due == null || retry == null || !retry.isAfter(due)
+                || !today.isAfter(due) || agreement.getUser().isDeleted()) return false;
+        LocalDate deadline = due.plusDays(PaymentCommandTransactionService.RENEWAL_GRACE_DAYS);
+        if (today.isAfter(deadline) || retry.isAfter(deadline)) return false;
+        return userSubscriptionRepository.findByUser(agreement.getUser())
+                .filter(s -> s.getStatus()==com.atstudio.atstudio.entity.enums.SubscriptionStatus.ACTIVE
+                        && due.equals(s.getExpiresAt()))
+                .flatMap(s -> paymentOrderRepository.findFailedRenewalAtGraceExpiry(s,due))
+                .filter(o -> o.getProviderAttempt()>0 && o.getProviderAttempt()<3
+                        && o.getBillingAgreement().getId().equals(agreement.getId()))
+                .isPresent();
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
@@ -117,6 +136,8 @@ public class PaymentReconciliationTransactionService {
         return paymentOrderRepository.findById(paymentOrderID)
                 .filter(order -> order.getStatus() == PaymentOrderStatus.DONE)
                 .filter(order -> FINAL_PAYMENT_PURPOSES.contains(order.getPurpose()))
+                .filter(order -> evidence == null || !evidence.isLocalUpgrade(order)
+                        || subscriptionPaymentRepository.existsByPaymentOrder(order))
                 .filter(order -> order.getCreatedAt() != null && !order.getCreatedAt().isBefore(createdAfter))
                 .map(order -> new CompletedProviderLookupClaim(
                         toClaim(order, true, null),
@@ -298,7 +319,8 @@ public class PaymentReconciliationTransactionService {
             BillingAgreement agreement,
             UserSubscription subscription) {
         return switch (order.getPurpose()) {
-            case SUBSCRIBE -> subscription == null
+            case SUBSCRIBE -> (subscription == null || (evidence != null
+                    && paymentCommandTransactionService.matchesLapsedPurchase(order,subscription)))
                     && agreement.isInitialSubscriptionFinalizationEligible();
             case UPGRADE -> subscription != null
                     && order.getUpgradeTargetBillingCycle() != null;

@@ -1,3 +1,4 @@
+import { onTestFinished } from 'vitest';
 import { useLayoutEffect } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
@@ -194,22 +195,26 @@ describe('DownloadHistoryPage', () => {
     downloadTrackMock.mockResolvedValue(binaryDownload());
   });
 
-  it('keeps history readable without single or bulk downloads in B2', async ({
-    onTestFinished,
-  }) => {
-    vi.stubEnv('VITE_APP_MODE', 'b2-test');
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-    });
-    fetchDownloadHistoryMock.mockResolvedValue({
-      dataList: [buildHistoryItem({ downloadId: 1, trackId: 101, title: '트랙 A' })],
-      pageInfo: buildPageInfo(1),
-    });
-    renderPage();
-    expect(await screen.findByText('트랙 A')).toBeInTheDocument();
-    expect(screen.queryAllByRole('button', { name: /재다운로드/ })).toHaveLength(0);
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-  });
+  it.each(['b2-test', 'sales-candidate'])(
+    'keeps history readable without single or bulk downloads in %s',
+    async (mode) => {
+      vi.stubEnv('VITE_APP_MODE', mode);
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
+      fetchDownloadHistoryMock.mockResolvedValue({
+        dataList: [buildHistoryItem({ downloadId: 1, trackId: 101, title: '트랙 A' })],
+        pageInfo: buildPageInfo(1),
+      });
+      renderPage();
+      expect(await screen.findByText('트랙 A')).toBeInTheDocument();
+      expect(!!screen.queryByText(/화이트리스트는 유지되지 않습니다/)).toBe(
+        mode === 'sales-candidate',
+      );
+      expect(screen.queryAllByRole('button', { name: /재다운로드/ })).toHaveLength(0);
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    },
+  );
 
   it('renders the download history empty state', async () => {
     fetchDownloadHistoryMock.mockResolvedValue({

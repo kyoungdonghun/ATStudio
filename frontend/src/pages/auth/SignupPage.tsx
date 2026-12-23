@@ -1,7 +1,16 @@
+import { storefront } from '@/config/storefront';
+import { pcNotice, pcTest } from '@/salesRelease/pcTest';
 import { type FormEvent, useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import {
+  annualRefundNotice,
+  expiryNotice,
+  fullRefundNotice,
+  renewalRetryNotice,
+  renewalTermsNotice,
+} from '@/utils/purchaseTerms';
 import { useAuthStore } from '@/store/authStore';
-import { B2_RETENTION_NOTICE, isB2TestMode } from '@/config/appMode';
+import { B2_RETENTION_NOTICE, isB2TestMode, isSalesCandidate } from '@/config/appMode';
 import {
   register,
   checkEmailAvailability,
@@ -34,6 +43,85 @@ const JOB_OPTIONS = [
 
 /** Screen A-2: Signup */
 export default function SignupPage() {
+  return isSalesCandidate() && !storefront ? <CandidateSignupPreview /> : <SignupForm />;
+}
+
+function CandidateSignupPreview() {
+  const { capabilities, loading, error } = usePublicCapabilities();
+  const policies = capabilities?.signupPolicies;
+  const documents = [
+    ['이용약관', policies?.terms, true],
+    ['개인정보 수집·이용', policies?.privacy, true],
+    ['광고 이메일 수신', policies?.marketing, false],
+  ] as const;
+  const ready =
+    !loading &&
+    !error &&
+    documents.every(
+      ([, doc]) =>
+        typeof doc?.version === 'string' &&
+        doc.version.trim() &&
+        typeof doc.text === 'string' &&
+        doc.text.trim(),
+    );
+  return (
+    <div className={styles.page}>
+      <div className={styles.card}>
+        <h1 className={styles.title}>회원가입 준비 중</h1>
+        <p className={styles.noticeText}>
+          지금은 가입 정보를 받지 않습니다. 아래 선택은 저장되지 않습니다.
+        </p>
+        <details className={styles.policyText}>
+          <summary>정식 판매 조건 검토안 (가입 동의와 별개)</summary>
+          <p>회원가입만으로 정기결제에 동의하거나 이용권을 구매하게 되지는 않습니다.</p>
+          <p>{renewalTermsNotice}</p>
+          <p>{renewalRetryNotice}</p>
+          <p>{expiryNotice}</p>
+          <p>{fullRefundNotice}</p>
+          <p>{annualRefundNotice}</p>
+        </details>
+        {ready ? (
+          <fieldset
+            key={JSON.stringify(documents.map(([, doc]) => doc?.version))}
+            className={styles.consentGroup}
+          >
+            <legend className={styles.consentLegend}>약관 동의 미리보기</legend>
+            <label className={styles.consentOption}>
+              <input type="checkbox" required />만 19세 이상입니다 (필수)
+            </label>
+            {documents.map(([title, doc, required]) => (
+              <div key={title}>
+                <details className={styles.policyText}>
+                  <summary>
+                    {title} 원문 ({doc?.version.split('@')[0]})
+                  </summary>
+                  <p>{doc?.text}</p>
+                </details>
+                <label className={styles.consentOption}>
+                  <input type="checkbox" required={required} />
+                  {title} 동의 ({required ? '필수' : '선택'})
+                </label>
+              </div>
+            ))}
+          </fieldset>
+        ) : (
+          <p role="status">
+            {loading
+              ? '가입 안내를 확인하고 있습니다.'
+              : '정식 약관과 개인정보 안내가 준비되면 미리 볼 수 있습니다.'}
+          </p>
+        )}
+        <div className={styles.links}>
+          <Link to="/tracks" className={styles.link}>
+            음원 둘러보기
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SignupForm() {
   const navigate = useNavigate();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated());
   const {
@@ -48,13 +136,13 @@ export default function SignupPage() {
   }, [isAuthenticated, navigate]);
 
   const [userType, setUserType] = useState<UserType>('INDIVIDUAL');
-  const [nickname, setNickname] = useState('');
+  const [nickname, setNickname] = useState(pcTest ? 'Maildeadbeef' : '');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
-  const [phonePersonal, setPhonePersonal] = useState('');
+  const [phonePersonal, setPhonePersonal] = useState(pcTest ? '010-0000-0015' : '');
   const [phoneCompany, setPhoneCompany] = useState('');
-  const [job, setJob] = useState('');
+  const [job, setJob] = useState(pcTest ? 'EDITOR' : '');
   const [companyName, setCompanyName] = useState('');
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [termsConsent, setTermsConsent] = useState<string | null>(null);
@@ -62,7 +150,9 @@ export default function SignupPage() {
   const [marketingConsent, setMarketingConsent] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const b2 = isB2TestMode();
+  const sales = storefront || pcTest;
+  const b2 = isB2TestMode() || sales;
+  const ageId = sales ? 'signup-adult-confirmed' : 'signup-age-confirmed';
   const supplied = capabilities?.signupPolicies;
   const policies =
     !b2 ||
@@ -133,7 +223,7 @@ export default function SignupPage() {
       }
     }
     if (b2 && !ageConfirmed) {
-      setError('만 14세 이상인지 확인해 주세요.');
+      setError(sales ? '만 19세 이상인지 확인해 주세요.' : '만 14세 이상인지 확인해 주세요.');
       return false;
     }
     if (!termsAgreed) {
@@ -149,6 +239,7 @@ export default function SignupPage() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (loading) return;
     setError('');
 
     if (!isPasswordLoginEnabled) {
@@ -169,26 +260,52 @@ export default function SignupPage() {
     setNickname(normalizedNickname);
     if (!validate(normalizedNickname)) return;
 
+    if (
+      pcTest &&
+      (normalizedNickname !== 'Maildeadbeef' ||
+        phonePersonal !== '010-0000-0015' ||
+        job !== 'EDITOR' ||
+        userType !== 'INDIVIDUAL' ||
+        marketingAgreed)
+    ) {
+      setError('지정된 시험 정보만 사용할 수 있습니다.');
+      return;
+    }
+
+    if (
+      storefront &&
+      (normalizedNickname !== 'Buyer14' ||
+        email !== 'buyer@example.invalid' ||
+        phonePersonal !== '010-0000-0014' ||
+        job !== 'EDITOR' ||
+        userType !== 'INDIVIDUAL' ||
+        marketingAgreed)
+    ) {
+      setError('지정된 합성 개인 회원만 등록할 수 있습니다. 마케팅 동의는 선택하지 마세요.');
+      return;
+    }
     setLoading(true);
     try {
-      /* Parallel availability checks */
-      const [emailCheck, nicknameCheck, phoneCheck] = await Promise.all([
-        checkEmailAvailability(email),
-        checkNicknameAvailability(normalizedNickname),
-        checkPhoneAvailability(phonePersonal),
-      ]);
+      // No contact details in PC query strings. Registration validates the designated account.
+      if (!pcTest) {
+        const [emailCheck, nicknameCheck, phoneCheck] = await Promise.all([
+          checkEmailAvailability(email),
+          checkNicknameAvailability(normalizedNickname),
+          checkPhoneAvailability(phonePersonal),
+        ]);
 
-      if (!emailCheck.available) {
-        setError('이미 사용 중인 이메일입니다.');
-        return;
-      }
-      if (!nicknameCheck.available) {
-        setError('이미 사용 중인 닉네임입니다.');
-        return;
-      }
-      if (!phoneCheck.available) {
-        setError('이미 등록된 전화번호입니다.');
-        return;
+        if (!emailCheck.available) {
+          setError('이미 사용 중인 이메일입니다.');
+          return;
+        }
+        if (!nicknameCheck.available) {
+          setError('이미 사용 중인 닉네임입니다.');
+          return;
+        }
+        if (!phoneCheck.available) {
+          setError('이미 등록된 전화번호입니다.');
+          return;
+        }
       }
 
       await register({
@@ -200,11 +317,11 @@ export default function SignupPage() {
         job: userType === 'BUSINESS' ? null : job,
         companyName: userType === 'BUSINESS' ? companyName.trim() : undefined,
         userType,
-        ...(b2 && { ageConfirmed }),
+        ...(sales ? { adultConfirmed: ageConfirmed } : b2 && { ageConfirmed }),
         ...(policies && {
           termsVersion,
           privacyVersion,
-          ...(marketingAgreed && { marketingVersion }),
+          ...((marketingAgreed || storefront || pcTest) && { marketingVersion }),
         }),
         termsAgreed,
         privacyAgreed,
@@ -262,7 +379,13 @@ export default function SignupPage() {
       <div className={styles.card}>
         <h1 className={styles.title}>회원가입</h1>
         <p className={styles.subtitle}>
-          {b2 ? B2_RETENTION_NOTICE : 'AT.M에 가입하고 음악을 시작하세요'}
+          {pcTest
+            ? pcNotice
+            : storefront
+              ? '로컬 시험용 개인 회원만 가입할 수 있습니다. 실제 개인정보를 입력하지 마세요.'
+              : b2
+                ? B2_RETENTION_NOTICE
+                : 'AT.M에 가입하고 음악을 시작하세요'}
         </p>
 
         <form className={styles.form} onSubmit={handleSubmit} noValidate>
@@ -289,6 +412,7 @@ export default function SignupPage() {
                 className={userType === 'BUSINESS' ? styles.roleOptionActive : styles.roleOption}
                 onClick={() => setUserType('BUSINESS')}
                 aria-pressed={userType === 'BUSINESS'}
+                disabled={storefront || pcTest}
               >
                 기업
               </button>
@@ -302,6 +426,7 @@ export default function SignupPage() {
             </label>
             <input
               id="signup-nickname"
+              readOnly={pcTest}
               className={styles.input}
               type="text"
               placeholder="닉네임"
@@ -377,6 +502,7 @@ export default function SignupPage() {
             </label>
             <input
               id="signup-phone"
+              readOnly={pcTest}
               className={styles.input}
               type="tel"
               placeholder="010-1234-5678"
@@ -426,6 +552,7 @@ export default function SignupPage() {
               </label>
               <select
                 id="signup-job"
+                disabled={pcTest}
                 className={styles.select}
                 value={job}
                 onChange={(e) => setJob(e.target.value)}
@@ -441,17 +568,23 @@ export default function SignupPage() {
 
           <fieldset className={styles.consentGroup} disabled={b2 && loading}>
             <legend className={styles.consentLegend}>약관 동의</legend>
-            {b2 && <TrialPolicyLinks label="가입 전 정책 및 사업자 정보" />}
+            {isB2TestMode() && <TrialPolicyLinks label="가입 전 정책 및 사업자 정보" />}
             {b2 && (
-              <label className={styles.consentOption} htmlFor="signup-age-confirmed">
+              <label className={styles.consentOption} htmlFor={ageId}>
                 <input
-                  id="signup-age-confirmed"
+                  id={ageId}
                   type="checkbox"
                   checked={ageConfirmed}
                   onChange={(event) => setAgeConfirmed(event.target.checked)}
                   required
                 />
-                <span>만 14세 이상입니다 (필수)</span>
+                <span>
+                  {pcTest
+                    ? '만 19세 이상인 지정 시험 참여자입니다 (필수)'
+                    : sales
+                      ? '만 19세 이상입니다 (필수)'
+                      : '만 14세 이상입니다 (필수)'}
+                </span>
               </label>
             )}
             {policies && (
@@ -502,13 +635,16 @@ export default function SignupPage() {
             <label className={styles.consentOption} htmlFor="signup-marketing-agreed">
               <input
                 id="signup-marketing-agreed"
+                disabled={storefront || pcTest}
                 type="checkbox"
                 checked={marketingAgreed}
                 onChange={(event) =>
                   setMarketingConsent(event.target.checked ? marketingVersion : null)
                 }
               />
-              <span>마케팅 정보 수신 동의 (선택)</span>
+              <span>
+                마케팅 정보 수신 동의 (선택){(storefront || pcTest) && ' · 로컬 시험 제외'}
+              </span>
             </label>
           </fieldset>
 

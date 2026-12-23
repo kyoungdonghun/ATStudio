@@ -20,8 +20,8 @@ from pc_candidate import Approval, PcMail, ROOT, monitor, sales, vps_smtp
 sys.path.insert(0, str(ROOT))
 from scripts.validation.sales_pc import edge, rehearse as pc
 
-JAR = "b35f382bb6c80d701e4d940a58000717f529a48ce1a533fae5f401437ddcbdaa"
-BROWSER = "d4182365d5b190a24402528665cb546f54e539bb170894e1289b0025643bcecc"
+JAR = "2ebbbb2b5ee5db1fe0ff8357c62035d4f5ae44dbf1118ac0c6e7d82e3d1fc98e"
+BROWSER = "c7f59fb4c014a8b6b1d76c17c4242fbe5fd6f367de93203a09da3f1a905db877"
 DIST = ROOT / "build/WI-20261222-ATS-010/dist"
 REPLY_SECONDS = 13
 STEPS = tuple(edge.BILLING + step for step in ("prepare", "consent", "confirm"))

@@ -10,6 +10,7 @@ export interface PricingOffer {
   newAmount: number;
   effectiveOn: string;
   decision: PricingChoice | 'NEW_CHECKOUT' | 'PLAN_SELECTION' | null;
+  decisionVersion?: number;
   canAccept: boolean;
 }
 
@@ -21,10 +22,16 @@ export async function fetchPricingOffers(signal: AbortSignal) {
   return response.data.dataList;
 }
 
-export async function decidePrice(id: number, choice: PricingChoice) {
+export async function decidePrice(
+  id: number,
+  choice: PricingChoice,
+  signal?: AbortSignal,
+  decisionVersion?: number,
+) {
   const response = await client.post<{ data: PricingOffer }>(
     `/user-subscriptions/me/price-changes/${id}/decision`,
-    { choice },
+    decisionVersion === undefined ? { choice } : { choice, decisionVersion },
+    signal ? { signal, skipAuthReplay: true } : undefined,
   );
   return response.data.data;
 }

@@ -30,11 +30,16 @@ public class PricingConsentService extends B2TrialWorker.TransactionalWorker {
     private final SubscriptionPriceChangeRepository changes;
     private final SubscriptionPriceDecisionRepository decisions;
     private final ApplicationEventPublisher events;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrderEvidence evidence;
     @Value("${app.mail.billing.enabled:false}") private boolean mailEnabled;
     @Value("${app.listening.enabled:false}") private boolean listeningMode;
+    @Value("${sales.local.decision:false}") private boolean versionedDecisions;
 
     public record Offer(long id, String plan, BillingCycle cycle, BigDecimal previousAmount, BigDecimal newAmount,
-                        LocalDate effectiveOn, Choice decision, boolean canAccept) {}
+                        LocalDate effectiveOn, Choice decision, boolean canAccept,
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                        Long decisionVersion) {}
 
     @Transactional
     public Offer schedule(long operator, long planId, BillingCycle cycle, BigDecimal amount, LocalDate effectiveOn) {
@@ -58,25 +63,51 @@ public class PricingConsentService extends B2TrialWorker.TransactionalWorker {
 
     public List<Offer> mine(long owner) {
         LocalDate today = LocalDate.now(SEOUL);
-        return members.findByUser_Id(owner).filter(s -> eligible(s, today))
-                .filter(s -> agreements.findByUserAndProvider(s.getUser(), PaymentProviderType.TOSS).isPresent())
-                .map(s -> relevant(s, today).stream().map(c -> offer(c, latest(owner, c), today)).toList())
+        return members.findByUser_Id(owner)
+                .flatMap(s -> agreements.findByUserAndProvider(s.getUser(), PaymentProviderType.TOSS)
+                        .map(a -> choices(s, a, today).stream()
+                                .map(c -> offer(c, latestRow(owner, c), today)).toList()))
                 .orElse(List.of());
+    }
+
+    // After access ends a member can still withdraw the revision used by the original renewal.
+    // Never solicit a new acceptance or substitute a later catalog revision in the retry window.
+    private List<SubscriptionPriceChange> choices(UserSubscription s, BillingAgreement a, LocalDate today) {
+        if (evidence != null && (a.getStatus() != BillingAgreementStatus.ACTIVE
+                || !s.getExpiresAt().equals(a.getNextBillingAt()) || s.getStartedAt().isAfter(today)
+                || !s.renewalSubscription().isActive())) return List.of();
+        if (eligible(s,today)) return relevant(s,today);
+        LocalDate due = s.getExpiresAt();
+        if (evidence == null || s.getUser().isDeleted() || s.getStatus() != SubscriptionStatus.ACTIVE
+                || a.getStatus() != BillingAgreementStatus.ACTIVE || !due.equals(a.getNextBillingAt())
+                || today.isAfter(due.plusDays(PaymentCommandTransactionService.RENEWAL_GRACE_DAYS))) {
+            return List.of();
+        }
+        return s.renewalSubscription().priceChangeFor(s.renewalBillingCycle(),due).stream().toList();
     }
 
     @Transactional
     public Offer decide(long owner, long changeId, Choice choice) {
+        return decide(owner, changeId, choice, null);
+    }
+
+    @Transactional
+    public Offer decide(long owner, long changeId, Choice choice, Long expectedVersion) {
         if (choice != Choice.ACCEPT && choice != Choice.DECLINE && choice != Choice.WITHDRAW) throw invalid();
-        agreements.findByUserIDAndProviderForUpdate(owner, PaymentProviderType.TOSS)
+        BillingAgreement agreement = agreements.findByUserIDAndProviderForUpdate(owner, PaymentProviderType.TOSS)
                 .orElseThrow(PricingConsentService::invalid);
         UserSubscription current = members.findByUserIDForUpdate(owner).orElseThrow(PricingConsentService::invalid);
         LocalDateTime now = LocalDateTime.now(SEOUL);
         LocalDate today = now.toLocalDate();
-        if (!eligible(current, today)) throw invalid();
-        SubscriptionPriceChange change = relevant(current, today).stream().filter(c -> c.getId() == changeId)
+        if (!eligible(current, today) && choice != Choice.WITHDRAW) throw invalid();
+        SubscriptionPriceChange change = choices(current,agreement,today).stream().filter(c -> c.getId() == changeId)
                 .findFirst().orElseThrow(PricingConsentService::invalid);
-        Choice prior = latest(owner, change);
-        if (choice == prior) return offer(change, prior, today);
+        // Serialize on the same agreement used to authorize renewal. A second tab must
+        // observe the most recent decision before it can replace or withdraw it.
+        var previous = latestRow(owner, change);
+        if (versionedDecisions && !Objects.equals(expectedVersion, version(previous))) throw invalid();
+        Choice prior = previous == null ? null : previous.getChoice();
+        if (choice == prior) return offer(change, previous, today);
         if (choice == Choice.WITHDRAW ? !approved(prior) : !change.acceptsDecisionOn(today)) throw invalid();
         var row = record(owner, change, choice, now, null);
         if (mailEnabled) {
@@ -86,10 +117,14 @@ public class PricingConsentService extends B2TrialWorker.TransactionalWorker {
                 case WITHDRAW -> "변경 요금 동의를 철회했습니다. 이후 새 결제 요청에는 적용되지 않습니다.";
                 default -> throw invalid();
             };
+            if (evidence != null) {
+                result += "\n기존 이용 종료일 " + current.getExpiresAt() + " (한국시간)."
+                        + (choice == Choice.ACCEPT ? "" : " 동의가 없으면 변경 요금으로 갱신되지 않습니다.");
+            }
             events.publishEvent(new BillingMailEvent(owner, BillingMailEvent.Kind.CHANGE_CONFIRMED,
                     "price-decision-" + row.getId(), terms(change) + "\n" + result));
         }
-        return offer(change, choice, today);
+        return offer(change, row, today);
     }
 
     // Called under the agreement lock, before either initial or repeated renewal provider submissions.
@@ -113,8 +148,12 @@ public class PricingConsentService extends B2TrialWorker.TransactionalWorker {
     }
 
     private Choice latest(long owner, SubscriptionPriceChange c) {
-        return decisions.findFirstByOwnerIdAndChange_IdOrderByIdDesc(owner, c.getId())
-                .map(SubscriptionPriceDecision::getChoice).orElse(null);
+        var latest = latestRow(owner,c);
+        return latest == null ? null : latest.getChoice();
+    }
+
+    private SubscriptionPriceDecision latestRow(long owner, SubscriptionPriceChange c) {
+        return decisions.findFirstByOwnerIdAndChange_IdOrderByIdDesc(owner, c.getId()).orElse(null);
     }
 
     private static boolean approved(Choice choice) {
@@ -126,7 +165,11 @@ public class PricingConsentService extends B2TrialWorker.TransactionalWorker {
     void recordSelectedPlan(long owner, Subscription plan, BillingCycle cycle, Long revision, BigDecimal quotedAmount) {
         var now = LocalDateTime.now(SEOUL);
         var current = plan.priceChangeFor(cycle, now.toLocalDate());
-        if (current.isEmpty() && revision == null) return;
+        if (current.isEmpty() && revision == null) {
+            if (evidence != null && quotedAmount != null
+                    && quotedAmount.compareTo(plan.priceFor(cycle,now.toLocalDate()))!=0) throw invalid();
+            return;
+        }
         var change = current.orElseThrow(PricingConsentService::invalid);
         if (!change.getId().equals(revision) || quotedAmount == null || change.getNewAmount().compareTo(quotedAmount) != 0) {
             throw invalid();
@@ -164,9 +207,10 @@ public class PricingConsentService extends B2TrialWorker.TransactionalWorker {
         if (event.kind() != BillingMailEvent.Kind.PRICE_CONSENT_REQUESTED) return false;
         LocalDate today = LocalDate.now(SEOUL);
         return members.findByUser_Id(event.userId()).filter(s -> eligible(s, today))
-                .filter(s -> agreements.findByUserAndProvider(s.getUser(), PaymentProviderType.TOSS)
-                        .filter(a -> a.getStatus() == BillingAgreementStatus.ACTIVE).isPresent())
-                .map(s -> relevant(s, today).stream().anyMatch(c -> c.acceptsDecisionOn(today)
+                .flatMap(s -> agreements.findByUserAndProvider(s.getUser(), PaymentProviderType.TOSS)
+                        .filter(a -> a.getStatus() == BillingAgreementStatus.ACTIVE)
+                        .map(a -> choices(s, a, today)))
+                .map(offers -> offers.stream().anyMatch(c -> c.acceptsDecisionOn(today)
                         && event.equals(request(event.userId(), c)) && latest(event.userId(), c) == null))
                 .orElse(false);
     }
@@ -185,7 +229,7 @@ public class PricingConsentService extends B2TrialWorker.TransactionalWorker {
                 && !current.getExpiresAt().isBefore(date);
     }
 
-    static BillingMailEvent request(long owner, SubscriptionPriceChange c) {
+    BillingMailEvent request(long owner, SubscriptionPriceChange c) {
         return new BillingMailEvent(owner, BillingMailEvent.Kind.PRICE_CONSENT_REQUESTED, eventKey(c),
                 terms(c) + "\nAT.M의 내 구독에서 시행 전날까지 선택해 주세요. 동의하지 않거나 철회하면 변경 요금을 청구하지 않습니다."
                         + "\n내 구독에서 해지하면 다음 결제가 중단되며 현재 이용 기간은 종료일까지 유지됩니다. 환불은 별도 신청입니다.");
@@ -193,16 +237,28 @@ public class PricingConsentService extends B2TrialWorker.TransactionalWorker {
 
     private static String eventKey(SubscriptionPriceChange c) { return "price-change-" + c.getId(); }
 
-    private static String terms(SubscriptionPriceChange c) {
+    private String terms(SubscriptionPriceChange c) {
+        if (evidence != null) {
+            return BillingNotices.plan(c.getSubscription(), c.getBillingCycle()) + " · "
+                    + BillingNotices.money(c.getPreviousAmount()) + " → " + BillingNotices.money(c.getNewAmount())
+                    + "\n시행일 " + c.getEffectiveOn() + " (한국시간). 시행일 이후 해당 요금제의 갱신일에 유효한 동의가 있는 경우에만"
+                    + " 등록한 토스 자동결제 수단으로 변경 요금을 결제합니다.";
+        }
         return BillingNotices.plan(c.getSubscription(), c.getBillingCycle()) + " · "
                 + BillingNotices.money(c.getPreviousAmount()) + " → " + BillingNotices.money(c.getNewAmount())
                 + "\n시행일 " + c.getEffectiveOn() + "부터 등록한 토스 자동결제 수단으로 "
                 + (c.getBillingCycle() == BillingCycle.MONTHLY ? "매월" : "매년") + " 결제됩니다.";
     }
 
-    private static Offer offer(SubscriptionPriceChange c, Choice choice, LocalDate today) {
+    private static long version(SubscriptionPriceDecision decision) {
+        return decision == null ? 0L : decision.getId();
+    }
+
+    private Offer offer(SubscriptionPriceChange c, SubscriptionPriceDecision decision, LocalDate today) {
         return new Offer(c.getId(), c.getSubscription().getName(), c.getBillingCycle(),
-                c.getPreviousAmount(), c.getNewAmount(), c.getEffectiveOn(), choice, c.acceptsDecisionOn(today));
+                c.getPreviousAmount(), c.getNewAmount(), c.getEffectiveOn(),
+                decision == null ? null : decision.getChoice(), c.acceptsDecisionOn(today),
+                versionedDecisions ? version(decision) : null);
     }
 
     private static BusinessException invalid() { return new BusinessException(BUSINESS_ERROR.INVALID_ARGUMENT); }

@@ -36,11 +36,12 @@ public interface BillingAgreementRepository extends JpaRepository<BillingAgreeme
 
     boolean existsByUser_Id(Long userId);
 
-    String DUE_RENEWAL_FROM = " FROM BillingAgreement ba JOIN ba.user u "
+    String DUE_RENEWAL_PREFIX = " FROM BillingAgreement ba JOIN ba.user u "
             + "WHERE ba.status = :status AND ba.nextBillingAt <= :today "
             + "AND u.isDeleted = false AND ("
             + "EXISTS (SELECT us.id FROM UserSubscription us "
-            + "WHERE us.user = u AND us.status = 'ACTIVE' AND us.expiresAt >= :today AND ("
+            + "WHERE us.user = u AND us.status = 'ACTIVE' ";
+    String DUE_RENEWAL_SUFFIX = " AND ("
             + "(ba.renewalRetryAt IS NULL AND NOT EXISTS (SELECT po.id FROM PaymentOrder po "
             + "WHERE po.billingAgreement = ba AND po.userSubscription = us "
             + "AND po.purpose = 'RENEWAL' AND po.billingPeriodStart = ba.nextBillingAt)) "
@@ -56,6 +57,15 @@ public interface BillingAgreementRepository extends JpaRepository<BillingAgreeme
             + "AND succeeded.purpose = 'RENEWAL' "
             + "AND succeeded.billingPeriodStart = ba.nextBillingAt "
             + "AND succeeded.status = 'PROVIDER_SUCCEEDED'))";
+
+    String DUE_RENEWAL_FROM = DUE_RENEWAL_PREFIX + " AND us.expiresAt >= :today " + DUE_RENEWAL_SUFFIX;
+
+    @Query("SELECT ba.id" + DUE_RENEWAL_PREFIX
+            + " AND us.expiresAt = ba.nextBillingAt AND (us.expiresAt >= :today OR ba.renewalRetryAt IS NOT NULL) "
+            + DUE_RENEWAL_SUFFIX + " AND ba.id > :lastSeenID ORDER BY ba.id ASC")
+    List<Long> findSalesDueRenewalIDs(@Param("status") BillingAgreementStatus status,
+            @Param("today") LocalDate today, @Param("oldestRetryPeriod") LocalDate oldestRetryPeriod,
+            @Param("lastSeenID") Long lastSeenID, Pageable pageable);
 
     @EntityGraph(attributePaths = {"user"})
     Optional<BillingAgreement> findByUserAndProvider(User user, PaymentProviderType provider);

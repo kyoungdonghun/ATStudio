@@ -1,3 +1,4 @@
+import { isReadOnlyCandidate } from '@/config/appMode';
 /** Screen 20: Notice list */
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -11,7 +12,9 @@ import Pagination from '@/components/ui/Pagination';
 import styles from './NoticeListPage.module.css';
 
 export default function NoticeListPage() {
-  const canManage = useAuthStore((state) => state.role === 'ADMIN' && !!state.accessToken);
+  const canManage = useAuthStore(
+    (state) => !isReadOnlyCandidate() && state.role === 'ADMIN' && !!state.accessToken,
+  );
   const [searchParams, setSearchParams] = useSearchParams();
   const [notices, setNotices] = useState<Notice[]>([]);
   const [pageInfo, setPageInfo] = useState<PageInfo | null>(null);

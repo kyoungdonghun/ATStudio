@@ -76,6 +76,22 @@ describe('WhitelistChannelManagePage persisted URL defense', () => {
     vi.unstubAllEnvs();
   });
 
+  it.each(['sales-integrated', 'sales-candidate'])(
+    'distinguishes past registration records from CSV creation in %s',
+    async (mode) => {
+      vi.stubEnv('VITE_APP_MODE', mode);
+      mocks.fetchChannels.mockResolvedValue(
+        channelPage({ ...unsafeChannel, status: 'REGISTERED' }),
+      );
+      render(<WhitelistChannelManagePage />);
+      const row = (await screen.findByText(unsafeChannel.channelName)).closest('tr')!;
+      expect(within(row).getByText('등록 완료 (내부 기록)', { selector: 'span' })).toBeVisible();
+      expect(within(row).getByRole('combobox')).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'CSV 내보내기' })).toBeDisabled();
+      expect(screen.getAllByRole('combobox')[0]).toHaveTextContent('CSV 생성');
+    },
+  );
+
   it('explains B2 internal CSV scope and state transitions before any export', async () => {
     vi.stubEnv('VITE_APP_MODE', 'b2-test');
     mocks.fetchChannels.mockResolvedValue(channelPage(unsafeChannel));

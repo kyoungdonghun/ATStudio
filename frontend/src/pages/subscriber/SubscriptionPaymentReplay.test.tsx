@@ -30,15 +30,18 @@ vi.mock('@/store/toastStore', () => ({
     selector({ show: showToastMock }),
 }));
 
+const member = { user: { userType: 'INDIVIDUAL', id: 7 }, accessToken: 'session-fixture' };
 vi.mock('@/store/authStore', () => ({
   getAuthSessionGeneration: () => 1,
   isAuthSessionCurrent: (generation: number) => generation === 1,
-  useAuthStore: (selector: (state: { user: { userType: 'INDIVIDUAL' } }) => unknown) =>
-    selector({ user: { userType: 'INDIVIDUAL' } }),
+  useAuthStore: Object.assign((selector: (state: typeof member) => unknown) => selector(member), {
+    getState: () => member,
+  }),
 }));
 
 describe('SubscriptionPaymentPage callback history', () => {
   beforeEach(() => {
+    localStorage.setItem('accessToken', member.accessToken);
     confirmBillingAgreementMock.mockReset();
     confirmBillingAgreementMock.mockResolvedValue({ orderStatus: 'DONE' });
     fetchPaymentCommandOutcomeMock.mockReset();
@@ -52,16 +55,19 @@ describe('SubscriptionPaymentPage callback history', () => {
     fetchMySubscriptionMock.mockReset();
     fetchMySubscriptionMock.mockResolvedValue({
       id: 100,
-      subscription: { id: 1 },
+      userId: member.user.id,
+      subscription: { id: 1, userType: member.user.userType },
       billingCycle: 'MONTHLY',
       status: 'ACTIVE',
     });
     fetchMyBillingAgreementMock.mockReset();
     fetchMyBillingAgreementMock.mockResolvedValue({
+      provider: 'TOSS',
       status: 'ACTIVE',
       subscription: {
         id: 100,
-        subscription: { id: 1 },
+        userId: member.user.id,
+        subscription: { id: 1, userType: member.user.userType },
         billingCycle: 'MONTHLY',
         status: 'ACTIVE',
       },
@@ -141,8 +147,15 @@ describe('SubscriptionPaymentPage callback history', () => {
     fetchMyBillingAgreementMock.mockImplementationOnce(async () => {
       await pending;
       return {
+        provider: 'TOSS',
         status: 'ACTIVE',
-        subscription: { id: 100, subscription: { id: 1 }, billingCycle: 'MONTHLY' },
+        subscription: {
+          id: 100,
+          userId: member.user.id,
+          subscription: { id: 1, userType: member.user.userType },
+          billingCycle: 'MONTHLY',
+          status: 'ACTIVE',
+        },
       };
     });
     const router = createMemoryRouter(

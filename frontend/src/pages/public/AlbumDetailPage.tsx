@@ -1,3 +1,4 @@
+import { isReadOnlyCandidate } from '@/config/appMode';
 /** Screen L-3: Album detail */
 import { useEffect, useRef, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
@@ -193,7 +194,7 @@ export default function AlbumDetailPage() {
             >
               {'\u25B6'}&nbsp;&nbsp;전체 재생
             </button>
-            {isAuthenticated && (
+            {!isReadOnlyCandidate() && isAuthenticated && (
               <button
                 className={`${styles.btnLike} ${likedAlbumIds.has(album.id) ? styles.btnLikeActive : ''}`}
                 onClick={() => {
@@ -274,7 +275,7 @@ export default function AlbumDetailPage() {
                   <td className={styles.tdOrder}>{t.order + 1}</td>
                   <td className={styles.tdActions}>
                     <div className={styles.tdActionsInner}>
-                      {isAuthenticated ? (
+                      {isReadOnlyCandidate() ? null : isAuthenticated ? (
                         <>
                           <button
                             className={`${styles.trActBtn} ${likedIds.has(t.trackId) ? styles.trActBtnActive : ''}`}

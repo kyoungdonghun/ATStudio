@@ -526,6 +526,24 @@ describe('PaymentOperationsPage latest-request-wins', () => {
     setDefaultReadResults();
   });
 
+  describe('integrated sales', () => {
+    beforeEach(() => {
+      vi.stubEnv('VITE_APP_MODE', 'sales-integrated');
+      return () => vi.unstubAllEnvs();
+    });
+
+    it('holds settlement writes while loading history', async () => {
+      const view = await openSettlements();
+      expect(view.container.querySelector('input[type=file]')).toBeDisabled();
+      expect(screen.getByRole('button', { name: '누락 후보 확인' })).toBeDisabled();
+    });
+    it('retains refund previews but holds approval and execution', async () => {
+      await openRefunds([refund('REQUESTED'), refund('APPROVED', { id: 52 })]);
+      expect(screen.getByRole('button', { name: '환불 미리보기' })).toBeEnabled();
+      for (const button of await screen.findAllByRole('button', { name: /^(승인|실행)$/ }))
+        expect(button).toBeDisabled();
+    });
+  });
   it('shows the settlement note security hint and keeps the optional note as plain text', async () => {
     await openSettlements();
 

@@ -14,26 +14,36 @@ dependencies:
 
 # Offline Deployment Template Audit
 
-## B2 local sales candidate preparation
+## Local sales candidate preparation
 
-Run the Gradle `prepareSalesCandidate` task from the repository root. It runs the
-existing public-template audit together with the candidate's consent-binding and
-Toss field checks before packaging the Spring Boot JAR. Python 3 must be on PATH.
-For a local payment-disabled rehearsal in PowerShell:
+Use the explicit candidate flag for the local, payment-disabled preview.
+From the repository root in PowerShell with Python 3 on PATH, run
 
 ```powershell
-'APP_CONSENT_POLICY_BIND_AT_SIGNUP=true' | .\gradlew.bat --offline --no-configuration-cache prepareSalesCandidate
+'APP_CONSENT_POLICY_BIND_AT_SIGNUP=true' | .\gradlew.bat --offline --no-configuration-cache -PsalesCandidate=true prepareSalesCandidate
 ```
 
-For a synthetic billing rehearsal, select `-PsalesPaymentMode=test` and pipe
+This checks the public template, consent setting and payment-off inputs before
+creating the `*-sales-candidate.jar` file with its own guarded entry point.
+Use only this archive in an isolated test workspace. Configure a disposable
+loopback database and pre-create separate `public` and `private` directories
+under a common fixture folder inside the JVM temporary directory. Pass their
+absolute paths with explicit roots required. Keep continuity and capture paths
+unset. See the [review and runtime prerequisites](../../deliverables/agent/WI-20261219-ATS-024-evidence-pack.md).
+Do not combine this candidate with B2 mode, payment credentials or live data.
+
+To validate synthetic billing fields separately, run
+`checkSalesCandidate -PsalesPaymentMode=test` without the candidate build
+flag and pipe
 the consent setting plus the selected `APP_BASE_URL`, `TOSS_CLIENT_KEY`,
 `TOSS_SECRET_KEY`, `TOSS_BILLING_AUTH_SUCCESS_URL` and `TOSS_BILLING_AUTH_FAIL_URL`
-assignments to the same task. Include any overridden Toss endpoint fields as well.
+assignments to this check. Include any overridden Toss endpoint fields as well.
 Use only the selected fields from the same configuration source intended for
 the candidate. Supply secret-bearing values by protected pipe, not CLI arguments.
 The checker expects single-line KEY=value entries and never writes their values.
-An explicit `live` mode validates field shape offline; it grants no authority
-to deploy or charge. For each run use the process exit status; an older JAR may
+An explicit `live` mode validates field shape offline. The standalone check
+creates no archive and grants no authority to deploy or charge.
+For each run use the process exit status. An older JAR may
 still exist after a failed run. Ordinary `bootJar` and pilot preparation use
 their existing behavior.
 

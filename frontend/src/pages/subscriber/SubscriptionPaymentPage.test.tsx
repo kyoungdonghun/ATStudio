@@ -4,6 +4,26 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SubscriptionPaymentPage from '@/pages/subscriber/SubscriptionPaymentPage';
 
+import { cancellationMethod, purchaseConfirmations, renewalConsent } from '@/utils/purchaseTerms';
+const recordConsent = vi.hoisted(() => vi.fn());
+const quote = {
+  quoteId: 'quote-1',
+  planName: 'STANDARD',
+  userType: 'INDIVIDUAL',
+  downloadPerDay: 5,
+  maxWhitelistChannels: 1,
+  maxPlaylists: 3,
+  termsVersion: 'terms-v1',
+  rightsVersion: 'candidate-rights-20261219',
+  priceVersion: 'price-v1',
+  monthlyListPrice: 9900,
+  nextAmount: 9900,
+  rightsScope: '개인 채널 일반 영상',
+  cancellationMethod,
+  renewalConsent,
+  confirmations: purchaseConfirmations,
+};
+
 const navigateMock = vi.hoisted(() => vi.fn());
 const toastShowMock = vi.hoisted(() => vi.fn());
 const fetchSubscriptionPlansMock = vi.hoisted(() => vi.fn());
@@ -19,9 +39,11 @@ const firstAttemptKey = '11111111-1111-4111-8111-111111111111';
 const replacementAttemptKey = '22222222-2222-4222-8222-222222222222';
 
 const authState: {
-  user: { userType: 'INDIVIDUAL' | 'BUSINESS' };
+  user: { id: number; userType: 'INDIVIDUAL' | 'BUSINESS' };
+  accessToken: string;
 } = {
-  user: { userType: 'INDIVIDUAL' },
+  user: { id: 1, userType: 'INDIVIDUAL' },
+  accessToken: 'synthetic-owner',
 };
 
 vi.mock('react-router-dom', async () => {
@@ -40,7 +62,10 @@ vi.mock('@/store/toastStore', () => ({
 vi.mock('@/store/authStore', () => ({
   getAuthSessionGeneration: () => currentSession,
   isAuthSessionCurrent: (generation: number) => generation === currentSession,
-  useAuthStore: (selector: (state: typeof authState) => unknown) => selector(authState),
+  useAuthStore: Object.assign(
+    (selector: (state: typeof authState) => unknown) => selector(authState),
+    { getState: () => authState },
+  ),
 }));
 
 vi.mock('@/api/subscriptions', () => ({
@@ -48,6 +73,7 @@ vi.mock('@/api/subscriptions', () => ({
 }));
 
 vi.mock('@/api/payments', () => ({
+  recordPurchaseConsent: recordConsent,
   prepareBillingAgreement: (...args: unknown[]) => prepareBillingAgreementMock(...args),
   confirmBillingAgreement: (...args: unknown[]) => confirmBillingAgreementMock(...args),
   fetchPaymentCommandOutcome: (...args: unknown[]) => fetchPaymentCommandOutcomeMock(...args),
@@ -72,6 +98,7 @@ function preparedResponse(
   overrides: Record<string, unknown> = {},
   checkoutOverrides: Record<string, unknown> = {},
 ): Record<string, unknown> {
+  const origin = overrides.purchaseQuote ? window.location.origin : 'http://localhost:5173';
   return {
     orderId: 'ATS-BILL-1',
     provider: 'TOSS',
@@ -87,8 +114,8 @@ function preparedResponse(
       type: 'TOSS_BILLING_AUTH',
       clientKey: 'test_ck_billing',
       customerKey: 'ats_billing_customer_1',
-      successUrl: 'http://localhost:5173/subscriptions/checkout/success',
-      failUrl: 'http://localhost:5173/subscriptions/checkout/fail',
+      successUrl: origin + '/subscriptions/checkout/success',
+      failUrl: origin + '/subscriptions/checkout/fail',
       method: 'CARD',
       ...checkoutOverrides,
     },
@@ -97,13 +124,20 @@ function preparedResponse(
 }
 
 describe('SubscriptionPaymentPage', () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-05-16T23:00:00+09:00'));
     currentSession = 1;
     sessionStorage.clear();
+    authState.user.id = 1;
+    localStorage.setItem('accessToken', authState.accessToken);
     authState.user.userType = 'INDIVIDUAL';
+    recordConsent.mockReset().mockResolvedValue(quote.quoteId);
     navigateMock.mockReset();
     toastShowMock.mockReset();
     fetchSubscriptionPlansMock.mockReset();
@@ -153,7 +187,8 @@ describe('SubscriptionPaymentPage', () => {
     });
     fetchMySubscriptionMock.mockResolvedValue({
       id: 100,
-      subscription: { id: 1, name: 'STANDARD' },
+      userId: 1,
+      subscription: { id: 1, name: 'STANDARD', userType: 'INDIVIDUAL' },
       billingCycle: 'MONTHLY',
       status: 'ACTIVE',
       startedAt: '2026-05-16',
@@ -171,7 +206,8 @@ describe('SubscriptionPaymentPage', () => {
       cancelledAt: null,
       subscription: {
         id: 100,
-        subscription: { id: 1, name: 'STANDARD' },
+        userId: 1,
+        subscription: { id: 1, name: 'STANDARD', userType: 'INDIVIDUAL' },
         billingCycle: 'MONTHLY',
         status: 'ACTIVE',
       },
@@ -229,6 +265,7 @@ describe('SubscriptionPaymentPage', () => {
       '외부 게시·납품·광고에는 정식 이용권이 필요합니다.',
     );
     expect(screen.getByText(/테스트 환경에서 첫 결제/)).toHaveTextContent('실제 청구는 없습니다');
+    expect(screen.getByRole('note')).toHaveTextContent('원본 다운로드·재다운로드는 중단');
     const submit = screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' });
     const checks = screen.getAllByRole('checkbox');
     expect(checks).toHaveLength(5);
@@ -434,18 +471,234 @@ describe('SubscriptionPaymentPage', () => {
     async (cycle, amount, price, period) => {
       vi.stubEnv('VITE_APP_MODE', 'full');
       prepareBillingAgreementMock.mockResolvedValue(
-        preparedResponse({ billingCycle: cycle, amount }, { clientKey: 'live_ck_fixture' }),
+        preparedResponse(
+          { billingCycle: cycle, amount, purchaseQuote: { ...quote, nextAmount: 12345 } },
+          { clientKey: 'live_ck_fixture' },
+        ),
       );
       renderPage(
         `/subscriptions/checkout?planId=1&userType=INDIVIDUAL&billingCycle=${cycle}&purpose=SUBSCRIBE`,
       );
       const notice = await screen.findByText(/실제 첫 결제가 진행됩니다/);
+      expect(screen.getByText('월 정상가')).toBeVisible();
+      expect(screen.getByText(/하루 5곡/)).toHaveTextContent('화이트리스트 채널 1개');
+      expect(screen.getByText(/하루 5곡/)).toHaveTextContent('재생목록 3개');
+      expect(Boolean(screen.queryByText(/월 환산액은 가격 비교용/))).toBe(cycle === 'YEARLY');
+      expect(screen.getByText(/실패가 확인된 경우에만/)).toHaveTextContent('실제 승인일부터');
+      expect(screen.getByText(/마지막 유료 이용일/)).toHaveTextContent('유예 없이');
+      if (cycle === 'YEARLY') {
+        expect(screen.getByText(/한국 시각으로 환불 신청/)).toHaveTextContent('온전히 지난 개월');
+        expect(screen.getByText(/한국 시각으로 환불 신청/)).toHaveTextContent('원래 갱신일부터');
+      }
+      expect(screen.getByText('다음 결제 예정액')).toBeVisible();
+      expect(screen.getByText(/요금 인상/)).toHaveTextContent('별도로 동의');
+      expect(screen.getByText(/해지하면 다음 결제/)).toHaveTextContent('환불은 별도로 신청');
+      expect(notice).not.toHaveTextContent('자동결제됩니다.');
+      expect(screen.getByText('₩12,345')).toBeVisible();
+      expect(screen.getByText(/개인 채널/)).toBeVisible();
       expect(notice).toHaveTextContent(String(price));
       expect(notice).toHaveTextContent(String(period));
       expect(screen.queryByText(/테스트 환경/)).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' })).toBeDisabled();
       expect(window.TossPayments).not.toHaveBeenCalled();
       expect(screen.queryByText(/live_ck_fixture/)).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    undefined,
+    { ...quote, confirmations: quote.confirmations.slice(1) },
+    { ...quote, renewalConsent: quote.confirmations[0] },
+    { ...quote, nextAmount: -1 },
+    { ...quote, monthlyListPrice: 1 },
+    { ...quote, priceVersion: '' },
+    { ...quote, planName: 'PREMIUM' },
+    { ...quote, userType: 'BUSINESS' },
+    { ...quote, rightsScope: '기업·브랜드·광고 콘텐츠' },
+    { ...quote, downloadPerDay: -1 },
+    { ...quote, maxWhitelistChannels: 2 },
+    { ...quote, maxPlaylists: 4 },
+  ])('rejects missing or inconsistent LIVE quote %#', async (purchaseQuote) => {
+    vi.stubEnv('VITE_APP_MODE', 'full');
+    prepareBillingAgreementMock.mockResolvedValue(
+      preparedResponse({ purchaseQuote }, { clientKey: 'live_ck_fixture' }),
+    );
+    renderPage();
+    await waitFor(() =>
+      expect(toastShowMock).toHaveBeenCalledWith('error', expect.stringContaining('준비 응답')),
+    );
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(recordConsent).not.toHaveBeenCalled();
+    expect(requestBillingAuthMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['expired KST', { expiresAt: '2026-05-16T23:00:00' }, {}],
+    ['invalid calendar', { expiresAt: '2027-02-29T23:10:00' }, {}],
+    ['past renewal', { expectedNextBillingDate: '2026-05-16' }, {}],
+    [
+      'foreign callback',
+      {},
+      { successUrl: 'https://other.invalid/subscriptions/checkout/success' },
+    ],
+    [
+      'callback with purpose',
+      {},
+      {
+        failUrl: window.location.origin + '/subscriptions/checkout/fail?purpose=BILLING_AGREEMENT',
+      },
+    ],
+  ] as const)('rejects a quoted checkout with %s', async (_label, fields, checkout) => {
+    prepareBillingAgreementMock.mockResolvedValue(
+      preparedResponse({ purchaseQuote: quote, ...fields }, checkout),
+    );
+    renderPage();
+    await screen.findByText('오류');
+    expect(toastShowMock).toHaveBeenCalledWith('error', expect.stringContaining('준비 응답'));
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(recordConsent).not.toHaveBeenCalled();
+    expect(requestBillingAuthMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['before consent', 'during consent', 'other tab'])(
+    'abandons stale authorization %s',
+    async (change) => {
+      prepareBillingAgreementMock.mockResolvedValue(preparedResponse({ purchaseQuote: quote }));
+      const expire = () =>
+        vi.mocked(Date.now).mockReturnValue(Date.parse('2026-05-16T23:10:00+09:00'));
+      recordConsent.mockImplementationOnce(async () => {
+        if (change === 'during consent') expire();
+        return quote.quoteId;
+      });
+      renderPage();
+      for (const box of await screen.findAllByRole('checkbox')) fireEvent.click(box);
+      if (change === 'before consent') expire();
+      if (change === 'other tab') localStorage.setItem('accessToken', 'other-member');
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: /첫 결제하기/ })));
+      expect(recordConsent).toHaveBeenCalledTimes(change === 'during consent' ? 1 : 0);
+      expect(requestBillingAuthMock).not.toHaveBeenCalled();
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    'match',
+    'other order',
+    'other member',
+    'amount',
+    'duplicate marker',
+    'missing marker',
+    'lost storage',
+    'expired return',
+    'cancelled',
+  ])(
+    'binds the authentication return to the current member and accepted order quote (%s)',
+    async (scenario) => {
+      prepareBillingAgreementMock.mockResolvedValue(preparedResponse({ purchaseQuote: quote }));
+      const page = renderPage();
+      for (const box of await screen.findAllByRole('checkbox')) fireEvent.click(box);
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: /첫 결제하기/ })));
+      expect(requestBillingAuthMock).toHaveBeenCalledOnce();
+      const url = new URL(requestBillingAuthMock.mock.calls[0][0].successUrl);
+      expect(url.toString()).not.toContain(quote.quoteId);
+      expect(url.searchParams.get('purchase')).toBe('1');
+      page.unmount();
+      url.searchParams.set('authKey', 'auth-fixture');
+      url.searchParams.set('customerKey', 'customer-fixture');
+      if (scenario === 'other order') url.searchParams.set('orderId', 'order-2');
+      if (scenario === 'other member') authState.user.id = 2;
+      if (scenario === 'amount') url.searchParams.set('amount', '10000');
+      if (scenario === 'duplicate marker') url.searchParams.append('purchase', '1');
+      if (scenario === 'missing marker') url.searchParams.delete('purchase');
+      if (scenario === 'lost storage') sessionStorage.clear();
+      if (scenario === 'expired return') {
+        vi.mocked(Date.now).mockReturnValue(Date.parse('2026-05-16T23:10:00+09:00'));
+      }
+      if (scenario === 'cancelled') {
+        fetchPaymentCommandOutcomeMock.mockResolvedValueOnce({
+          purpose: 'SUBSCRIBE',
+          orderStatus: 'CANCELLED',
+        });
+        const failure = renderPage('/subscriptions/checkout/fail' + url.search);
+        await screen.findByRole('alert');
+        expect(confirmBillingAgreementMock).not.toHaveBeenCalled();
+        failure.unmount();
+      }
+      renderPage(url.pathname + url.search);
+      if (scenario === 'match') {
+        expect(confirmBillingAgreementMock).toHaveBeenCalledExactlyOnceWith({
+          orderId: 'ATS-BILL-1',
+          authKey: 'auth-fixture',
+          customerKey: 'customer-fixture',
+          amount: 9900,
+          quoteId: quote.quoteId,
+        });
+        await waitFor(() => expect(fetchPaymentCommandOutcomeMock).toHaveBeenCalledOnce());
+      } else {
+        expect(await screen.findByRole('alert')).toHaveTextContent('인증 정보가 올바르지 않습니다');
+        if (['other member', 'lost storage', 'expired return'].includes(scenario)) {
+          fireEvent.click(screen.getByRole('button', { name: '상태 다시 확인' }));
+          await waitFor(() => expect(fetchMyBillingAgreementMock).toHaveBeenCalledOnce());
+          if (scenario === 'other member') {
+            expect(await screen.findByRole('alert')).toHaveTextContent('작업을 다시 실행하지');
+            expect(navigateMock).not.toHaveBeenCalledWith('/subscriptions/manage', {
+              replace: true,
+            });
+          } else {
+            await waitFor(() =>
+              expect(navigateMock).toHaveBeenCalledWith('/subscriptions/manage', { replace: true }),
+            );
+          }
+        }
+        expect(confirmBillingAgreementMock).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it('rejects a paid quote in B2 before consent or provider authorization', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'b2-test');
+    prepareBillingAgreementMock.mockResolvedValue(preparedResponse({ purchaseQuote: quote }));
+    renderPage();
+    await screen.findByText('오류');
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(recordConsent).not.toHaveBeenCalled();
+    expect(requestBillingAuthMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['success', 'mismatch', 'session change', 'failure'])(
+    'waits for matching order consent before card auth (%s)',
+    async (result) => {
+      vi.stubEnv('VITE_APP_MODE', 'full');
+      prepareBillingAgreementMock.mockResolvedValue(preparedResponse({ purchaseQuote: quote }));
+      let finish!: (value: string) => void;
+      const pending = new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+      recordConsent.mockImplementation(async () => {
+        const value = await pending;
+        if (result === 'failure') throw new Error('failed');
+        return value;
+      });
+      renderPage();
+      const boxes = await screen.findAllByRole('checkbox');
+      expect(boxes).toHaveLength(6);
+      const submit = screen.getByRole('button', { name: '결제수단 등록 및 첫 결제하기' });
+      for (const box of boxes) {
+        expect(submit).toBeDisabled();
+        fireEvent.click(box);
+      }
+      fireEvent.click(submit);
+      fireEvent.click(submit);
+      expect(recordConsent).toHaveBeenCalledExactlyOnceWith({
+        orderId: 'ATS-BILL-1',
+        quoteId: quote.quoteId,
+        confirmations: [true, true, true, true, true],
+        renewalAccepted: true,
+      });
+      expect(window.TossPayments).not.toHaveBeenCalled();
+      if (result === 'session change') currentSession++;
+      await act(async () => finish(result === 'mismatch' ? 'another' : quote.quoteId));
+      expect(requestBillingAuthMock).toHaveBeenCalledTimes(result === 'success' ? 1 : 0);
     },
   );
 
@@ -1010,7 +1263,8 @@ describe('SubscriptionPaymentPage', () => {
 
     fetchMySubscriptionMock.mockResolvedValueOnce({
       id: 100,
-      subscription: { id: 1, name: 'STANDARD' },
+      userId: 1,
+      subscription: { id: 1, name: 'STANDARD', userType: 'INDIVIDUAL' },
       billingCycle: 'MONTHLY',
       status: 'ACTIVE',
     });
@@ -1472,6 +1726,7 @@ describe('SubscriptionPaymentPage', () => {
   it.each([
     ['missing', ''],
     ['empty', '&amount='],
+    ['nonzero card registration', '&amount=9900&purpose=BILLING_AGREEMENT'],
     ['negative', '&amount=-1'],
     ['fractional', '&amount=1.5'],
     ['duplicate', '&amount=9900&amount=9901'],

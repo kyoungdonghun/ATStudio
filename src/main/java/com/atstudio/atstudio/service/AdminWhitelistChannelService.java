@@ -74,6 +74,8 @@ public class AdminWhitelistChannelService {
     private final UserRepository userRepository;
     private final UserSubscriptionRepository userSubscriptionRepository;
     private final WhitelistExportProperties whitelistExportProperties;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LicenseEvidence evidence;
 
     static boolean isStatusTransitionAllowed(
             WhitelistChannelStatus source,
@@ -132,6 +134,9 @@ public class AdminWhitelistChannelService {
             throw new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION);
         }
 
+        if (evidence != null && targetStatus == WhitelistChannelStatus.REGISTERED) {
+            requireRegistrationGrant(channel.getUser());
+        }
         boolean wasPrimary = channel.isPrimary();
         if (targetStatus == WhitelistChannelStatus.REMOVAL_REQUESTED) {
             channel.requestRemoval();
@@ -180,6 +185,15 @@ public class AdminWhitelistChannelService {
                         .filter(channel -> matchesExportScope(channel, request.status(), keyword))
                         .toList();
 
+        // Check every registration before saving the batch. Removals and immutable batch recovery stay available.
+        Map<Long, LicenseEvidence.Grant> grants = new java.util.HashMap<>();
+        if (evidence != null) {
+            for (var channel : channels) {
+                if (requiresRegistrationGrant(channel.getStatus())) {
+                    grants.computeIfAbsent(channel.getUser().getId(), ignored -> requireRegistrationGrant(channel.getUser()));
+                }
+            }
+        }
         User admin = userRepository.findById(userDetails.getId())
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
         LocalDateTime exportedAt = LocalDateTime.now();
@@ -196,8 +210,9 @@ public class AdminWhitelistChannelService {
         List<WhitelistExportItem> items = new ArrayList<>(channels.size());
         for (int index = 0; index < channels.size(); index++) {
             WhitelistChannel channel = channels.get(index);
-            UserSubscription subscription = activeSubscription(channel.getUser());
             WhitelistChannelStatus statusAtExport = channel.getStatus();
+            var paid = requiresRegistrationGrant(statusAtExport) ? grants.get(channel.getUser().getId()) : null;
+            UserSubscription subscription = activeSubscription(channel.getUser());
             items.add(WhitelistExportItem.builder()
                     .batch(batch)
                     .whitelistChannel(channel)
@@ -209,7 +224,8 @@ public class AdminWhitelistChannelService {
                     .youtubeHandleSnapshot(channel.getYoutubeHandle())
                     .channelUrlSnapshot(channel.getChannelUrl())
                     .youtubeChannelIdSnapshot(channel.getYoutubeChannelId())
-                    .planNameSnapshot(subscription != null ? subscription.getSubscription().getName() : null)
+                    .planNameSnapshot(paid != null ? paid.terms().planName()
+                            : subscription != null ? subscription.getSubscription().getName() : null)
                     .billingCycleSnapshot(subscription != null ? subscription.getBillingCycle() : null)
                     .requestedAtSnapshot(channel.getRequestedAt())
                     .exportedAtSnapshot(exportedAt)
@@ -299,7 +315,27 @@ public class AdminWhitelistChannelService {
     }
 
     private UserSubscription activeSubscription(User user) {
-        return userSubscriptionRepository.findActiveByUser(user, LocalDate.now()).orElse(null);
+        LocalDate today = evidence == null ? LocalDate.now() : LocalDate.now(PilotAccess.SEOUL);
+        return userSubscriptionRepository.findActiveByUser(user, today)
+                .filter(period -> evidence == null || evidence.inspect(user, period, today).isPresent())
+                .orElse(null);
+    }
+
+    private static boolean requiresRegistrationGrant(WhitelistChannelStatus status) {
+        return status == WhitelistChannelStatus.PENDING || status == WhitelistChannelStatus.EXPORTED
+                || status == WhitelistChannelStatus.REGISTERED || status == WhitelistChannelStatus.REVISION_REQUESTED;
+    }
+
+    private LicenseEvidence.Grant requireRegistrationGrant(User user) {
+        LocalDate today = LocalDate.now(PilotAccess.SEOUL);
+        var period = userSubscriptionRepository.findActiveByUserForUpdate(user, today)
+                .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
+        var grant = evidence.grant(user, period, today);
+        if (grant.maxWhitelistChannels() < 1 || whitelistChannelRepository.countByUserAndStatusIn(
+                user, WhitelistChannelService.PLAN_LIMIT_STATUSES) > grant.maxWhitelistChannels()) {
+            throw new BusinessException(BUSINESS_ERROR.WHITELIST_CHANNEL_LIMIT_EXCEEDED);
+        }
+        return grant;
     }
 
     private boolean matchesExportScope(

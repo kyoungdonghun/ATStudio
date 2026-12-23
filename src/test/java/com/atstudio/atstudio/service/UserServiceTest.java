@@ -84,6 +84,52 @@ class UserServiceTest {
 
     @InjectMocks UserService userService;
 
+    @Test
+    void salesSignupRequiresLiteralAdultDeclarationBeforeSavingOrSendingMail() throws Exception {
+        try (var mode = mockStatic(com.atstudio.atstudio.config.SalesDomain.class)) {
+            mode.when(() -> com.atstudio.atstudio.config.SalesDomain.enabled(UserService.class.getClassLoader()))
+                    .thenReturn(true);
+            var request = buildRegisterRequest("buyer@example.invalid", "Buyer14");
+            request.setAgeConfirmed(true);
+            var json = new tools.jackson.databind.ObjectMapper().readerForUpdating(request);
+            for (var payload : java.util.List.of("{}", "{\"adultConfirmed\":false}", "{\"adultConfirmed\":null}",
+                    "{\"adultConfirmed\":1}", "{\"adultConfirmed\":\"true\"}")) {
+                json.readValue(payload);
+                assertThatThrownBy(() -> userService.register(request))
+                        .isInstanceOf(BusinessException.class)
+                        .satisfies(error -> assertThat(((BusinessException) error).getErrorCode())
+                                .isEqualTo(BUSINESS_ERROR.INVALID_ARGUMENT));
+            }
+            verifyNoInteractions(userRepository, userConsentRepository, emailService);
+            json.readValue("{\"adultConfirmed\":true}");
+            assertThat(request.getAdultConfirmed()).isTrue();
+        }
+    }
+
+    @Test
+    void b2StillRequiresItsOwnDeclarationEvenWhenTheSalesFieldIsTrue() {
+        try (var marker = mockStatic(B2TestRelease.class)) {
+            marker.when(B2TestRelease::packaged).thenReturn(true);
+            var request = buildRegisterRequest("buyer@example.invalid", "Buyer14");
+            request.setAdultConfirmed(true);
+            assertThatThrownBy(() -> userService.register(request))
+                    .isInstanceOfSatisfying(BusinessException.class, failure ->
+                            assertThat(failure.getErrorCode()).isEqualTo(BUSINESS_ERROR.INVALID_ARGUMENT));
+            verifyNoInteractions(userRepository, userConsentRepository, emailService);
+        }
+    }
+
+    @Test
+    void salesWithdrawalStopsBeforeAccountBillingOrEvidenceChanges() {
+        try (var mode = org.mockito.Mockito.mockStatic(com.atstudio.atstudio.config.SalesDomain.class)) {
+            mode.when(() -> com.atstudio.atstudio.config.SalesDomain.enabled(UserService.class.getClassLoader()))
+                    .thenReturn(true);
+            assertThatThrownBy(() -> userService.withdraw(1L, null)).isInstanceOf(BusinessException.class);
+            org.mockito.Mockito.verifyNoInteractions(userRepository, billingAgreementRepository, paymentOrderRepository,
+                    userSubscriptionRepository, trackDownloadRepository, licenseRepository, eventPublisher);
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"true,true", "true,false", "false,true", "false,false"})
     void optionalCompanyPhoneIsNotCollectedInTrial(boolean trialMode, boolean supplied) {

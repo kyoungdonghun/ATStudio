@@ -1,3 +1,4 @@
+import { isSalesCandidate, isReadOnlyCandidate } from '@/config/appMode';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   approveAdminSubscriptionCorrection,
@@ -757,7 +758,12 @@ export default function UserSubscriptionCorrectionModal({
 
   const stage = workflowStage(correction, preview !== null);
   const openLookupReady = openLookupState === 'ready';
-  const locked = correction !== null || busy === 'request' || !openLookupReady || !!unknownOutcome;
+  const locked =
+    isReadOnlyCandidate() ||
+    correction !== null ||
+    busy === 'request' ||
+    !openLookupReady ||
+    !!unknownOutcome;
   const hasPendingChange = correction
     ? correction.beforePendingSubscriptionId !== null
     : target.pendingSubscriptionId !== null;
@@ -779,41 +785,51 @@ export default function UserSubscriptionCorrectionModal({
             <strong>{target.userNickname ?? `사용자 #${target.userId}`}</strong>
             <span>구독 #{target.id}</span>
           </div>
-
-          <ol className={styles.stageList} aria-label="구독 이용권 조정 단계">
-            {['미리보기', '요청 생성', '승인', '실행'].map((label, index) => (
-              <li
-                key={label}
-                className={
-                  index < stage ? styles.stageComplete : index === stage ? styles.stageActive : ''
-                }
-                aria-current={index === stage ? 'step' : undefined}
-              >
-                <span>{index + 1}</span>
-                {label}
-              </li>
-            ))}
-          </ol>
-
-          <p className={styles.operatorNotice}>
-            같은 관리자 계정이 요청 생성, 승인, 실행을 순서대로 진행하는 단일 운영자 절차입니다. 2인
-            승인을 의미하지 않습니다.
-          </p>
-
-          <div className={styles.boundaryNotice} role="note">
-            <strong>로컬 구독 권한만 변경합니다.</strong>
-            <span>
-              외부 Toss 결제·환불, 결제사업자 빌링키 삭제, 이메일 발송은 실행하지 않습니다.
-            </span>
-          </div>
-
+          {isReadOnlyCandidate() ? (
+            <p>구독 조정 내역만 조회할 수 있습니다.</p>
+          ) : isSalesCandidate() ? (
+            <p>구독 조정 내역 조회와 미리보기만 가능합니다. 요청 생성·승인·실행은 보류 중입니다.</p>
+          ) : (
+            <>
+              {' '}
+              <ol className={styles.stageList} aria-label="구독 이용권 조정 단계">
+                {['미리보기', '요청 생성', '승인', '실행'].map((label, index) => (
+                  <li
+                    key={label}
+                    className={
+                      index < stage
+                        ? styles.stageComplete
+                        : index === stage
+                          ? styles.stageActive
+                          : ''
+                    }
+                    aria-current={index === stage ? 'step' : undefined}
+                  >
+                    <span>{index + 1}</span>
+                    {label}
+                  </li>
+                ))}
+              </ol>
+              <p className={styles.operatorNotice}>
+                같은 관리자 계정이 요청 생성, 승인, 실행을 순서대로 진행하는 단일 운영자 절차입니다.
+                2인 승인을 의미하지 않습니다.
+              </p>
+            </>
+          )}
+          {!isSalesCandidate() && (
+            <div className={styles.boundaryNotice} role="note">
+              <strong>로컬 구독 권한만 변경합니다.</strong>
+              <span>
+                외부 Toss 결제·환불, 결제사업자 빌링키 삭제, 이메일 발송은 실행하지 않습니다.
+              </span>
+            </div>
+          )}
           {openLookupState === 'loading' ? (
             <div className={styles.lookupGate} role="status">
-              진행 중 구독 이용권 조정 요청을 확인하고 있습니다. 조회가 끝날 때까지 새 요청은
-              차단됩니다.
+              진행 중 구독 이용권 조정 요청을 확인하고 있습니다.
+              {!isSalesCandidate() && ' 조회가 끝날 때까지 새 요청은 차단됩니다.'}
             </div>
           ) : null}
-
           {openLookupState === 'error' ? (
             <div className={styles.lookupGateError} role="alert">
               <span>{error}</span>
@@ -822,13 +838,11 @@ export default function UserSubscriptionCorrectionModal({
               </Button>
             </div>
           ) : null}
-
           {statusMessage ? (
             <div className={styles.lookupGate} role="status">
               {statusMessage}
             </div>
           ) : null}
-
           {unknownOutcome ? (
             <div className={styles.lookupGateError} role="alert">
               <span>{error}</span>
@@ -843,14 +857,12 @@ export default function UserSubscriptionCorrectionModal({
               </Button>
             </div>
           ) : null}
-
-          {openLookupReady && correction && isOpenCorrection(correction) ? (
+          {!isSalesCandidate() && openLookupReady && correction && isOpenCorrection(correction) ? (
             <div className={styles.resumeNotice} role="status">
               <strong>진행 중 요청 #{correction.id}을 이어서 처리합니다.</strong>
               <span>현재 단계: {CORRECTION_STATUS_LABELS[correction.status]}</span>
             </div>
           ) : null}
-
           <div className={styles.formGrid}>
             <div className={styles.modalField}>
               <label className={styles.modalLabel} htmlFor="correction-plan">
@@ -935,7 +947,6 @@ export default function UserSubscriptionCorrectionModal({
               <span className={styles.fieldHelp}>{dateHelp}</span>
             </div>
           </div>
-
           <div className={styles.checkFields}>
             <label className={styles.checkField}>
               <input
@@ -970,7 +981,6 @@ export default function UserSubscriptionCorrectionModal({
               </span>
             </label>
           </div>
-
           <div className={styles.modalField}>
             <label className={styles.modalLabel} htmlFor="correction-reason">
               운영 사유 (필수)
@@ -986,11 +996,9 @@ export default function UserSubscriptionCorrectionModal({
             />
             <span className={styles.characterCount}>{draft.reasonNote.length}/500</span>
           </div>
-
           {openLookupReady && !correction && validationError && !preview ? (
             <div className={styles.inlineHint}>{validationError}</div>
           ) : null}
-
           {preview ? (
             <section className={styles.previewSection} aria-label="구독 이용권 조정 미리보기">
               <h3>현재 상태 → 목표 상태</h3>
@@ -1050,7 +1058,6 @@ export default function UserSubscriptionCorrectionModal({
               ) : null}
             </section>
           ) : null}
-
           {correction?.status === 'REQUESTED' ? (
             <div className={styles.stageAction}>
               <p>
@@ -1064,19 +1071,18 @@ export default function UserSubscriptionCorrectionModal({
                 className={styles.modalTextarea}
                 value={approvalNote}
                 maxLength={500}
-                disabled={busy !== null || unknownOutcome !== null}
+                disabled={isSalesCandidate() || busy !== null || unknownOutcome !== null}
                 onChange={(event) => setApprovalNote(event.target.value)}
               />
               <Button
                 size="sm"
-                disabled={busy !== null || unknownOutcome !== null}
+                disabled={isSalesCandidate() || busy !== null || unknownOutcome !== null}
                 onClick={() => openConfirmation('approve')}
               >
                 승인 단계로 이동
               </Button>
             </div>
           ) : null}
-
           {correction?.status === 'APPROVED' ? (
             <div className={styles.stageAction}>
               <p>
@@ -1091,26 +1097,24 @@ export default function UserSubscriptionCorrectionModal({
                 className={styles.modalTextarea}
                 value={executionNote}
                 maxLength={500}
-                disabled={busy !== null || unknownOutcome !== null}
+                disabled={isSalesCandidate() || busy !== null || unknownOutcome !== null}
                 onChange={(event) => setExecutionNote(event.target.value)}
               />
               <Button
                 variant="danger"
                 size="sm"
-                disabled={busy !== null || unknownOutcome !== null}
+                disabled={isSalesCandidate() || busy !== null || unknownOutcome !== null}
                 onClick={() => openConfirmation('execute')}
               >
                 실행 확인
               </Button>
             </div>
           ) : null}
-
           {correction?.status === 'PROCESSING' ? (
             <div className={styles.stageAction} role="status">
               요청 #{correction.id}의 로컬 조정을 처리하고 있습니다. 중복 실행하지 마세요.
             </div>
           ) : null}
-
           {correction?.status === 'SUCCEEDED' ? (
             <div className={styles.workflowSuccess} role="status">
               <strong>구독 이용권 조정 실행 완료</strong>
@@ -1120,7 +1124,6 @@ export default function UserSubscriptionCorrectionModal({
               </span>
             </div>
           ) : null}
-
           {correction && (correction.status === 'FAILED' || correction.status === 'CANCELLED') ? (
             <div className={styles.previewRejected} role="alert">
               <strong>{correction.status === 'FAILED' ? '실행 실패' : '요청 취소됨'}</strong>
@@ -1131,7 +1134,6 @@ export default function UserSubscriptionCorrectionModal({
               </span>
             </div>
           ) : null}
-
           {error && openLookupState !== 'error' && !unknownOutcome ? (
             <div className={styles.workflowError} role="alert">
               {error}
@@ -1150,6 +1152,7 @@ export default function UserSubscriptionCorrectionModal({
                 size="sm"
                 loading={busy === 'preview'}
                 disabled={
+                  isReadOnlyCandidate() ||
                   !openLookupReady ||
                   busy !== null ||
                   unknownOutcome !== null ||
@@ -1162,7 +1165,7 @@ export default function UserSubscriptionCorrectionModal({
               <Button
                 size="sm"
                 loading={busy === 'request'}
-                disabled={busy !== null || !canRequest}
+                disabled={isSalesCandidate() || busy !== null || !canRequest}
                 onClick={() => void handleCreateRequest()}
               >
                 요청 생성

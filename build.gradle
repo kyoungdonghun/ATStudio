@@ -154,14 +154,140 @@ tasks.named('bootJar') {
     mustRunAfter checkSalesCandidate
 }
 
-// Keep the incomplete one-off maintenance sources outside the public rehearsal.
+def salesCandidate = providers.gradleProperty('salesCandidate')
+if (salesCandidate.isPresent()) {
+    if (salesCandidate.get() != 'true' || providers.gradleProperty('b2Test').isPresent() ||
+            providers.gradleProperty('salesPaymentMode').getOrElse('off') != 'off') {
+        throw new GradleException('The local sales candidate requires -PsalesCandidate=true, payment off and no b2Test')
+    }
+    sourceSets.main.java.srcDir 'src/salesCandidate/java'
+    sourceSets.test.java.srcDir 'src/salesCandidateTest/java'
+    // The safety initializer is attached to the archive, not the developer classpath.
+    tasks.matching { it.name in ['bootRun', 'bootTestRun', 'jar'] }.configureEach {
+        doFirst { throw new GradleException('Use the guarded executable sales-candidate bootJar') }
+    }
+    tasks.named('bootJar') {
+        dependsOn checkSalesCandidate
+        mainClass = 'com.atstudio.atstudio.config.SalesCandidate'
+        archiveClassifier = 'sales-candidate'
+        bootInf {
+            from('src/salesCandidate/resources') { into 'classes' }
+        }
+        doLast {
+            new java.util.zip.ZipFile(archiveFile.get().asFile).withCloseable { jar ->
+                def root = 'BOOT-INF/classes/'
+                if (!jar.getEntry(root + 'atstudio-sales-candidate') ||
+                        new java.util.jar.Manifest(jar.getInputStream(jar.getEntry('META-INF/MANIFEST.MF')))
+                                .mainAttributes.getValue('Start-Class') != 'com.atstudio.atstudio.config.SalesCandidate' ||
+                        !jar.getEntry(root + 'com/atstudio/atstudio/config/SalesCandidate.class') ||
+                        jar.getEntry(root + 'atstudio-b2-test') ||
+                        jar.entries().any { it.name.contains('/FixedTrack221') }) {
+                    throw new GradleException('Unexpected contents in the local sales candidate')
+                }
+            }
+        }
+    }
+}
+
+// Shared domain sources, never the local preview initializer.
+def salesRelease = providers.gradleProperty('salesRelease')
+if (salesRelease.isPresent()) {
+    def releaseId = providers.environmentVariable('ATS_SALES_RELEASE_ID').getOrElse('')
+    if (salesRelease.get() != 'true' || salesCandidate.isPresent() ||
+            providers.gradleProperty('b2Test').isPresent() || providers.gradleProperty('salesPaymentMode').isPresent() ||
+            !(releaseId ==~ /[a-z0-9][a-z0-9-]{7,63}/)) {
+        throw new GradleException('Use only -PsalesRelease=true with a valid ATS_SALES_RELEASE_ID')
+    }
+    def pricing = releaseId == 'ats-local-18-20261220'
+    def annual = pricing || releaseId == 'ats-local-16-20261220'
+    def journey = annual || releaseId == 'ats-local-14r-20261220'
+    def journeyBuild = pricing ? 'build/sales-journey18-java' : annual ? 'build/sales-journey16-java' : 'build/sales-journey-java'
+    def integrated = releaseId == 'ats-local-13r-20261220'
+    def pc = releaseId == 'ats-pc-15-20261220'
+    layout.buildDirectory.set(layout.projectDirectory.dir(journey ? journeyBuild : integrated ? 'build/sales-integrated-java' : pc ? 'build/sales-pc-java' : 'build/sales-release'))
+    sourceSets.main.java {
+        srcDirs 'src/salesCandidate/java', 'src/salesRelease/java'
+        exclude '**/config/SalesCandidate.java'
+    }
+    sourceSets.test.java.srcDir 'src/salesReleaseTest/java'
+    tasks.matching { it.name in ['bootRun', 'bootTestRun', 'jar'] }.configureEach {
+        doFirst { throw new GradleException('Only the guarded sales-release bootJar can run') }
+    }
+    if (pc || pricing) {
+        // Git omits empty folders and normalizes application.yml to LF.
+        // Keep the offline PC and pricing archives identical across checkouts.
+        tasks.named('processResources') {
+            filteringCharset = 'UTF-8'
+            filesMatching('application.yml') {
+                filter(org.apache.tools.ant.filters.FixCrLfFilter,
+                    eol: org.apache.tools.ant.filters.FixCrLfFilter.CrLf.newInstance('lf'), fixlast: false)
+            }
+        }
+    }
+    def identity = layout.buildDirectory.file('identity/atstudio-sales-release-id')
+    def writeIdentity = tasks.register('writeSalesReleaseId') {
+        inputs.property('releaseId', releaseId)
+        outputs.file(identity)
+        doLast { identity.get().asFile.setText(releaseId, 'UTF-8') }
+    }
+    tasks.named('bootJar') {
+        dependsOn writeIdentity
+        if (pc || pricing) includeEmptyDirs = false
+        mainClass = 'com.atstudio.atstudio.config.SalesRelease'
+        archiveClassifier = 'sales-release'
+        destinationDirectory.set(layout.projectDirectory.dir(journey ? journeyBuild + "/libs" : integrated ? 'build/sales-integrated-java/libs' : pc ? 'build/sales-pc-java/libs' : 'build/libs'))
+        bootInf {
+            from('src/salesCandidate/resources') { include 'sales-*.sql'; into 'classes' }
+            from('src/salesRelease/resources') {
+                if (!journey || pricing) exclude 'journey-routes.txt'
+                if (!pricing) exclude 'pricing-routes.txt'
+                if (!integrated) exclude 'integrated-routes.txt'
+                into 'classes'
+            }
+            from(identity) { into 'classes' }
+        }
+        doLast {
+            new java.util.zip.ZipFile(archiveFile.get().asFile).withCloseable { jar ->
+                def root = 'BOOT-INF/classes/'
+                def pkg = root + 'com/atstudio/atstudio/'
+                def names = jar.entries().collect { it.name }
+                def required = ['atstudio-sales-release', 'atstudio-sales-release-id', 'sales-order-evidence.sql',
+                                'sales-license-evidence.sql', 'sales-refund.sql'].collect { root + it }
+                required += ['config/SalesRelease', 'controller/PurchaseConsentController', 'controller/SalesRefundController',
+                             'service/SalesOrderEvidence', 'service/SalesLicenseEvidence', 'service/SalesRefundPolicy',
+                             'service/SalesPeriodGrant'].collect { pkg + it + '.class' }
+                if (names.count(root + 'integrated-routes.txt') != (integrated ? 1 : 0) ||
+                        names.count(root + 'journey-routes.txt') != (journey && !pricing ? 1 : 0) ||
+                        names.count(root + 'pricing-routes.txt') != (pricing ? 1 : 0) ||
+                        required.any { names.count(it) != 1 } || names.contains(root + 'atstudio-b2-test') ||
+                        names.contains(root + 'atstudio-sales-candidate') ||
+                        names.any { it.contains('/FixedTrack221') || it.startsWith(pkg + 'config/SalesCandidate') } ||
+                        jar.getInputStream(jar.getEntry(root + 'atstudio-sales-release-id')).getText('UTF-8') != releaseId ||
+                        new java.util.jar.Manifest(jar.getInputStream(jar.getEntry('META-INF/MANIFEST.MF')))
+                                .mainAttributes.getValue('Start-Class') != 'com.atstudio.atstudio.config.SalesRelease') {
+                    throw new GradleException('Unexpected sales release archive')
+                }
+            }
+        }
+    }
+}
+
+tasks.register('prepareSalesRelease') {
+    group = 'distribution'
+    if (salesRelease.isPresent()) dependsOn tasks.named('bootJar')
+    else doFirst { throw new GradleException('prepareSalesRelease requires -PsalesRelease=true') }
+}
+
+// Keep the one-off maintenance sources outside all packaged variants.
+if (salesRelease.isPresent() || salesCandidate.isPresent() || providers.gradleProperty('b2Test').isPresent()) {
+    sourceSets.main.java.exclude 'com/atstudio/atstudio/service/maintenance/FixedTrack221*.java'
+    sourceSets.test.java.exclude 'com/atstudio/atstudio/service/maintenance/FixedTrack221*.java'
+}
 // The marker belongs only to the executable archive, never to the shared classpath.
 if (providers.gradleProperty('b2Test').isPresent()) {
     if (providers.gradleProperty('b2Test').get() != 'true') {
         throw new GradleException('Use -Pb2Test=true for the TEST-only rehearsal')
     }
-    sourceSets.main.java.exclude 'com/atstudio/atstudio/service/maintenance/FixedTrack221*.java'
-    sourceSets.test.java.exclude 'com/atstudio/atstudio/service/maintenance/FixedTrack221*.java'
     tasks.named('bootJar') {
         archiveClassifier = 'b2-test'
         bootInf {
@@ -182,6 +308,13 @@ if (providers.gradleProperty('b2Test').isPresent()) {
 
 tasks.register('prepareSalesCandidate') {
     group = 'distribution'
-    description = 'Check the sales settings and prepare the local Spring Boot JAR.'
-    dependsOn checkSalesCandidate, tasks.named('bootJar')
+    description = 'Prepare the guarded local preview JAR with -PsalesCandidate=true.'
+    if (salesCandidate.isPresent()) {
+        dependsOn tasks.named('bootJar')
+    } else {
+        // Do not schedule a normal or B2 archive under the candidate task name.
+        doFirst {
+            throw new GradleException('prepareSalesCandidate requires -PsalesCandidate=true. For settings only use checkSalesCandidate.')
+        }
+    }
 }

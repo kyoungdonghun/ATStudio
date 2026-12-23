@@ -1,0 +1,47 @@
+# Local sales-release acceptance only. Start with the bundle as the nginx prefix.
+worker_processes 1;
+pid logs/nginx.pid;
+error_log logs/error.log crit;
+events { worker_connections 128; }
+http {
+    access_log off;
+    server_tokens off;
+    client_body_temp_path logs/body;
+    proxy_temp_path logs/proxy;
+    fastcgi_temp_path logs/fastcgi;
+    uwsgi_temp_path logs/uwsgi;
+    scgi_temp_path logs/scgi;
+    types {
+        text/html html;
+        text/css css;
+        application/javascript js;
+    }
+    server {
+        listen 127.0.0.1:18084;
+        server_name 127.0.0.1 localhost;
+        if ($http_host !~ "^(127[.]0[.]0[.]1|localhost):18084$") { return 403; }
+        if ($request_uri != $uri) { return 404; }
+        if ($request_method !~ "^(GET|HEAD)$") { return 405; }
+        root web;
+        add_header Cache-Control "no-store" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Content-Security-Policy "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" always;
+        add_header X-ATStudio-Sales-Mode "HOLD __ID__" always;
+        location = / { try_files /index.html =503; }
+        location = /index.html { try_files /index.html =503; }
+        location = /api/utils/public-capabilities {
+            if ($request_method != GET) { return 405; }
+            if ($request_uri != "/api/utils/public-capabilities") { return 404; }
+            proxy_pass_request_headers off;
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_hide_header Cache-Control;
+            proxy_hide_header Set-Cookie;
+            proxy_hide_header X-ATStudio-Sales-Mode;
+            proxy_pass http://127.0.0.1:18083/api/utils/public-capabilities;
+        }
+__ASSETS__
+        location / { return 404; }
+    }
+}

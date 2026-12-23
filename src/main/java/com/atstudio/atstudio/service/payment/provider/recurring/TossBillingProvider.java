@@ -101,7 +101,7 @@ public class TossBillingProvider implements RecurringPaymentProvider, PaymentSta
                     issueRequest(command),
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
             );
-            return toAgreementConfirmResult(response);
+            return toAgreementConfirmResult(command, response);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw outcomeUnknown("Toss billing key issue was interrupted.", e);
@@ -188,7 +188,8 @@ public class TossBillingProvider implements RecurringPaymentProvider, PaymentSta
 
         try {
             HttpResponse<String> response = httpClient().send(
-                    paymentCancelRequest(command),
+                    command.verification() != null && command.verification().lookupOnly()
+                            ? lookupByOrderIdRequest(command.orderId()) : paymentCancelRequest(command),
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
             );
             return toRefundResult(command, response);
@@ -246,7 +247,7 @@ public class TossBillingProvider implements RecurringPaymentProvider, PaymentSta
                     getProviderType(),
                     orderId,
                     "TOSS_PAYMENT_LOOKUP_ERROR",
-                    e.getMessage());
+                    salesCandidate() ? "Unable to establish matching payment evidence." : e.getMessage());
         }
     }
 
@@ -327,8 +328,20 @@ public class TossBillingProvider implements RecurringPaymentProvider, PaymentSta
                 .header("Content-Type", "application/json");
     }
 
-    private BillingAgreementConfirmResult toAgreementConfirmResult(HttpResponse<String> response) throws IOException {
-        JsonNode root = readJson(response.body());
+    private BillingAgreementConfirmResult toAgreementConfirmResult(
+            BillingAgreementConfirmCommand command, HttpResponse<String> response) throws IOException {
+        JsonNode root = salesCandidate() ? ChargeVerification.read(response.body()) : readJson(response.body());
+        if (salesCandidate()) {
+            if (ChargeVerification.declined(response.statusCode(),root)) {
+                return BillingAgreementConfirmResult.failure(root.get("code").textValue(), "Billing agreement declined.");
+            }
+            String key = root.path("billingKey").textValue();
+            if (response.statusCode() != 200 || root.hasNonNull("code")
+                    || !command.providerCustomerKey().equals(root.path("customerKey").textValue())
+                    || !ChargeVerification.card(root) || isBlank(key) || !key.equals(key.strip())) {
+                throw outcomeUnknown("Billing key issue requires reconciliation.");
+            }
+        }
         if (isServerError(response)) {
             throw outcomeUnknown("Toss billing key issue returned a server error.");
         }
@@ -360,7 +373,18 @@ public class TossBillingProvider implements RecurringPaymentProvider, PaymentSta
     private BillingChargeResult toChargeResult(
             BillingChargeCommand command,
             HttpResponse<String> response) throws IOException {
-        JsonNode root = readJson(response.body());
+        JsonNode root = salesCandidate() ? ChargeVerification.read(response.body()) : readJson(response.body());
+        if (salesCandidate()) {
+            if (ChargeVerification.declined(response.statusCode(),root)) {
+                return BillingChargeResult.failure(root.get("code").textValue(), "Billing charge declined.");
+            }
+            if (!ChargeVerification.matches(response.statusCode(), root, command.orderId())
+                    || command.amount().compareTo(root.get("totalAmount").decimalValue()) != 0
+                    || (root.has("customerKey")
+                        && !command.providerCustomerKey().equals(root.get("customerKey").textValue()))) {
+                throw outcomeUnknown("Recurring charge requires reconciliation.");
+            }
+        }
         if (isServerError(response)) {
             throw outcomeUnknown("Toss recurring charge returned a server error.");
         }
@@ -392,6 +416,21 @@ public class TossBillingProvider implements RecurringPaymentProvider, PaymentSta
     }
 
     private BillingAgreementCancelResult toCancelResult(HttpResponse<String> response) throws IOException {
+        if (salesCandidate()) {
+            if (response.statusCode() == 200 && "".equals(response.body())) {
+                return BillingAgreementCancelResult.success("tossBillingKeyDeleted=true");
+            }
+            // Only the existing explicit already-removed error is equivalent to deletion.
+            // Unexpected 2xx statuses, bodies and contradictory evidence need reconciliation.
+            if (response.statusCode() == 400) {
+                JsonNode error = ChargeVerification.read(response.body());
+                if (error.size() == 2 && "ALREADY_REMOVED_BILLING_KEY".equals(error.path("code").textValue())
+                        && !isBlank(error.path("message").textValue())) {
+                    return BillingAgreementCancelResult.failure("ALREADY_REMOVED_BILLING_KEY", "Already removed.");
+                }
+            }
+            throw outcomeUnknown("Billing key deletion requires reconciliation.");
+        }
         if (response.statusCode() >= 200 && response.statusCode() < 300) {
             return BillingAgreementCancelResult.success("tossBillingKeyDeleted=true");
         }
@@ -416,7 +455,12 @@ public class TossBillingProvider implements RecurringPaymentProvider, PaymentSta
     private ProviderPaymentLookupResult toPaymentLookupResult(
             String orderId,
             HttpResponse<String> response) throws IOException {
-        JsonNode root = readJson(response.body());
+        JsonNode root = salesCandidate() ? ChargeVerification.read(response.body()) : readJson(response.body());
+        if (salesCandidate() && !isFailure(response)
+                && !ChargeVerification.matches(response.statusCode(), root, orderId)) {
+            return ProviderPaymentLookupResult.failure(getProviderType(), orderId, "PAYMENT_EVIDENCE_MISMATCH",
+                    "Payment lookup did not establish a matching completed charge.");
+        }
         if (isFailure(response)) {
             String code = text(root, "code", "TOSS_PAYMENT_LOOKUP_FAILED");
             String message = text(root, "message", "Toss payment lookup failed.");
@@ -449,7 +493,15 @@ public class TossBillingProvider implements RecurringPaymentProvider, PaymentSta
     private PaymentRefundProviderResult toRefundResult(
             PaymentRefundProviderCommand command,
             HttpResponse<String> response) throws IOException {
-        JsonNode root = readJson(response.body());
+        JsonNode root = command.verification() == null ? readJson(response.body()) : objectMapper.reader()
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readTree(response.body());
+        if (command.verification() != null && (response.statusCode() != 200
+                || root == null || !RefundVerification.matches(command, root))) {
+            return PaymentRefundProviderResult.pending("REFUND_REVIEW_REQUIRED",
+                    "Exact cancellation and remaining balance must be reconciled.", null);
+        }
         String providerPayload = sanitizedRefundPayload(root);
         if (isServerError(response)) {
             return PaymentRefundProviderResult.pending(
@@ -663,6 +715,10 @@ public class TossBillingProvider implements RecurringPaymentProvider, PaymentSta
             return objectMapper.createObjectNode();
         }
         return objectMapper.readTree(body);
+    }
+
+    boolean salesCandidate() {
+        return com.atstudio.atstudio.config.SalesDomain.enabled(TossBillingProvider.class.getClassLoader());
     }
 
     private void putIfPresent(Map<String, Object> body, String field, String value) {

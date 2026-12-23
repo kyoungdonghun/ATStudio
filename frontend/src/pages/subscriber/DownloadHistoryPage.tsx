@@ -1,4 +1,6 @@
-import { audioDownloadsPaused } from '@/config/appMode';
+import { useAudioDownloadsPaused } from '@/hooks/useAudioDownloadsPaused';
+import { isSalesCandidate } from '@/config/appMode';
+import { SalesRightsNotice } from './SalesMemberNotice';
 import { isPilotMode } from '@/config/pilotMode';
 /** SR-79: Download history */
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
@@ -55,6 +57,7 @@ interface SingleDownloadState {
 type DownloadClaim = SingleDownloadState;
 
 export default function DownloadHistoryPage() {
+  const downloadsPaused = useAudioDownloadsPaused();
   const [searchParams, setSearchParams] = useSearchParams();
   const currentPage = Number(searchParams.get('page') ?? '1') || 1;
   const urlKeyword = searchParams.get('keyword') ?? '';
@@ -517,9 +520,10 @@ export default function DownloadHistoryPage() {
         </h1>
       </div>
 
+      {isSalesCandidate() && <SalesRightsNotice />}
       {/* Daily download limit info */}
       <div className={styles.limitInfo}>
-        {audioDownloadsPaused() ? null : isAdmin ? (
+        {downloadsPaused ? null : isAdmin ? (
           <span className={styles.limitBadge}>{'무제한 다운로드'}</span>
         ) : currentDlCount ? (
           <span className={styles.limitBadge}>
@@ -556,7 +560,7 @@ export default function DownloadHistoryPage() {
           <option value="latest">{'최신순'}</option>
           <option value="oldest">{'오래된순'}</option>
         </select>
-        {!isPilotMode && !audioDownloadsPaused() && (
+        {!isPilotMode && !downloadsPaused && (
           <div className={styles.bulkActions}>
             <button
               type="button"
@@ -595,7 +599,7 @@ export default function DownloadHistoryPage() {
             <table className={styles.table}>
               <thead>
                 <tr>
-                  {!isPilotMode && !audioDownloadsPaused() && (
+                  {!isPilotMode && !downloadsPaused && (
                     <th className={styles.thCheck}>
                       <input
                         type="checkbox"
@@ -610,7 +614,7 @@ export default function DownloadHistoryPage() {
                   <th className={`${styles.thRight} ${styles.thBpm}`}>BPM</th>
                   <th className={`${styles.thCenter} ${styles.thKey}`}>Key</th>
                   <th className={`${styles.thRight} ${styles.thDate}`}>{'다운로드 시각'}</th>
-                  {!audioDownloadsPaused() && <th className={styles.thActs}>{'관리'}</th>}
+                  {!downloadsPaused && <th className={styles.thActs}>{'관리'}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -623,7 +627,7 @@ export default function DownloadHistoryPage() {
                   );
                   return (
                     <tr key={item.downloadId} className={styles.row}>
-                      {!isPilotMode && !audioDownloadsPaused() && (
+                      {!isPilotMode && !downloadsPaused && (
                         <td className={styles.cellCheck}>
                           <input
                             type="checkbox"
@@ -672,7 +676,7 @@ export default function DownloadHistoryPage() {
                       <td className={styles.cellBpm}>{item.bpm ?? '-'}</td>
                       <td className={styles.cellKey}>{item.tonality ?? '-'}</td>
                       <td className={styles.cellDate}>{formatDateTime(item.downloadedAt)}</td>
-                      {!audioDownloadsPaused() && (
+                      {!downloadsPaused && (
                         <td className={styles.cellActs}>
                           <button
                             type="button"

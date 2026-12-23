@@ -1,3 +1,4 @@
+import { isReadOnlyCandidate } from '@/config/appMode';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchAlbums } from '@/api/albums';
@@ -182,7 +183,9 @@ export default function AlbumListPage() {
                 <th>{'앨범'}</th>
                 <th className={styles.thRight}>{'곡 수'}</th>
                 <th className={styles.thRight}>{'등록일'}</th>
-                {isAuthenticated && <th className={styles.thCenter}>{''}</th>}
+                {!isReadOnlyCandidate() && isAuthenticated && (
+                  <th className={styles.thCenter}>{''}</th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -223,7 +226,7 @@ export default function AlbumListPage() {
                   </td>
                   <td className={styles.cellCount}>{`${album.trackCount}곡`}</td>
                   <td className={styles.cellDate}>{formatDate(album.createdAt)}</td>
-                  {isAuthenticated && (
+                  {!isReadOnlyCandidate() && isAuthenticated && (
                     <td className={styles.cellLike}>
                       <button
                         className={`${styles.likeBtn} ${likedAlbumIds.has(album.id) ? styles.likeBtnActive : ''}`}

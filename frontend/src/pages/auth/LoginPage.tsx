@@ -1,5 +1,5 @@
 import { isPilotMode } from '@/config/pilotMode';
-import { isListeningMode } from '@/config/appMode';
+import { isListeningMode, isSalesCandidate } from '@/config/appMode';
 import { type FormEvent, useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { getAuthSessionGeneration, isAuthSessionCurrent, useAuthStore } from '@/store/authStore';
@@ -113,11 +113,15 @@ export default function LoginPage() {
   }, []);
 
   const enabledSocialProviders = (Object.keys(PROVIDER_CONFIG) as SocialProvider[]).filter(
-    (provider) => !isListeningMode && getProviderCapability(capabilities, provider)?.enabled,
+    (provider) =>
+      !isSalesCandidate() &&
+      !isListeningMode &&
+      getProviderCapability(capabilities, provider)?.enabled,
   );
   const isPasswordLoginEnabled = capabilities?.passwordLoginEnabled === true;
   const isQaBootstrapEnabled = capabilities?.testUsersEnabled === true;
-  const isPasswordResetAvailable = capabilities?.passwordReset.enabled === true;
+  const isPasswordResetAvailable =
+    !isSalesCandidate() && capabilities?.passwordReset.enabled === true;
   const isLocalMailMode = capabilities?.passwordReset.deliveryMode === 'LOCAL_SMTP';
 
   function validate(): boolean {

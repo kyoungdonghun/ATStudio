@@ -1,10 +1,17 @@
+import { storefront } from '@/config/storefront';
 import { useEffect } from 'react';
 import { Outlet } from 'react-router-dom';
 import Header from '@/layouts/Header';
 import PlayerBar from '@/layouts/PlayerBar';
 import ToastContainer from '@/components/ui/ToastContainer';
 import TrialPolicyLinks from '@/components/TrialPolicyLinks';
-import { audioDownloadsPaused, B2_USAGE_NOTICE, isB2TestMode } from '@/config/appMode';
+import {
+  audioDownloadsPaused,
+  B2_USAGE_NOTICE,
+  isB2TestMode,
+  isReadOnlyCandidate,
+  isIntegratedSales,
+} from '@/config/appMode';
 import { usePlayerStore } from '@/store/playerStore';
 import styles from './MainLayout.module.css';
 
@@ -116,6 +123,28 @@ export default function MainLayout() {
               : '실제 청구 없이 구독과 라이선스 발급을 체험할 수 있습니다.'}
             <br />
             {B2_USAGE_NOTICE}
+          </p>
+        )}
+        {storefront && (
+          <p className={styles.trialNotice}>
+            로컬 판매 시험 · 합성 계정과 음원 전용 · 실제 청구 및 외부 발송 없음
+          </p>
+        )}
+        {!trial && audioDownloadsPaused() && (
+          <p className={styles.trialNotice}>
+            {isIntegratedSales() && (
+              <>
+                <strong>판매 통합 시험</strong>회원가입·결제·외부 발송은 중단되어 있습니다.{' '}
+                <a href="/sales-lab">주문·동의 시험</a>{' '}
+              </>
+            )}
+            {isReadOnlyCandidate() && (
+              <>
+                <strong>정식 판매 준비 중</strong>조회만 가능합니다. 회원가입·정보 변경·결제는
+                중단되어 있습니다.{' '}
+              </>
+            )}
+            음원 청취는 가능하며 다운로드와 신규 라이선스 발급은 일시 중단됩니다.
           </p>
         )}
         <Outlet />

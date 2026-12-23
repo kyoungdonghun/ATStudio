@@ -1,3 +1,4 @@
+import { isSalesCandidate } from '@/config/appMode';
 import { useState, useEffect, useCallback, useRef, type ChangeEvent, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -150,10 +151,16 @@ export default function CompanyCertStatusPage() {
       <div className={styles.page}>
         <h1 className={styles.pageTitle}>{'기업 인증 현황'}</h1>
         <div className={styles.empty}>
-          <p className={styles.emptyText}>{'신청 내역이 없습니다.'}</p>
-          <Link to="/company-certification/apply">
-            <Button>{'인증 신청하기'}</Button>
-          </Link>
+          <p className={styles.emptyText}>
+            {isSalesCandidate()
+              ? '신청 내역이 없습니다. 기업 인증 신청은 보류 중입니다.'
+              : '신청 내역이 없습니다.'}
+          </p>
+          {!isSalesCandidate() && (
+            <Link to="/company-certification/apply">
+              <Button>{'인증 신청하기'}</Button>
+            </Link>
+          )}
         </div>
       </div>
     );
@@ -214,7 +221,10 @@ export default function CompanyCertStatusPage() {
         )}
       </div>
 
-      {cert.status === 'REVISION_REQUESTED' && (
+      {isSalesCandidate() && cert.status !== 'APPROVED' && (
+        <p>현재 인증 내역만 조회할 수 있습니다. 신청과 서류 보완은 보류 중입니다.</p>
+      )}
+      {!isSalesCandidate() && cert.status === 'REVISION_REQUESTED' && (
         <form className={styles.resubmitPanel} onSubmit={handleResubmit}>
           <h2 className={styles.panelTitle}>{'보완 서류 제출'}</h2>
           <p className={styles.panelDesc}>
@@ -269,7 +279,7 @@ export default function CompanyCertStatusPage() {
         </form>
       )}
 
-      {cert.status === 'REJECTED' && (
+      {!isSalesCandidate() && cert.status === 'REJECTED' && (
         <div className={styles.actionPanel}>
           <p className={styles.panelDesc}>
             {'반려된 신청은 기록으로 보존됩니다. 보완한 서류로 새 인증 신청을 진행할 수 있습니다.'}
@@ -283,7 +293,9 @@ export default function CompanyCertStatusPage() {
       {cert.status === 'APPROVED' && (
         <div className={styles.actionPanel}>
           <p className={styles.panelDesc}>
-            {'기업 인증이 승인되었습니다. 기업용 구독 플랜을 선택할 수 있습니다.'}
+            {isSalesCandidate()
+              ? '기업 인증이 승인되었습니다. 플랜은 조회만 가능합니다.'
+              : '기업 인증이 승인되었습니다. 기업용 구독 플랜을 선택할 수 있습니다.'}
           </p>
           <Link to="/subscriptions">
             <Button>{'구독 플랜 보기'}</Button>

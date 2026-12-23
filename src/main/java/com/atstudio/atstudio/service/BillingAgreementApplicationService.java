@@ -49,6 +49,9 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class BillingAgreementApplicationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrderEvidence evidence;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private B2TrialService trial;
 
     private static final PaymentProviderType RECURRING_PROVIDER = PaymentProviderType.TOSS;
@@ -121,11 +124,13 @@ public class BillingAgreementApplicationService {
         if (providerResult == null || providerResult.provider() != claim.provider()) {
             throw new BusinessException(BUSINESS_ERROR.PAYMENT_PROVIDER_NOT_CONFIGURED);
         }
-        LocalDateTime preparedAt = LocalDateTime.now();
+        LocalDateTime preparedAt = checkoutNow();
         BillingAgreementPrepareTransactionService.PrepareClaim finalized =
                 billingAgreementPrepareTransactionService.finalizeDescriptor(
                         claim, providerResult.providerPayload(), preparedAt);
 
+        var nextDate = finalized.purpose() == PaymentPurpose.SUBSCRIBE
+                ? finalized.billingCycle().nextBillingDate(preparedAt.toLocalDate()) : null;
         return new BillingAgreementPrepareResponse(
                 finalized.orderID(),
                 finalized.provider(),
@@ -136,11 +141,15 @@ public class BillingAgreementApplicationService {
                 finalized.amount(),
                 finalized.currency(),
                 finalized.expiresAt(),
-                finalized.purpose() == PaymentPurpose.SUBSCRIBE
-                        ? finalized.billingCycle().nextBillingDate(preparedAt.toLocalDate())
-                        : null,
-                toCheckoutResponse(providerResult)
+                nextDate,
+                toCheckoutResponse(providerResult),
+                evidence != null && nextDate != null
+                        ? evidence.prepare(userDetails.getId(), finalized.orderID(), nextDate) : null
         );
+    }
+
+    private LocalDateTime checkoutNow() {
+        return evidence == null ? LocalDateTime.now() : LocalDateTime.now(PilotAccess.SEOUL);
     }
 
     private void ensureAgreementWithBoundedRetry(
@@ -149,7 +158,7 @@ public class BillingAgreementApplicationService {
         for (int attempt = 1; attempt <= PREPARE_CLAIM_ATTEMPTS; attempt++) {
             try {
                 billingAgreementPrepareTransactionService.ensureAgreement(
-                        userID, request, LocalDateTime.now());
+                        userID, request, checkoutNow());
                 return;
             } catch (DataIntegrityViolationException exception) {
                 if (!isNamedConstraintViolation(
@@ -170,7 +179,7 @@ public class BillingAgreementApplicationService {
         for (int attempt = 1; attempt <= PREPARE_CLAIM_ATTEMPTS; attempt++) {
             try {
                 return billingAgreementPrepareTransactionService.claim(
-                        userID, request, commandKey, LocalDateTime.now());
+                        userID, request, commandKey, checkoutNow());
             } catch (DataIntegrityViolationException exception) {
                 if (!isNamedConstraintViolation(exception, "uq_payment_orders_command_key")) {
                     throw exception;
@@ -199,13 +208,12 @@ public class BillingAgreementApplicationService {
             CustomUserDetails userDetails,
             BillingAgreementConfirmRequest request) {
         if (com.atstudio.atstudio.config.B2TestRelease.packaged()) trial.requireBilling(userDetails.getId());
-        PaymentCommandTransactionService.BillingConfirmClaim claim =
-                paymentCommandTransactionService.claimBillingConfirm(
-                        userDetails.getId(),
-                        request.orderId(),
-                        request.customerKey(),
-                        request.amount(),
-                        LocalDateTime.now());
+        PaymentCommandTransactionService.BillingConfirmClaim claim = request.quoteId() == null
+                ? paymentCommandTransactionService.claimBillingConfirm(
+                        userDetails.getId(), request.orderId(), request.customerKey(), request.amount(), checkoutNow())
+                : paymentCommandTransactionService.claimBillingConfirm(
+                        userDetails.getId(), request.orderId(), request.customerKey(), request.amount(),
+                        checkoutNow(), request.quoteId());
         if (claim.action() == PaymentCommandTransactionService.BillingConfirmAction.COMPLETED) {
             return claim.response();
         }
@@ -257,9 +265,9 @@ public class BillingAgreementApplicationService {
             throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_CONFIRM_FAILED);
         }
 
+        BillingKeyCrypto.ProtectedBillingKey protectedBillingKey;
         try {
-            BillingKeyCrypto.ProtectedBillingKey protectedBillingKey =
-                    billingKeyCrypto.encrypt(issueResult.billingKey());
+            protectedBillingKey = billingKeyCrypto.encrypt(issueResult.billingKey());
             paymentCommandTransactionService.storeIssuedBillingKey(
                     claim.agreementID(),
                     claim.orderID(),
@@ -274,7 +282,9 @@ public class BillingAgreementApplicationService {
                     exception.getClass().getSimpleName(),
                     PaymentCommandTransactionService.ProviderFailureDisposition.FAILED,
                     false);
-            cleanupIssuedBillingKey(issueResult.billingKey(), claim.agreementID());
+            // The candidate's failed storage transaction did not persist this key. A delayed
+            // cleanup must not clear a different order's subsequently stored key.
+            cleanupIssuedBillingKey(issueResult.billingKey(), claim.agreementID(), evidence == null);
             throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_CONFIRM_FAILED);
         }
 
@@ -322,13 +332,23 @@ public class BillingAgreementApplicationService {
             throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_CONFIRM_FAILED);
         }
         if (!chargeResult.success()) {
+            if (evidence != null) {
+                var lease = paymentCommandTransactionService.claimDeclinedKeyCleanup(
+                        claim.agreementID(), claim.orderID(), protectedBillingKey.ciphertext(),
+                        chargeResult.failureCode(), chargeResult.failureMessage(), checkoutNow());
+                var result = billingAgreementCleanupProviderExecutor.deleteBillingKey(
+                        RECURRING_PROVIDER, protectedBillingKey.ciphertext());
+                paymentCommandTransactionService.completeDeclinedKeyCleanup(
+                        claim.agreementID(), claim.orderID(), protectedBillingKey.ciphertext(), lease, result);
+                throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_CONFIRM_FAILED);
+            }
             recordProviderFailure(
                     claim,
                     chargeResult.failureCode(),
                     chargeResult.failureMessage(),
                     PaymentCommandTransactionService.ProviderFailureDisposition.FAILED,
                     true);
-            cleanupIssuedBillingKey(issueResult.billingKey(), claim.agreementID());
+            cleanupIssuedBillingKey(issueResult.billingKey(), claim.agreementID(), true);
             throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_CONFIRM_FAILED);
         }
         if (isBlank(chargeResult.transactionId())) {
@@ -366,7 +386,7 @@ public class BillingAgreementApplicationService {
         BillingAgreementCleanupTransactionService.UserCancellationClaim claim =
                 billingAgreementCleanupTransactionService.claimUserCancellation(
                         userDetails.getId(),
-                        LocalDateTime.now());
+                        checkoutNow());
         if (claim.action() == BillingAgreementCleanupTransactionService.CleanupAction.COMPLETED) {
             return claim.response();
         }
@@ -410,7 +430,7 @@ public class BillingAgreementApplicationService {
     }
 
     private UserSubscription findActiveSubscriptionOrNull(User user) {
-        return userSubscriptionRepository.findActiveByUser(user, LocalDate.now()).orElse(null);
+        return userSubscriptionRepository.findActiveByUser(user, checkoutNow().toLocalDate()).orElse(null);
     }
 
     private RecurringPaymentProvider recurringProvider() {
@@ -463,7 +483,7 @@ public class BillingAgreementApplicationService {
                 recordFailedCharge);
     }
 
-    private void cleanupIssuedBillingKey(String billingKey, Long agreementID) {
+    private void cleanupIssuedBillingKey(String billingKey, Long agreementID, boolean clearStoredKey) {
         BillingAgreementCancelResult cancelResult;
         try {
             cancelResult = recurringProvider().cancelAgreement(new BillingAgreementCancelCommand(billingKey));
@@ -478,7 +498,7 @@ public class BillingAgreementApplicationService {
         if (cancelResult != null
                 && (cancelResult.success()
                 || ALREADY_REMOVED_BILLING_KEY.equals(cancelResult.failureCode()))) {
-            paymentCommandTransactionService.clearIssuedBillingKeyAfterCleanup(agreementID);
+            if (clearStoredKey) paymentCommandTransactionService.clearIssuedBillingKeyAfterCleanup(agreementID);
             return;
         }
 

@@ -6,7 +6,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { fetchAdminTracks, deleteTrack, type AdminTrackListItem } from '@/api/tracks';
 import { isAmbiguousMutationError } from '@/api/loadError';
 import type { PageInfo } from '@/types';
-import { isListeningMode } from '@/config/appMode';
+import { isListeningMode, isSalesCandidate, isReadOnlyCandidate } from '@/config/appMode';
 import { useAdminTrackThumbnail } from '@/hooks/useAdminTrackThumbnail';
 import { formatDate } from '@/utils/format';
 import { parsePositiveDecimalRouteID } from '@/utils/routeId';
@@ -184,7 +184,8 @@ export default function TrackManagePage() {
   }
 
   function openDelete(track: AdminTrackListItem) {
-    if (isListeningMode || deletePendingRef.current || deleteUncertain) return;
+    if (isListeningMode || isSalesCandidate() || deletePendingRef.current || deleteUncertain)
+      return;
     deleteGenerationRef.current += 1;
     setDeleteTarget(track);
     setDeleteError(null);
@@ -205,6 +206,7 @@ export default function TrackManagePage() {
   async function handleDelete() {
     if (
       isListeningMode ||
+      isSalesCandidate() ||
       !deleteTarget ||
       deletePendingRef.current ||
       deleteCommittedRef.current ||
@@ -274,9 +276,13 @@ export default function TrackManagePage() {
           )}
         </div>
         <div className={styles.headerActions}>
-          <Link to="/admin/tracks/upload">
-            <Button size="sm">+ 새 음원</Button>
-          </Link>
+          {isSalesCandidate() ? (
+            <span>판매 시험 중 음원 등록·교체·삭제와 변환 재시도는 중단됩니다.</span>
+          ) : (
+            <Link to="/admin/tracks/upload">
+              <Button size="sm">+ 새 음원</Button>
+            </Link>
+          )}
         </div>
       </div>
 
@@ -430,12 +436,12 @@ export default function TrackManagePage() {
                               )}
                           </>
                         )}
-                        {!isListeningMode ||
-                        (catalog.snapshot &&
-                          !catalog.loading &&
-                          !catalog.pending &&
-                          !catalog.hold &&
-                          !catalog.snapshot.trackIds.includes(track.id)) ? (
+                        {isReadOnlyCandidate() ? null : !isListeningMode ||
+                          (catalog.snapshot &&
+                            !catalog.loading &&
+                            !catalog.pending &&
+                            !catalog.hold &&
+                            !catalog.snapshot.trackIds.includes(track.id)) ? (
                           <Link to={`/admin/tracks/${track.id}/edit`}>
                             <button type="button" className={styles.actBtn}>
                               수정
@@ -444,7 +450,7 @@ export default function TrackManagePage() {
                         ) : (
                           <span>공개해제·상태 확인 후 수정</span>
                         )}
-                        {!isListeningMode && (
+                        {!isListeningMode && !isSalesCandidate() && (
                           <button
                             type="button"
                             className={styles.actBtnDanger}
@@ -468,7 +474,7 @@ export default function TrackManagePage() {
         </>
       )}
 
-      {!isListeningMode && (
+      {!isListeningMode && !isSalesCandidate() && (
         <Modal
           open={deleteTarget !== null}
           onClose={closeDeleteModal}

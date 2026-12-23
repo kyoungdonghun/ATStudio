@@ -1,5 +1,13 @@
+import { storefront, pricingStorefront, localBuyerBlocked } from '@/config/storefront';
+import { pcMarker, pcMember, pcRequestAllowed, pcTest } from '@/salesRelease/pcTest';
 import { isPilotMode } from '@/config/pilotMode';
-import { isB2TestMode, isListeningVisitor } from '@/config/appMode';
+import {
+  audioDownloadsPaused,
+  isB2TestMode,
+  isListeningVisitor,
+  isSalesCandidate,
+  isIntegratedSales,
+} from '@/config/appMode';
 import axios, { type InternalAxiosRequestConfig, type AxiosResponse } from 'axios';
 import { router } from '@/router';
 import { useToastStore } from '@/store/toastStore';
@@ -23,7 +31,8 @@ declare module 'axios' {
 
 const client = axios.create({
   baseURL: '/api',
-  timeout: 15_000,
+  // This one-off trial waits for direct provider and SMTP results in the original request.
+  timeout: pcTest ? 110_000 : 15_000,
   headers: { 'Content-Type': 'application/json' },
 });
 
@@ -33,18 +42,128 @@ interface AuthRequestConfig extends InternalAxiosRequestConfig {
   _authSessionGeneration?: number;
 }
 
+// A login in another tab changes storage before this tab receives its storage event.
+// A late refresh must neither use the new login nor overwrite or clear it.
+function ownsTokenStorage(): boolean {
+  return isPilotMode || useAuthStore.getState().accessToken === safeStorage.getItem('accessToken');
+}
+
 function assertCurrentSession(generation: number): void {
-  if (!isAuthSessionCurrent(generation)) {
+  if (!isAuthSessionCurrent(generation) || !ownsTokenStorage()) {
     throw new Error('Stale authentication session');
   }
+}
+
+function isAccountPayment(url?: string): boolean {
+  return /^\/(?:admin\/)?(?:payments|user-subscriptions)(?:[/?#]|$)/.test(url ?? '');
+}
+
+declare const __SALES_ROUTES__: string[];
+
+declare const __SALES_RELEASE_ID__: string;
+function integratedMode(): string {
+  return (storefront ? 'STOREFRONT ' : 'INTEGRATED ') + __SALES_RELEASE_ID__;
+}
+
+function verifySalesResponse(response: AxiosResponse) {
+  if (
+    (pcTest && response.headers?.['x-atstudio-sales-mode'] !== pcMarker) ||
+    (isIntegratedSales() && response.headers?.['x-atstudio-sales-mode'] !== integratedMode())
+  ) {
+    throw new Error('판매 시험 환경이 변경되었습니다. 페이지를 다시 열어 주세요.');
+  }
+}
+
+function integratedRouteAllowed(routes: string[], method: string, path: string): boolean {
+  const segments = path.split('/');
+  return routes.some((route) => {
+    const [verb, target] = route.split(' ');
+    if (verb !== method.toUpperCase()) return false;
+    const parts = target.slice('/api'.length).split('/');
+    return (
+      parts.length === segments.length &&
+      parts.every((part, i) => {
+        if (part === '{key}' || part === '{orderID}')
+          return /^[A-Za-z0-9_-]{1,128}$/.test(segments[i]);
+        if (part.startsWith('{')) return /^[1-9][0-9]{0,18}$/.test(segments[i]);
+        return part === segments[i];
+      })
+    );
+  });
+}
+
+function isHeldRequest(config: AuthRequestConfig): boolean {
+  if (pcTest) {
+    config.skipAdminRoleSync = true;
+    config.skipAuthReplay = true;
+    config.headers.set('X-ATStudio-App-Mode', pcMarker);
+    return (
+      config.baseURL !== '/api' ||
+      !pcRequestAllowed(config.method ?? '', config.url ?? '') ||
+      (isAccountPayment(config.url) && !pcMember(useAuthStore.getState().user))
+    );
+  }
+  const path = (config.url ?? '').split(/[?#]/, 1)[0];
+  if (audioDownloadsPaused() && /^\/tracks\/\d+\/download$/.test(path)) return true;
+  if (isIntegratedSales()) {
+    if (
+      storefront &&
+      ((config.method === 'delete' && path === '/user-subscriptions/me') ||
+        (config.method === 'post' && path === '/user-subscriptions/me/reactivate'))
+    ) {
+      if (!pricingStorefront || localBuyerBlocked(useAuthStore.getState())) return true;
+      config.skipAuthReplay = true;
+    }
+    if (
+      storefront &&
+      ((config.method === 'post' &&
+        (path.startsWith('/payments/billing-agreements/') ||
+          path.startsWith('/user-subscriptions/me/price-changes/')) &&
+        localBuyerBlocked(useAuthStore.getState())) ||
+        (path.endsWith('/download') &&
+          (path !== '/tracks/1/download' || localBuyerBlocked(useAuthStore.getState()))))
+    )
+      return true;
+    if (config.method === 'put' && /^\/tracks\/\d+$/.test(path)) {
+      if (!(config.data instanceof FormData) || config.data.has('audioFile')) return true;
+    }
+    return (
+      config.baseURL !== '/api' ||
+      !integratedRouteAllowed(__SALES_ROUTES__, config.method ?? '', path)
+    );
+  }
+  if (!isSalesCandidate()) return false;
+  if (config.method === 'get') {
+    return path === '/auth/verify-email' || /^\/(?:admin\/)?payments(?:\/|$)/.test(path);
+  }
+  return (
+    config.method !== 'post' ||
+    !['/auth/login', '/auth/logout', '/auth/refresh', '/tracks/batch'].includes(path)
+  );
 }
 
 /* ── Request Interceptor: attach JWT + fix FormData Content-Type ── */
 client.interceptors.request.use(
   (config: AuthRequestConfig) => {
+    if (isHeldRequest(config)) {
+      const message = isIntegratedSales()
+        ? '판매 통합 시험에서 중단된 작업입니다.'
+        : '현재 조회만 가능합니다. 변경 사항은 저장되지 않습니다.';
+      useToastStore.getState().show('warning', message);
+      throw new Error(message);
+    }
+    if (isIntegratedSales() && (storefront || config.method !== 'get')) {
+      config.headers.set('X-ATStudio-App-Mode', integratedMode());
+    }
     // Preserve dispatch ownership when Axios clones a request for replay.
     config._authSessionGeneration ??= getAuthSessionGeneration();
-    if (config._retry || (isB2TestMode() && config.url !== '/auth/logout')) {
+    const payment = isAccountPayment(config.url);
+    if (
+      config._retry ||
+      payment ||
+      pcTest ||
+      ((isB2TestMode() || isIntegratedSales()) && config.url !== '/auth/logout')
+    ) {
       assertCurrentSession(config._authSessionGeneration);
     }
     config._listeningVisitor ??= isListeningVisitor(config.method, config.url);
@@ -62,7 +181,7 @@ client.interceptors.request.use(
     }
     const token = config._listeningVisitor
       ? null
-      : isPilotMode
+      : isPilotMode || payment
         ? useAuthStore.getState().accessToken
         : safeStorage.getItem('accessToken');
     if (isB2TestMode() && !isSameAuthSession(config._authSessionGeneration)) {
@@ -140,12 +259,24 @@ function refreshSession(generation: number, refreshToken: string): Promise<strin
   if (refreshFlight?.sessionGeneration === generation) return refreshFlight.promise;
 
   const promise = (async () => {
+    let applyingTokens = false;
     try {
-      const { data } = await axios.post('/api/auth/refresh', { refreshToken });
+      const response = isIntegratedSales()
+        ? await axios.post(
+            '/api/auth/refresh',
+            { refreshToken },
+            { headers: { 'X-ATStudio-App-Mode': integratedMode() } },
+          )
+        : await axios.post('/api/auth/refresh', { refreshToken });
+      verifySalesResponse(response);
+      const { data } = response;
       assertCurrentSession(generation);
+      if (refreshToken !== getSessionRefreshToken()) throw new Error('Refresh owner changed');
       const newAccessToken: string = data.data.accessToken;
 
+      applyingTokens = true;
       replaceSessionTokens(newAccessToken, data.data.refreshToken);
+      applyingTokens = false;
       assertCurrentSession(generation);
       return newAccessToken;
     } catch (refreshError) {
@@ -154,7 +285,12 @@ function refreshSession(generation: number, refreshToken: string): Promise<strin
           generation,
           '로그인 정보를 저장하지 못했습니다. 다시 로그인해 주세요.',
         );
-      } else if (isAuthSessionCurrent(generation)) {
+      } else if (
+        isAuthSessionCurrent(generation) &&
+        (isPilotMode ||
+          applyingTokens ||
+          (ownsTokenStorage() && getSessionRefreshToken() === refreshToken))
+      ) {
         if (isPilotMode && getSessionRefreshToken() !== refreshToken) {
           const renewed = useAuthStore.getState().accessToken;
           if (renewed) return renewed;
@@ -162,6 +298,8 @@ function refreshSession(generation: number, refreshToken: string): Promise<strin
         useAuthStore.getState().clearSession();
         reportClearedSession(generation, '세션이 만료되었습니다. 다시 로그인해주세요.');
       }
+      if (isIntegratedSales() && axios.isAxiosError(refreshError) && refreshError.response)
+        verifySalesResponse(refreshError.response);
       throw refreshError;
     }
   })();
@@ -177,9 +315,14 @@ function refreshSession(generation: number, refreshToken: string): Promise<strin
 
 client.interceptors.response.use(
   (response: AxiosResponse) => {
+    verifySalesResponse(response);
     const config = response.config as AuthRequestConfig;
     if (
-      (isPilotMode || isB2TestMode()) &&
+      (pcTest ||
+        isPilotMode ||
+        isB2TestMode() ||
+        isIntegratedSales() ||
+        isAccountPayment(config.url)) &&
       !config._listeningVisitor &&
       config.url !== '/auth/logout' &&
       config._authSessionGeneration !== undefined
@@ -189,10 +332,19 @@ client.interceptors.response.use(
     return response;
   },
   async (error) => {
+    // An unpaired proxy must never cause a token refresh, replay, or role change.
+    if ((pcTest || isIntegratedSales()) && error.response) verifySalesResponse(error.response);
     const originalRequest = error.config as AuthRequestConfig | undefined;
 
     // A public request keeps its anonymous ownership even if navigation changes in flight.
     if (originalRequest?._listeningVisitor) return Promise.reject(error);
+
+    if (
+      originalRequest?._authSessionGeneration !== undefined &&
+      isAccountPayment(originalRequest.url)
+    ) {
+      assertCurrentSession(originalRequest._authSessionGeneration);
+    }
 
     if (
       originalRequest?._authSessionGeneration !== undefined &&
@@ -244,7 +396,7 @@ client.interceptors.response.use(
     }
 
     const generation = originalRequest._authSessionGeneration;
-    if (generation === undefined) return Promise.reject(error);
+    if (generation === undefined || !ownsTokenStorage()) return Promise.reject(error);
 
     const refreshToken = getSessionRefreshToken();
     if (isB2TestMode()) assertCurrentSession(generation);

@@ -121,11 +121,13 @@ public class UtilService {
     private PilotAccess pilot;
     @Autowired(required = false)
     private B2TrialService trial;
+    @Autowired(required = false)
+    private LicenseEvidence evidence;
 
     public DownloadCountResponse getDownloadCount(CustomUserDetails userDetails) {
         User user = findUser(userDetails.getId());
         boolean trialMode = B2TestRelease.packaged() && user.getRole() != com.atstudio.atstudio.entity.enums.UserRole.ADMIN;
-        boolean seoulDay = trialMode || (pilot != null && pilot.enabled());
+        boolean seoulDay = evidence != null || trialMode || (pilot != null && pilot.enabled());
         LocalDate today = trialMode ? trial.today() : seoulDay ? LocalDate.now(PilotAccess.SEOUL) : LocalDate.now();
         Optional<UserSubscription> subscriptionOpt = userSubscriptionRepository.findActiveByUser(user, today);
         if (trialMode && subscriptionOpt.isPresent()) trial.requireDownload(user.getId(), today);
@@ -140,7 +142,9 @@ public class UtilService {
             return new DownloadCountResponse(todayDownloads, 0, 0, nextResetAt);
         }
 
-        int dailyLimit = subscriptionOpt.get().getSubscription().getDownloadPerDay();
+        int dailyLimit = evidence == null ? subscriptionOpt.get().getSubscription().getDownloadPerDay()
+                : evidence.inspect(user, subscriptionOpt.get(), today)
+                        .map(LicenseEvidence.Grant::dailyLimit).orElse(0);
 
         long remaining;
         if (dailyLimit == -1) {

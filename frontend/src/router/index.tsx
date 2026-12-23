@@ -1,6 +1,14 @@
+import { storefront } from '@/config/storefront';
 import { isPilotMode } from '@/config/pilotMode';
-import { isB2TestMode, isListeningMode } from '@/config/appMode';
-import { createBrowserRouter, Navigate, redirect, type RouteObject } from 'react-router-dom';
+import {
+  isB2TestMode,
+  isListeningMode,
+  isSalesCandidate,
+  isReadOnlyCandidate,
+  isIntegratedSales,
+} from '@/config/appMode';
+import { SalesSubscriptionNotice } from '@/pages/subscriber/SalesMemberNotice';
+import { Link, createBrowserRouter, Navigate, redirect, type RouteObject } from 'react-router-dom';
 import { type ReactNode } from 'react';
 import ProtectedRoute from '@/router/ProtectedRoute';
 import SubscriberRoute from '@/router/SubscriberRoute';
@@ -133,6 +141,32 @@ function businessOnly(element: ReactNode): ReactNode {
 
 /* Route declarations; see docs/ui/atstudio-front-list.md for the counting contract. */
 
+// Hold before mounting callback components, including returns from another browser session.
+function candidateGate(page: ReactNode, area: 'signup' | 'payment' | 'change' | 'manage') {
+  if (!isSalesCandidate() || (storefront && (area === 'payment' || area === 'manage'))) return page;
+  const payment = area === 'payment' || area === 'manage';
+  return (
+    <section style={{ maxWidth: 560, margin: '48px auto', padding: '0 24px', lineHeight: 1.7 }}>
+      <h1>
+        {area === 'signup' ? '회원가입 준비 중' : payment ? '결제 중단 안내' : '조회 전용 안내'}
+      </h1>
+      <p>
+        {area === 'signup'
+          ? '정식 이용약관과 개인정보 수집·이용 안내가 확정되면 가입할 수 있습니다. 지금은 가입 정보를 받지 않습니다.'
+          : payment
+            ? '현재 결제와 구독 변경을 처리하지 않습니다. 기존 결제 결과는 이 화면에서 확인할 수 없습니다.'
+            : '현재 회원 정보와 설정을 변경할 수 없습니다.'}
+      </p>
+      {area === 'manage' && <SalesSubscriptionNotice />}
+      <Link to="/tracks">음원 둘러보기</Link>
+    </section>
+  );
+}
+
+function adminEditor(page: ReactNode) {
+  return isReadOnlyCandidate() ? candidateGate(page, 'change') : page;
+}
+
 const sellingRoutes: RouteObject[] = [
   {
     element: <MainLayout />,
@@ -147,39 +181,69 @@ const sellingRoutes: RouteObject[] = [
       { path: '/subscriptions', element: <SubscriptionPlanPage /> },
       { path: '/notices', element: <NoticeListPage /> },
       { path: '/notices/:noticeId', element: <NoticeDetailPage /> },
-      { path: '/marketing/unsubscribe', element: <MarketingUnsubscribePage /> },
-      { path: '/marketing/preferences', element: userPaymentOnly(<MarketingPreferencesPage />) },
+      {
+        path: '/marketing/unsubscribe',
+        element: candidateGate(<MarketingUnsubscribePage />, 'change'),
+      },
+      {
+        path: '/marketing/preferences',
+        element: userPaymentOnly(candidateGate(<MarketingPreferencesPage />, 'change')),
+      },
 
       /* ── Auth (6 routes) ── */
       { path: '/login', element: <LoginPage /> },
       { path: '/signup', element: <SignupPage /> },
-      { path: '/email-verify', element: <EmailVerifyPage /> },
-      { path: '/password-reset', element: <PasswordResetPage /> },
-      { path: '/social-login/:provider', element: <SocialLoginPage /> },
-      { path: '/complete-profile', element: authRequired(<SocialCompleteProfilePage />) },
+      {
+        path: '/email-verify',
+        element: storefront ? <EmailVerifyPage /> : candidateGate(<EmailVerifyPage />, 'signup'),
+      },
+      { path: '/password-reset', element: candidateGate(<PasswordResetPage />, 'change') },
+      { path: '/social-login/:provider', element: candidateGate(<SocialLoginPage />, 'signup') },
+      {
+        path: '/complete-profile',
+        element: authRequired(candidateGate(<SocialCompleteProfilePage />, 'signup')),
+      },
 
       /* ── Subscriber / auth-required (19 routes) ── */
       { path: '/playlists', element: subscriberOnly(<PlaylistListPage />) },
       { path: '/playlists/:playlistId', element: subscriberOnly(<PlaylistDetailPage />) },
-      { path: '/playlists/:playlistId/edit', element: subscriberOnly(<PlaylistEditPage />) },
+      {
+        path: '/playlists/:playlistId/edit',
+        element: subscriberOnly(
+          isIntegratedSales() ? (
+            <PlaylistEditPage />
+          ) : (
+            candidateGate(<PlaylistEditPage />, 'change')
+          ),
+        ),
+      },
       { path: '/profile', element: authRequired(<ProfilePage />) },
       { path: '/likes', element: authRequired(<LikeListPage />) },
       { path: '/play-history', element: authRequired(<PlayHistoryPage />) },
       { path: '/licenses', element: authRequired(<LicenseListPage />) },
       { path: '/licenses/:licenseId', element: authRequired(<LicenseDetailPage />) },
       { path: '/downloads', element: subscriberOnly(<DownloadHistoryPage />) },
-      { path: '/subscriptions/checkout', element: userPaymentOnly(<SubscriptionPaymentPage />) },
+      {
+        path: '/subscriptions/checkout',
+        element: userPaymentOnly(candidateGate(<SubscriptionPaymentPage />, 'payment')),
+      },
       {
         path: '/subscriptions/checkout/success',
-        element: userPaymentOnly(<SubscriptionPaymentPage />),
+        element: userPaymentOnly(candidateGate(<SubscriptionPaymentPage />, 'payment')),
       },
       {
         path: '/subscriptions/checkout/fail',
-        element: userPaymentOnly(<SubscriptionPaymentPage />),
+        element: userPaymentOnly(candidateGate(<SubscriptionPaymentPage />, 'payment')),
       },
-      { path: '/subscriptions/manage', element: authRequired(<SubscriptionManagePage />) },
+      {
+        path: '/subscriptions/manage',
+        element: authRequired(candidateGate(<SubscriptionManagePage />, 'manage')),
+      },
       { path: '/whitelist-channels', element: authRequired(<WhitelistChannelPage />) },
-      { path: '/company-certification/apply', element: businessOnly(<CompanyCertApplyPage />) },
+      {
+        path: '/company-certification/apply',
+        element: businessOnly(candidateGate(<CompanyCertApplyPage />, 'change')),
+      },
       { path: '/company-certification/status', element: businessOnly(<CompanyCertStatusPage />) },
       {
         path: '/questions',
@@ -195,7 +259,16 @@ const sellingRoutes: RouteObject[] = [
           return null;
         },
       },
-      { path: '/questions/new', element: authRequired(<QuestionCreatePage />) },
+      {
+        path: '/questions/new',
+        element: authRequired(
+          isIntegratedSales() ? (
+            <QuestionCreatePage />
+          ) : (
+            candidateGate(<QuestionCreatePage />, 'change')
+          ),
+        ),
+      },
       { path: '/questions/:questionId', element: authRequired(<QuestionDetailPage />) },
 
       /* ── Error (2 routes) ── */
@@ -211,11 +284,11 @@ const sellingRoutes: RouteObject[] = [
     children: [
       /* ── Creator / Admin (5 routes) ── */
       { index: true, element: <Navigate to="dashboard" replace /> },
-      { path: 'tracks/upload', element: <TrackUploadPage /> },
-      { path: 'tracks/:trackId/edit', element: <TrackEditPage /> },
+      { path: 'tracks/upload', element: adminEditor(<TrackUploadPage />) },
+      { path: 'tracks/:trackId/edit', element: adminEditor(<TrackEditPage />) },
       { path: 'albums', element: <AlbumManagePage /> },
-      { path: 'albums/new', element: <AlbumCreatePage /> },
-      { path: 'albums/:albumId/edit', element: <AlbumEditPage /> },
+      { path: 'albums/new', element: adminEditor(<AlbumCreatePage />) },
+      { path: 'albums/:albumId/edit', element: adminEditor(<AlbumEditPage />) },
 
       /* ── Admin (14 routes) ── */
       { path: 'dashboard', element: <DashboardPage /> },
@@ -227,11 +300,18 @@ const sellingRoutes: RouteObject[] = [
       { path: 'tags', element: <TagManagePage /> },
       { path: 'track-manage', element: <TrackManagePage /> },
       { path: 'user-subscriptions', element: <UserSubscriptionManagePage /> },
-      { path: 'payments', element: <PaymentOperationsPage /> },
+      {
+        path: 'payments',
+        element: isIntegratedSales() ? (
+          <PaymentOperationsPage />
+        ) : (
+          candidateGate(<PaymentOperationsPage />, 'payment')
+        ),
+      },
       { path: 'whitelist-channels', element: <WhitelistChannelManagePage /> },
-      { path: 'notices/new', element: <NoticeCreatePage /> },
+      { path: 'notices/new', element: adminEditor(<NoticeCreatePage />) },
       { path: 'mail-campaigns', element: <MailCampaignsPage /> },
-      { path: 'notices/:noticeId/edit', element: <NoticeEditPage /> },
+      { path: 'notices/:noticeId/edit', element: adminEditor(<NoticeEditPage />) },
       { path: 'settings', element: <SiteSettingsPage /> },
     ],
   },
@@ -273,8 +353,8 @@ const listeningRoutes: RouteObject[] = [
     children: [
       { index: true, element: <Navigate to="track-manage" replace /> },
       { path: 'track-manage', element: <TrackManagePage /> },
-      { path: 'tracks/upload', element: <TrackUploadPage /> },
-      { path: 'tracks/:trackId/edit', element: <TrackEditPage /> },
+      { path: 'tracks/upload', element: adminEditor(<TrackUploadPage />) },
+      { path: 'tracks/:trackId/edit', element: adminEditor(<TrackEditPage />) },
       { path: 'tags', element: <TagManagePage /> },
       { path: '*', element: <NotFoundPage /> },
     ],

@@ -59,6 +59,8 @@ final class B2TrialFiles {
             rows++;
         }
         if (rows > MAX_FILES) throw new IllegalStateException("Trial attachment review required");
+        // Replacement recovery decides which copy to keep from the current references.
+        keys.forEach(this::requireSettled);
         return keys;
     }
 
@@ -91,6 +93,7 @@ final class B2TrialFiles {
                 if (db.queryForList("""
                         SELECT file_key FROM b2_trial_file_cleanup WHERE storage_root=? AND file_key=? FOR UPDATE
                         """, String.class, item.root().name(), item.key()).isEmpty()) continue;
+                requireSettled(item);
                 if (retained(item) || storage.delete(item.root(), item.key()).isSuccess()) {
                     db.update("DELETE FROM b2_trial_file_cleanup WHERE storage_root=? AND file_key=?",
                             item.root().name(), item.key());
@@ -107,7 +110,24 @@ final class B2TrialFiles {
         return db.queryForObject("SELECT COUNT(*) FROM b2_trial_file_cleanup", Integer.class);
     }
 
+    private void requireSettled(Entry item) {
+        if (!db.queryForList("""
+                SELECT 1 FROM storage_mutations WHERE storage_root=? AND state<>'DONE'
+                AND (new_key=? OR old_key=?) LIMIT 1 FOR UPDATE
+                """, Integer.class, item.root().name(), item.key(), item.key()).isEmpty()) {
+            throw new IllegalStateException("Trial file mutation requires reconciliation");
+        }
+    }
+
     private boolean retained(Entry item) {
+        if (!referenced(item)) return false;
+        if (!storage.exists(item.root(), item.key())) {
+            throw new IllegalStateException("Shared trial file unavailable");
+        }
+        return true;
+    }
+
+    private boolean referenced(Entry item) {
         String key = item.key();
         if (item.root() == StorageRoot.PUBLIC) {
             return Boolean.TRUE.equals(db.queryForObject("""

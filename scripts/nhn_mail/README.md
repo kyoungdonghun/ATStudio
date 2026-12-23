@@ -56,9 +56,11 @@ The PC and VPS review kits run without the sales rehearsal. The PC kit pins
 `scripts/validation/sales_pc/pc_mail.py` for its relay and receipt checks.
 The NHN path does not invoke that module's legacy operator or SENS functions.
 
-`trial.py` and `trial_test.py` require the separate sales workspace with
-`scripts/validation/sales_pc/edge.py`, `rehearse.py` and their dependencies.
-The unit tests report skips when those modules are absent. Running the full
-trial additionally requires the pinned release JAR and browser script in
-`trial.py`, the WI010 distribution, an isolated Windows database fixture
-and available local ports. This checkout alone cannot run that rehearsal.
+This checkout includes the sales sources used by `trial.py` and `trial_test.py`,
+including [edge.py](../validation/sales_pc/edge.py) and
+[rehearse.py](../validation/sales_pc/rehearse.py). A partial checkout can
+skip tests if the modules are absent. The full offline rehearsal also needs
+the release JAR and browser script matching the pins in `trial.py`, the
+separately built WI-20261222-ATS-010 distribution, an isolated Windows
+database fixture and available local ports. Keep provider access and external
+delivery disabled.

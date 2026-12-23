@@ -18,7 +18,7 @@ import { formatDate, formatDateTime } from '@/utils/format';
 import { CERT_REVIEW_NOTE_MAX } from '@/utils/validation';
 import Modal from '@/components/ui/Modal';
 import Button from '@/components/ui/Button';
-import { isB2TestMode } from '@/config/appMode';
+import { isB2TestMode, isSalesCandidate } from '@/config/appMode';
 import Pagination from '@/components/ui/Pagination';
 import styles from './CompanyCertManagePage.module.css';
 
@@ -471,7 +471,10 @@ export default function CompanyCertManagePage() {
                 )}
               </div>
 
-              {detail.status === 'PENDING' && (
+              {detail.status === 'PENDING' && isSalesCandidate() && (
+                <p>판매 시험에서는 기업 인증 심사 결과를 저장할 수 없습니다.</p>
+              )}
+              {detail.status === 'PENDING' && !isSalesCandidate() && (
                 <div className={styles.reviewActions}>
                   <Button size="sm" onClick={() => openReview('APPROVED')}>
                     승인

@@ -21,9 +21,10 @@ vi.mock('@/components/player/WaveformCanvas', () => ({ default: () => null }));
 
 const subscription = {
   id: 4,
+  userId: 7,
   status: 'ACTIVE',
   billingCycle: 'MONTHLY',
-  subscription: { id: 1 },
+  subscription: { id: 1, userType: 'INDIVIDUAL' },
 };
 
 function mountCallback(scenario: 'success' | 'fail', outcomeGate?: Promise<void>) {
@@ -47,7 +48,7 @@ function mountCallback(scenario: 'success' | 'fail', outcomeGate?: Promise<void>
           targetBillingCycle: 'MONTHLY',
         });
       case '/payments/billing-agreements/me':
-        return response({ status: 'ACTIVE', subscription });
+        return response({ provider: 'TOSS', status: 'ACTIVE', subscription });
       default:
         throw new Error('unexpected request');
     }
@@ -126,18 +127,43 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+// The current B2 hold applies even after checkout. Observe the player re-read
+// rather than relying on a download action unavailable since WI130.
+async function expectHeldRefresh() {
+  await waitFor(() =>
+    expect(api.get.mock.calls.filter(([url]) => url === '/user-subscriptions/me')).toHaveLength(3),
+  );
+  expect(screen.queryByTitle('음원 다운로드')).toBeNull();
+  expect(screen.queryByRole('button', { name: '구독하기' })).toBeNull();
+  expect(screen.queryByText('구독 상태 다시 확인')).toBeNull();
+}
+
 it('updates the mounted player after subscription checkout without a page reload', async () => {
   const { commit } = mountCallback('success');
   await screen.findAllByRole('button', { name: '구독하기' });
   const slider = screen.getByRole('slider', { name: '재생 위치' });
   commit();
   await screen.findByText('관리 화면');
-  await screen.findAllByTitle('음원 다운로드');
+  await expectHeldRefresh();
   expect(screen.queryByRole('button', { name: '구독하기' })).toBeNull();
   expect(screen.getByRole('slider', { name: '재생 위치' })).toBe(slider);
   // Player before checkout, authoritative callback check, mounted player after checkout.
   expect(api.get.mock.calls.filter(([url]) => url === '/user-subscriptions/me')).toHaveLength(3);
   expect(api.post).toHaveBeenCalledTimes(1);
+});
+
+it('shows the active subscriber controls after B2 checkout without exposing downloads or inheriting access', async () => {
+  usePlayerStore.setState({ currentTrack: null });
+  const { commit } = mountCallback('success');
+  await screen.findAllByRole('button', { name: '구독하기' });
+  expect(screen.queryByLabelText('이전 곡')).toBeNull();
+  commit();
+  await screen.findByText('관리 화면');
+  await screen.findAllByLabelText('이전 곡');
+  expect(screen.queryByTitle('음원 다운로드')).toBeNull();
+  act(() => login(8));
+  await screen.findAllByRole('button', { name: '구독하기' });
+  expect(screen.queryByLabelText('이전 곡')).toBeNull();
 });
 
 it('does not grant player access for an unresolved failure redirect', async () => {
@@ -167,7 +193,7 @@ it.each(['confirm', 'outcome'])(
     await screen.findByText('곡 목록 화면');
     if (stage === 'confirm') commit();
     release();
-    await screen.findAllByTitle('음원 다운로드');
+    await expectHeldRefresh();
     expect(screen.getByText('곡 목록 화면')).toBeVisible();
     expect(api.post).toHaveBeenCalledTimes(1);
     expect(api.get.mock.calls.filter(([url]) => url.includes('/outcome'))).toHaveLength(1);
@@ -189,7 +215,9 @@ it.each([7, 8])(
   },
 );
 
-it('never renders the prior active download control during an account change', async () => {
+it('never renders the prior active download control when switching accounts in full mode', async () => {
+  vi.stubEnv('VITE_APP_MODE', 'full');
+  login(7);
   const nextUserFrames: boolean[] = [];
   api.get.mockImplementation(async () => {
     if (useAuthStore.getState().user?.id === 7) return { data: { data: subscription } };

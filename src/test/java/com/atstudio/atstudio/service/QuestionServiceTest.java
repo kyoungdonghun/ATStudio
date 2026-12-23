@@ -65,6 +65,54 @@ class QuestionServiceTest {
     @DisplayName("createQuestion()")
     class CreateQuestion {
 
+        @ParameterizedTest
+        @CsvSource({"OPEN", "IN_PROGRESS"})
+        void salesWithdrawalRetainsOnePrivateTicketUnderUserLock(QuestionStatus status) {
+            var user = buildUser(1L, UserRole.USER);
+            var owner = buildUserDetails(1L, UserRole.USER);
+            var request = new QuestionCreateRequest();
+            request.setCategory(QuestionCategory.PRIVACY_DELETION);
+            request.setTitle("회원 탈퇴 요청");
+            request.setContent("회원 탈퇴를 요청합니다. 미사용 기간과 환불 가능 여부를 확인한 뒤 처리해 주세요.");
+            request.setIsPublic(false);
+            var unrelated = Question.builder().id(10L).user(user).category(request.getCategory())
+                    .title(request.getTitle()).content("다른 요청").build();
+            var active = new java.util.ArrayList<>(List.of(unrelated));
+            try (var mode = mockStatic(com.atstudio.atstudio.config.SalesDomain.class)) {
+                mode.when(() -> com.atstudio.atstudio.config.SalesDomain.enabled(QuestionService.class.getClassLoader()))
+                        .thenReturn(true);
+                given(userRepository.findByIdForUpdate(1L)).willReturn(Optional.of(user));
+                given(questionRepository.findByUser_IdAndCategoryAndStatusInOrderByIdDesc(1L, request.getCategory(),
+                        List.of(QuestionStatus.OPEN, QuestionStatus.IN_PROGRESS))).willReturn(active);
+                given(questionRepository.save(any())).willAnswer(call -> {
+                    Question ticket = call.getArgument(0);
+                    ReflectionTestUtils.setField(ticket, "id", 11L);
+                    active.add(ticket);
+                    return ticket;
+                });
+                var first = questionService.createQuestion(request, owner);
+                assertThat(first.id()).isEqualTo(11L);
+                assertThat(first.isPublic()).isFalse();
+                var ticket = active.get(1);
+                if (status == QuestionStatus.IN_PROGRESS) ticket.updateStatus(status);
+                var retry = questionService.createQuestion(request, owner);
+                assertThat(retry.id()).isEqualTo(first.id());
+                assertThat(retry.status()).isEqualTo(status.name());
+                verify(userRepository, times(2)).findByIdForUpdate(1L);
+                verify(questionRepository).save(any());
+                verify(events, times(2)).publishEvent(any(Object.class));
+                given(questionRepository.findByIdAndCategoryAndTitleAndContent(11L,
+                        request.getCategory(), request.getTitle(), request.getContent()))
+                        .willReturn(Optional.of(ticket));
+                for (var actor : List.of(owner, buildUserDetails(2L, UserRole.ADMIN))) {
+                    assertThatThrownBy(() -> questionService.deleteQuestion(11L, actor))
+                            .isInstanceOf(BusinessException.class);
+                }
+                verify(questionRepository, never()).delete(any(Question.class));
+                verify(questionRepository, never()).findById(11L);
+            }
+        }
+
         @Test
         void rightsSubmissionIsPrivateAndOnlyTicketMetadataIsMailed() {
             var user = buildUser(1L, UserRole.USER);

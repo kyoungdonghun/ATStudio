@@ -1,3 +1,4 @@
+import { storefront, isLocalReturn } from '@/config/storefront';
 import { isPilotMode } from '@/config/pilotMode';
 import { isListeningMode } from '@/config/appMode';
 import type { UserRole, UserType } from '@/types';
@@ -79,6 +80,26 @@ export function getSafeLoginReturnTarget(candidate: string | null): string | nul
     const isAuthFlow = AUTH_FLOW_PREFIXES.some((prefix) =>
       matchesPathPrefix(canonicalPathname, prefix),
     );
+    // An expired login reaches this guard before checkout can clear the original
+    // callback URL. Carry only the read-only lookup across authentication.
+    if (storefront) {
+      const query = parsed.searchParams;
+      const hasAuth = query.has('authKey') || query.has('customerKey');
+      const success = USER_PAYMENT_PREFIX + '/success';
+      const failure = USER_PAYMENT_PREFIX + '/fail';
+      if (canonicalPathname === success || canonicalPathname === failure) {
+        if (
+          parsed.pathname !== canonicalPathname ||
+          !isLocalReturn(query, hasAuth) ||
+          (hasAuth && canonicalPathname !== success)
+        )
+          return null;
+        query.delete('authKey');
+        query.delete('customerKey');
+        return canonicalPathname + parsed.search;
+      }
+      if (hasAuth) return null;
+    }
     return isNonRoute || isAuthFlow ? null : normalizedTarget;
   } catch {
     return null;

@@ -1,3 +1,4 @@
+import { isReadOnlyCandidate } from '@/config/appMode';
 /** Screen 13: Question list (mine) */
 import { questionCategories } from '@/utils/questionCategories';
 import { useState, useEffect, useRef } from 'react';
@@ -260,10 +261,12 @@ export default function QuestionListPage() {
       )}
 
       {/* Floating action button */}
-      <Link to="/questions/new" className={styles.fabButton} aria-label="새 문의 작성">
-        <span aria-hidden="true">+</span>
-        <span>{'새 문의'}</span>
-      </Link>
+      {!isReadOnlyCandidate() && (
+        <Link to="/questions/new" className={styles.fabButton} aria-label="새 문의 작성">
+          <span aria-hidden="true">+</span>
+          <span>{'새 문의'}</span>
+        </Link>
+      )}
     </div>
   );
 }

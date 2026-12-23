@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { isSalesCandidate } from '@/config/appMode';
 import { fetchAudioProcessing, retryAudioProcessing, type AudioProcessing } from '@/api/tracks';
 import {
   audioProcessingError,
@@ -77,7 +78,11 @@ function ProcessingStatus({
 
     async function run(mode: 'poll' | 'refresh' | 'retry') {
       if (disposed || controller || document.hidden) return;
-      if (mode === 'retry' && (!currentRef.current.retryAllowed || stoppedRef.current)) return;
+      if (
+        mode === 'retry' &&
+        (isSalesCandidate() || !currentRef.current.retryAllowed || stoppedRef.current)
+      )
+        return;
       clearTimeout(timer);
       if (mode === 'poll') pollsRef.current += 1;
       else pollsRef.current = 0;
@@ -168,7 +173,7 @@ function ProcessingStatus({
             ? '재생 파일 준비 안 됨'
             : LABELS[status.state]}
         </span>
-        {status.retryAllowed && !error && (
+        {status.retryAllowed && !isSalesCandidate() && !error && (
           <button
             type="button"
             className={styles.action}

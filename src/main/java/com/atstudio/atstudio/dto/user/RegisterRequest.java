@@ -75,6 +75,13 @@ public class RegisterRequest {
         throw new IllegalArgumentException("Expected a boolean declaration");
     }
 
+    // Sales rehearsal only. This self-declaration is neither age proof nor purchase consent.
+    private Boolean adultConfirmed;
+
+    public void setAdultConfirmed(Object declaration) {
+        this.adultConfirmed = Boolean.TRUE.equals(declaration);
+    }
+
     // Self-declaration for the rehearsal only. Accept only the JSON boolean true.
     private Boolean ageConfirmed;
 

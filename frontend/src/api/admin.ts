@@ -833,6 +833,38 @@ export async function fetchAdminPaymentRefundPreview(
   return data.data;
 }
 
+export interface AnnualRefundReview {
+  caseRef: string;
+  evidenceRef: string;
+  receivedKst: string;
+  usedExtras: number;
+  noSubsequentUseConfirmed: true;
+}
+
+export interface AnnualRefundQuote {
+  start: string;
+  received: string;
+  paid: number;
+  monthly: number;
+  months: number;
+  usedExtras: number;
+  alreadyReturned: number;
+  amount: number;
+}
+
+export async function previewAnnualRefund(
+  paymentId: number,
+  review: AnnualRefundReview,
+  signal: AbortSignal,
+) {
+  const { data } = await client.post<ApiResponse<AnnualRefundQuote>>(
+    `/admin/payments/refund-preview/${paymentId}/annual`,
+    review,
+    { signal },
+  );
+  return data.data;
+}
+
 interface CreateAdminPaymentRefundRequest {
   subscriptionPaymentId: number;
   amount: number;

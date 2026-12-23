@@ -1,9 +1,12 @@
+import { useAudioDownloadsPaused } from '@/hooks/useAudioDownloadsPaused';
+import { storefront } from '@/config/storefront';
 import { isPilotMode } from '@/config/pilotMode';
 import {
-  audioDownloadsPaused,
   B2_LICENSE_NOTICE,
   isB2TestMode,
   isListeningMode,
+  isSalesCandidate,
+  isReadOnlyCandidate,
 } from '@/config/appMode';
 /** Screen B-1: Track detail */
 import { useEffect, useRef, useState } from 'react';
@@ -29,6 +32,7 @@ import styles from './TrackDetailPage.module.css';
 import { toPlayableTrack } from '@/utils/playableTrack';
 
 export default function TrackDetailPage() {
+  const downloadsPaused = useAudioDownloadsPaused();
   const { trackId } = useParams<{ trackId: string }>();
   const [track, setTrack] = useState<TrackDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -229,7 +233,7 @@ export default function TrackDetailPage() {
               {currentTrack?.id === track.id && isPlayerPlaying ? '\u23F8' : '\u25B6'}&nbsp;&nbsp;
               {currentTrack?.id === track.id && isPlayerPlaying ? '일시정지' : '재생'}
             </button>
-            {!audioDownloadsPaused() && isAuthenticated && (
+            {!downloadsPaused && isAuthenticated && (
               <button
                 className={styles.btnBuy}
                 onClick={handleDownload}
@@ -241,7 +245,7 @@ export default function TrackDetailPage() {
           </div>
 
           {/* Like + Add to Playlist (auth only) */}
-          {isAuthenticated && (
+          {!isReadOnlyCandidate() && isAuthenticated && (
             <div className={styles.coverSubActions}>
               <button
                 className={`${styles.btnSubAction} ${liked ? styles.btnSubActionActive : ''}`}
@@ -328,7 +332,10 @@ export default function TrackDetailPage() {
               <p className={styles.licenseDesc}>{B2_LICENSE_NOTICE}</p>
             </div>
           )}
-          {!isListeningMode && !isB2TestMode() && (
+          {isSalesCandidate() && !storefront && (
+            <p>청취만 가능합니다. 정식 이용 범위는 판매 시작 전에 안내합니다.</p>
+          )}
+          {!isSalesCandidate() && !isListeningMode && !isB2TestMode() && (
             <div className={styles.licenseSection}>
               <h2 className={styles.sectionLabel}>라이선스 안내</h2>
               <div className={styles.licenseCards}>

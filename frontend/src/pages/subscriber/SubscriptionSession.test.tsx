@@ -6,6 +6,7 @@ import client from '@/api/client';
 import TrialSessionBoundary from '@/router/TrialSessionBoundary';
 import { replaceSessionTokens, useAuthStore } from '@/store/authStore';
 import type { User } from '@/types';
+import { cancellationMethod, purchaseConfirmations, renewalConsent } from '@/utils/purchaseTerms';
 import SubscriptionPaymentPage from './SubscriptionPaymentPage';
 
 vi.mock('@/router', () => ({ router: { navigate: vi.fn() } }));
@@ -154,4 +155,149 @@ it('blocks card authorization when another tab has replaced storage before event
   expect(window.TossPayments).not.toHaveBeenCalled();
   expect(authorize).not.toHaveBeenCalled();
   expect(localStorage.getItem('accessToken')).toBe('other-tab');
+});
+
+it('sends the exact annual quote through consent and a single matching return', async () => {
+  vi.stubEnv('VITE_APP_MODE', 'full');
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-19T12:00:00+09:00'));
+  useAuthStore.getState().login('fixture', { ...member, userType: 'BUSINESS' });
+  const plan = {
+    id: 1,
+    name: 'STANDARD',
+    isActive: true,
+    userType: 'BUSINESS',
+    priceMonthly: 19900,
+    priceYearly: 199000,
+    downloadPerDay: 10,
+    maxWhitelistChannels: 2,
+    maxPlaylists: 5,
+  };
+  const quoteId = '11111111-1111-4111-8111-111111111111';
+  const orderId = 'annual-fixture';
+  const amount = plan.priceYearly;
+  const paymentPath = '/payments/billing-agreements';
+  const subscription = {
+    id: 21,
+    userId: member.id,
+    subscription: plan,
+    billingCycle: 'YEARLY',
+    status: 'ACTIVE',
+  };
+  const requests: unknown[] = [];
+  client.defaults.adapter = async (config) => {
+    if (config.method === 'post') {
+      requests.push([config.url, config.headers.Authorization, JSON.parse(config.data)]);
+    }
+    const responses: Record<string, unknown> = {
+      '/subscriptions': { dataList: [plan] },
+      [paymentPath + '/prepare']: {
+        data: {
+          orderId,
+          amount,
+          currency: 'KRW',
+          purpose: 'SUBSCRIBE',
+          subscriptionId: 1,
+          billingCycle: 'YEARLY',
+          provider: 'TOSS',
+          agreementStatus: 'READY',
+          expectedNextBillingDate: '2027-12-19',
+          expiresAt: '2026-12-19T12:15:00.123456',
+          checkout: {
+            type: 'TOSS_BILLING_AUTH',
+            clientKey: 'test_ck_fixture',
+            customerKey: 'fixture',
+            successUrl: window.location.origin + '/subscriptions/checkout/success',
+            failUrl: window.location.origin + '/subscriptions/checkout/fail',
+            method: 'CARD',
+          },
+          purchaseQuote: {
+            quoteId,
+            planName: plan.name,
+            userType: plan.userType,
+            downloadPerDay: plan.downloadPerDay,
+            maxWhitelistChannels: plan.maxWhitelistChannels,
+            maxPlaylists: plan.maxPlaylists,
+            monthlyListPrice: plan.priceMonthly,
+            nextAmount: amount,
+            termsVersion: 'terms-1',
+            rightsVersion: 'rights-1',
+            priceVersion: 'pricing-1',
+            rightsScope: '자사 채널 일반 영상만 허용 (고객 납품 및 광고 제외)',
+            cancellationMethod,
+            confirmations: purchaseConfirmations,
+            renewalConsent,
+          },
+        },
+      },
+      [paymentPath + '/consent']: { data: quoteId },
+      [paymentPath + '/confirm']: { data: { orderId, orderStatus: 'DONE' } },
+      ['/payments/orders/' + orderId + '/outcome']: {
+        data: {
+          targetSubscriptionId: 1,
+          targetBillingCycle: 'YEARLY',
+          userSubscriptionId: 21,
+          purpose: 'SUBSCRIBE',
+          orderStatus: 'DONE',
+        },
+      },
+      [paymentPath + '/me']: { data: { provider: 'TOSS', subscription, status: 'ACTIVE' } },
+      '/user-subscriptions/me': { data: subscription },
+    };
+    const data = responses[config.url ?? ''];
+    if (!data) throw new Error('Unexpected test request');
+    return { config, data, status: 200, statusText: 'OK', headers: {} };
+  };
+  function visit(path: string) {
+    return render(
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/subscriptions/checkout" element={<SubscriptionPaymentPage />} />
+          <Route path="/subscriptions/checkout/success" element={<SubscriptionPaymentPage />} />
+          <Route path="/subscriptions/manage" element={<p>확인 완료</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+  const page = visit(
+    '/subscriptions/checkout?planId=1&userType=BUSINESS&billingCycle=YEARLY&purpose=SUBSCRIBE',
+  );
+  const submit = await screen.findByRole('button', { name: /첫 결제하기/ });
+  expect(screen.getByText(/자사 채널 일반 영상만/)).toHaveTextContent('고객 납품 및 광고 제외');
+  expect(screen.getByText('₩19,900')).toBeVisible();
+  for (const text of purchaseConfirmations) {
+    fireEvent.click(screen.getByRole('checkbox', { name: text }));
+  }
+  expect(submit).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: renewalConsent }));
+  fireEvent.click(submit);
+  await waitFor(() => expect(authorize).toHaveBeenCalledOnce());
+  await act(async () => fireEvent.click(submit));
+  expect(authorize).toHaveBeenCalledOnce();
+  page.unmount();
+  const success = new URL(authorize.mock.calls[0][0].successUrl);
+  const callback = success.pathname + success.search + '&authKey=synthetic&customerKey=fixture';
+  const returned = visit(callback);
+  expect(await screen.findByText('확인 완료')).toBeVisible();
+  returned.unmount();
+  visit(callback);
+  expect(await screen.findByRole('alert')).toHaveTextContent('인증 정보가 올바르지 않습니다');
+  fireEvent.click(screen.getByRole('button', { name: '상태 다시 확인' }));
+  expect(await screen.findByText('확인 완료')).toBeVisible();
+  expect(requests).toEqual([
+    [
+      paymentPath + '/prepare',
+      'Bearer fixture',
+      { subscriptionId: 1, billingCycle: 'YEARLY', purpose: 'SUBSCRIBE' },
+    ],
+    [
+      paymentPath + '/consent',
+      'Bearer fixture',
+      { orderId, quoteId, confirmations: [true, true, true, true, true], renewalAccepted: true },
+    ],
+    [
+      paymentPath + '/confirm',
+      'Bearer fixture',
+      { orderId, quoteId, amount, authKey: 'synthetic', customerKey: 'fixture' },
+    ],
+  ]);
 });

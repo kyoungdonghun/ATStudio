@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
 import com.atstudio.atstudio.common.exception.BusinessException;
 import com.atstudio.atstudio.config.B2TestRelease;
+import com.atstudio.atstudio.config.SalesDomain;
 import com.atstudio.atstudio.entity.SocialAccount;
 import com.atstudio.atstudio.entity.User;
 import com.atstudio.atstudio.entity.enums.SocialProvider;
@@ -65,7 +66,7 @@ public class OAuth2Service {
     @Transactional
     public User processSocialLogin(SocialProvider provider, String authorizationCode, String codeVerifier) {
         // This flow can create an account without the rehearsal signup declarations.
-        if (B2TestRelease.packaged()) {
+        if (B2TestRelease.packaged() || SalesDomain.enabled(OAuth2Service.class.getClassLoader())) {
             throw new BusinessException(BUSINESS_ERROR.SOCIAL_AUTH_FAILED);
         }
         // 1. Authorization Code -> Provider Access Token 교환 (with PKCE)

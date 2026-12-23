@@ -42,3 +42,11 @@ scripts/nhn_mail/pc_candidate.py -text !eol whitespace=cr-at-eol
 scripts/nhn_mail/test_vps.py -text !eol whitespace=cr-at-eol
 scripts/nhn_mail/vps.py -text !eol whitespace=cr-at-eol
 scripts/nhn_mail/vps_smtp.py -text !eol whitespace=cr-at-eol
+
+# Preserve raw sales rehearsal and route manifest hashes.
+src/salesCandidate/resources/sales-order-evidence.sql -text !eol whitespace=cr-at-eol
+src/salesCandidate/resources/sales-license-evidence.sql -text !eol whitespace=cr-at-eol
+src/salesRelease/resources/integrated-routes.txt -text !eol
+src/salesRelease/resources/journey-routes.txt -text !eol
+src/salesRelease/resources/pricing-routes.txt -text !eol
+scripts/sales_isolation/project.py.12c1 -text !eol

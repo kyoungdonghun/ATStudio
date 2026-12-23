@@ -1,0 +1,39 @@
+# Evidence Pack WI-20261220-ATS-133
+
+## Summary and scope
+
+Original ⑮, independent cr on local Windows 2026-12-20 KST, main 207627434fa350a8908f9d4eb02d1115a9ce9496 plus concurrent work. Reproduced seven receipt proof mismatches on disposable MySQL, corrected the dormant receipt guard and reviewed the initial browser contract. [Summary](../user/WI-20261220-ATS-133-summary.md).
+
+- [x] Check WI130 and WI132 against actual source, database and package identity. Preserve failures and verify the correction on both databases.
+- [x] Report participant, caller, integration and external limits. Per MA, WI134 was still in progress and its independent review moved to [WI139](WI-20261220-ATS-139-handoff.md). No WI134 result claimed here.
+
+## Reference documents
+
+[REQ](../user/REQ-20261220-ATS-031.md), [handoff](WI-20261220-ATS-133-handoff.md). MA injection per .claude/config/context-injection-rules.json, cr review [0, 1]. Tier 0 docs/standards/{core-principles,development-standards,documentation-standards,glossary,frontend-standards}.md for scope, standards and evidence. Tier 1 docs/policies/{quality-gates,security-policy,access-control-policy,versioning-policy}.md for authorization and isolation. Tier 2 docs/index.md, docs/templates/eval-report-template.md, .agents/skills/react-best-practices/AGENTS.md for decisions and UI review. Direct predecessors [123](WI-20261220-ATS-123-evidence-pack.md), [124](WI-20261220-ATS-124-evidence-pack.md), [128](WI-20261220-ATS-128-evidence-pack.md), [129](WI-20261220-ATS-129-evidence-pack.md), [130](WI-20261220-ATS-130-evidence-pack.md), [131](WI-20261220-ATS-131-evidence-pack.md), [132](WI-20261220-ATS-132-evidence-pack.md).
+
+## Evidence and changes
+
+1. The baseline on MySQL 8.0.45 passed WI130's three cases and failed seven additional refusal assertions. Uppercase the payment transaction ID, lowercase either quoted or paid order ID, change next amount to 1, move quote creation a day forward, move quote expiry or period confirmation a day back. Each call returned without refusal. First three involve utf8mb4_unicode_ci in [schema](../../src/main/resources/schema.sql#L514) and [sales evidence](../../src/salesCandidate/resources/sales-order-evidence.sql#L2). The remaining four were missing conditions. Baseline XML under build/wi133/baseline/test-results/test SHA-256 f8f6506f012e9678580a3053d0901468d8dbabeceb8ba02531edea516e646015.
+2. [SalesTestReceipt](../../src/salesRelease/java/com/atstudio/atstudio/service/mail/SalesTestReceipt.java#L70) now checks exact strings after the locking join, including transaction, order, quote IDs, plan and currency. The query additionally requires matching agreement and subscription owners, list and next amount, quote lifetime and consent order. Compare normalized approval text as written by [SalesOrderEvidence](../../src/salesCandidate/java/com/atstudio/atstudio/service/SalesOrderEvidence.java#L237), KST consent, microsecond confirmation and paid dates. Require CARD or 카드. [Direct sanitized payload](../../src/main/java/com/atstudio/atstudio/service/payment/provider/recurring/TossBillingProvider.java#L546) omits currency after provider verification. Reject conflicting currency when present. An absent payment key, including the current sanitized lookup shape, cannot authorize this send. The hosted receipt service is mocked. Its after-commit record is separate from the email.
+3. [Tests](../../src/salesReleaseTest/java/com/atstudio/atstudio/service/SalesTestReceiptIntegrationTest.java#L177) add a two-thread race and 14 proof mismatches. Both databases returned one ACCEPTED and one refusal and made one mock relay call. Existing tests verify committed CLAIMED before submission, exact addressee and order, unrelated three PENDING, no second attempt after ACCEPTED or UNKNOWN. [Outbox](../../src/main/java/com/atstudio/atstudio/service/mail/BillingMailOutbox.java#L82) claims within the proof transaction. [Batch dispatch](../../src/main/java/com/atstudio/atstudio/service/mail/BillingMailDispatcher.java#L53) remains unsuitable even with scheduling off.
+4. [Browser contract](../../frontend/src/salesRelease/restrictedTestConfirmation.ts#L23) reviewed at SHA-256 f3e192df53691cbff252cbb0e0119c6a7449d8bb6a5cd088d272fe7173fb55da. [Quote](../../frontend/src/salesRelease/requests.ts#L30) binds the active plan, cycle, current KST date, consent text and amounts. The helper adds designated session generation and owner, adult flag, exact TEST key, callbacks and current and next KRW 9,900. The caller must supply independent pins, refreshed state after SDK loading and server enforcement. There is no owner in the prepare DTO. This HTTPS helper cannot admit WI131's PC HTTP target. Keep that change in the separately reviewed PC path.
+5. Replayed WI124's four-pin sales_pair_check.py command read-only. Same JAR 5c1cc4a705970e4fa0a3c789568170f281d9c871958cfeddb4768023eb026d01, 794 classes, 155 files, 132 allowed and 39 held routes. Comparing BOOT-INF/classes/ to build/wi133/h2/classes/java/main (795 classes) found six differences at this snapshot. QuestionRepository and QuestionService from WI128, BillingMailDispatcher plus its switch class, BillingMailOutbox and the new SalesTestReceipt. No JAR or web build here.
+
+## Commands and tests
+
+~~~powershell
+New-Item -ItemType Directory -Force build/wi133 | Out-Null
+$env:ATS_SALES_RELEASE_ID='ats-local-wi133-test'
+Set-Content -Encoding ascii -LiteralPath build/wi133/h2.gradle -Value "allprojects { afterEvaluate { layout.buildDirectory.set(layout.projectDirectory.dir('build/wi133/h2')) } }"
+.\gradlew.bat --offline --project-cache-dir build/wi133/project-cache -I build/wi133/h2.gradle -PsalesRelease=true --max-workers=2 --console=plain test --tests '*SalesTestReceiptIntegrationTest' --tests '*BillingMailOutboxIntegrationTest' --tests '*B2TrialWorkerTest' --tests '*SalesWithdrawalConcurrencyTest' --tests '*SalesReleaseTest'
+Push-Location frontend
+.\node_modules\.bin\vitest.cmd run src/salesRelease/restrictedTestConfirmation.test.ts src/utils/tossPayments.test.ts src/pages/subscriber/SubscriptionPaymentPage.test.tsx --maxWorkers=2
+Pop-Location
+~~~
+
+- Gradle 1m17s, five XML suites in build/wi133/h2/test-results/test. Receipt 18, outbox 9, B2 worker 6, withdrawal concurrency 3, SalesRelease 10. 46 passed, zero errors, failures or skips. Compiler deprecation and unchecked warnings. Vitest 206 passed in three files, SDK factory stubbed.
+- Local scratch adapter build/wi133/run_mysql.py SHA-256 077c80a78a6b9dae6180197cce676b3624430c16fb4677011efdf3c7adda157e. Ran python -B -u -m build.wi133.run_mysql baseline before the fix and final afterwards. Use a fresh output tag such as again for a repeat. Uses [isolated](../../scripts/sales_migration/rehearse.py#L32) and all four DDLs, generated temporary CRUD account on the disposable schema, temporary copy of the receipt test with embedded replacement and schema initialization disabled, actual support class and offline Gradle. MySQL repeated all 18 receipt tests successfully. XML in build/wi133/final/test-results/test SHA-256 9dfa9b7a541ac23d2325b0b9929b7bb783d5b758fede2311429b42e0ec65250f. Temporary server stopped.
+
+## Risks, rollback and follow-up
+
+This is an unregistered single-order helper. No binding to a real adult, merchant, SDK, SMTP, inbox or real data. Per-order deduplication does not impose a global run budget. WI139 must review WI134 issuance and charge once across restarts and concurrency, PC-only launch, sole verified recipient, one verification and one receipt, cleanup and hold on uncertain outcomes. Recheck package pins. Keep WI121 informed and ⑱ on HOLD. No Git writes, deployment, live service or backup changes. To revert, keep entry disabled, reverse only WI133 changes to the two linked Java files and supersede the two reports. Never reset outstanding claims.

@@ -109,3 +109,19 @@
   color: var(--error);
   font-size: 14px;
 }
+
+.history {
+  margin-top: 24px;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.history details,
+.history p {
+  margin-top: 10px;
+}
+
+.history summary {
+  cursor: pointer;
+}

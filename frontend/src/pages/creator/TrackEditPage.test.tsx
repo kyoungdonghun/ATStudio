@@ -93,6 +93,23 @@ describe('TrackEditPage thumbnail contract', () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it('can save metadata without replacing audio in sales integration', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-integrated');
+    mocks.fetchTrackDetailForAdmin.mockResolvedValue(track(null));
+    mocks.updateTrack.mockResolvedValue(track(null));
+    renderPage();
+    const file = await screen.findByLabelText('오디오 파일', { selector: 'input' });
+    expect(file).toBeDisabled();
+    fireEvent.change(file, { target: { files: [new File(['test'], 'audio.wav')] } });
+    fireEvent.change(screen.getByDisplayValue('Fresh Track'), { target: { value: 'Revised' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(mocks.updateTrack).toHaveBeenCalledTimes(1));
+    const form = mocks.updateTrack.mock.calls[0][1] as FormData;
+    expect(form.get('title')).toBe('Revised');
+    expect(form.has('audioFile')).toBe(false);
   });
 
   it('guards manual activation until the stream is ready and never auto-activates', async () => {

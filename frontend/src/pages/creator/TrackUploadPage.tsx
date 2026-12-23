@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, type FormEvent, type ChangeEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { isIntegratedSales } from '@/config/appMode';
 import { createTrack, type AudioProcessing } from '@/api/tracks';
 import { fetchTags } from '@/api/tags';
 import type { TagItem } from '@/types';
@@ -131,7 +132,7 @@ export default function TrackUploadPage() {
   /* ── Add audio files ── */
   const handleAudioSelect = useCallback(
     (e: ChangeEvent<HTMLInputElement>) => {
-      if (submissionRef.current) return;
+      if (isIntegratedSales() || submissionRef.current) return;
       const selected = e.target.files;
       if (!selected) return;
 
@@ -242,7 +243,7 @@ export default function TrackUploadPage() {
   /* ── Submit all ── */
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (submissionRef.current) return;
+    if (isIntegratedSales() || submissionRef.current) return;
     setError(null);
 
     if (tracks.length === 0) {
@@ -361,11 +362,13 @@ export default function TrackUploadPage() {
               multiple
               className={styles.fileHidden}
               onChange={handleAudioSelect}
-              disabled={submitting}
+              disabled={submitting || isIntegratedSales()}
             />
-            {tracks.length === 0
-              ? '파일 선택 (최대 20곡)'
-              : `${tracks.length}곡 선택됨 — 추가 선택`}
+            {isIntegratedSales()
+              ? '통합 시험 중 음원 등록 중단'
+              : tracks.length === 0
+                ? '파일 선택 (최대 20곡)'
+                : `${tracks.length}곡 선택됨 — 추가 선택`}
           </label>
           <span
             className={styles.label}
@@ -624,7 +627,12 @@ export default function TrackUploadPage() {
           <Button
             type="submit"
             loading={submitting}
-            disabled={tracks.length === 0 || doneCount === tracks.length || hasBlockingThumbnail}
+            disabled={
+              isIntegratedSales() ||
+              tracks.length === 0 ||
+              doneCount === tracks.length ||
+              hasBlockingThumbnail
+            }
           >
             {tracks.length <= 1 ? '업로드' : `${tracks.length}곡 업로드`}
           </Button>

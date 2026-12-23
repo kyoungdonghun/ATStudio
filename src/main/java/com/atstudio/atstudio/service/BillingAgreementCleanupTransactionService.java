@@ -44,6 +44,8 @@ public class BillingAgreementCleanupTransactionService {
     private final PaymentReconciliationIncidentRepository incidentRepository;
     private final PaymentOperationAuditLogService auditLogService;
     private final ApplicationEventPublisher events;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrderEvidence evidence;
     @Value("${app.mail.billing.enabled:false}")
     private boolean billingMailEnabled;
 
@@ -69,26 +71,35 @@ public class BillingAgreementCleanupTransactionService {
         requireNow(now);
         User user = userRepository.findById(userID)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
-        Long agreementID = billingAgreementRepository.findByUserAndProvider(user, RECURRING_PROVIDER)
-                .map(BillingAgreement::getId)
-                .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_NOT_FOUND));
-        BillingAgreement agreement = lockAgreement(agreementID);
+        BillingAgreement agreement;
+        if (evidence != null) {
+            agreement = billingAgreementRepository.findByUserIDAndProviderForUpdate(userID, RECURRING_PROVIDER)
+                    .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_NOT_FOUND));
+            if (evidence.hasSubmittedOrder(agreement.getId())) {
+                throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+            }
+        } else {
+            Long agreementID = billingAgreementRepository.findByUserAndProvider(user, RECURRING_PROVIDER)
+                    .map(BillingAgreement::getId)
+                    .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_NOT_FOUND));
+            agreement = lockAgreement(agreementID);
+        }
         requireOwnerAndProvider(agreement, userID);
         if (agreement.getStatus() == BillingAgreementStatus.EXPIRED) {
             throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_INVALID_STATE);
         }
 
-        UserSubscription subscription = userSubscriptionRepository.findActiveByUserForUpdate(
-                        agreement.getUser(),
-                        now.toLocalDate())
-                .orElse(null);
+        UserSubscription subscription = (evidence != null && agreement.getRenewalRetryAt() != null
+                ? userSubscriptionRepository.findByUserForUpdate(user)
+                : userSubscriptionRepository.findActiveByUserForUpdate(agreement.getUser(), now.toLocalDate())).orElse(null);
         if (agreement.getStatus() != BillingAgreementStatus.CANCELLED) {
             agreement.cancel();
             if (subscription != null) {
+                if (evidence != null) subscription.clearPendingChange();
                 subscription.cancel();
             }
             if (billingMailEnabled) {
-                events.publishEvent(BillingNotices.cancellation(userID, subscription));
+                events.publishEvent(BillingNotices.cancellation(userID, subscription, evidence != null));
             }
         }
 
@@ -138,7 +149,7 @@ public class BillingAgreementCleanupTransactionService {
         applyProviderResult(agreement, claim.leaseStartedAt(), providerResult);
         UserSubscription subscription = userSubscriptionRepository.findActiveByUserForUpdate(
                         agreement.getUser(),
-                        LocalDateTime.now().toLocalDate())
+                        evidence == null ? LocalDateTime.now().toLocalDate() : java.time.LocalDate.now(PilotAccess.SEOUL))
                 .orElse(null);
         return toResponse(agreement, subscription);
     }

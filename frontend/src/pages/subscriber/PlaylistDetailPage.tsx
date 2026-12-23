@@ -1,4 +1,5 @@
-import { audioDownloadsPaused } from '@/config/appMode';
+import { useAudioDownloadsPaused } from '@/hooks/useAudioDownloadsPaused';
+import { isReadOnlyCandidate } from '@/config/appMode';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
@@ -28,6 +29,7 @@ import Modal from '@/components/ui/Modal';
 import styles from './PlaylistDetailPage.module.css';
 
 export default function PlaylistDetailPage() {
+  const downloadsPaused = useAudioDownloadsPaused();
   const { playlistId } = useParams<{ playlistId: string }>();
   const navigate = useNavigate();
   const id = parsePositiveDecimalRouteID(playlistId);
@@ -310,15 +312,17 @@ export default function PlaylistDetailPage() {
               </Button>
             </>
           )}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              if (isCurrentProjection()) navigate(`/playlists/${id}/edit`);
-            }}
-          >
-            {'편집'}
-          </Button>
+          {!isReadOnlyCandidate() && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                if (isCurrentProjection()) navigate(`/playlists/${id}/edit`);
+              }}
+            >
+              {'편집'}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -365,50 +369,54 @@ export default function PlaylistDetailPage() {
                   <td className={styles.cellBpm}>{track.bpm}</td>
                   <td className={styles.cellKey}>{track.tonality}</td>
                   <td className={styles.cellActions}>
-                    <span className={styles.hoverActions}>
-                      <button
-                        className={styles.likeBtn}
-                        onClick={() => handleToggleLike(track.trackId)}
-                        title={likeStore.likedIds.has(track.trackId) ? '좋아요 해제' : '좋아요'}
-                      >
-                        {likeStore.likedIds.has(track.trackId) ? '\u2665' : '\u2661'}
-                      </button>
-                      <button
-                        className={styles.addPlBtn}
-                        onClick={() => {
-                          if (isCurrentProjection()) setAddToPlTrackId(track.trackId);
-                        }}
-                        title="재생목록에 추가"
-                      >
-                        +
-                      </button>
-                      {!audioDownloadsPaused() && (
+                    {!isReadOnlyCandidate() && (
+                      <>
+                        <span className={styles.hoverActions}>
+                          <button
+                            className={styles.likeBtn}
+                            onClick={() => handleToggleLike(track.trackId)}
+                            title={likeStore.likedIds.has(track.trackId) ? '좋아요 해제' : '좋아요'}
+                          >
+                            {likeStore.likedIds.has(track.trackId) ? '\u2665' : '\u2661'}
+                          </button>
+                          <button
+                            className={styles.addPlBtn}
+                            onClick={() => {
+                              if (isCurrentProjection()) setAddToPlTrackId(track.trackId);
+                            }}
+                            title="재생목록에 추가"
+                          >
+                            +
+                          </button>
+                          {!downloadsPaused && (
+                            <button
+                              className={styles.dlBtn}
+                              onClick={() => handleDownload(track)}
+                              disabled={
+                                readKey !== null &&
+                                pendingDownloadKeys.has(`${readKey}:${track.trackId}`)
+                              }
+                              aria-busy={
+                                readKey !== null &&
+                                pendingDownloadKeys.has(`${readKey}:${track.trackId}`)
+                              }
+                              title="다운로드"
+                            >
+                              {'\u2193'}
+                            </button>
+                          )}
+                        </span>
                         <button
-                          className={styles.dlBtn}
-                          onClick={() => handleDownload(track)}
-                          disabled={
-                            readKey !== null &&
-                            pendingDownloadKeys.has(`${readKey}:${track.trackId}`)
-                          }
-                          aria-busy={
-                            readKey !== null &&
-                            pendingDownloadKeys.has(`${readKey}:${track.trackId}`)
-                          }
-                          title="다운로드"
+                          className={styles.removeBtn}
+                          onClick={() => {
+                            if (isCurrentProjection()) setRemoveTarget(track);
+                          }}
+                          title="재생목록에서 삭제"
                         >
-                          {'\u2193'}
+                          {'삭제'}
                         </button>
-                      )}
-                    </span>
-                    <button
-                      className={styles.removeBtn}
-                      onClick={() => {
-                        if (isCurrentProjection()) setRemoveTarget(track);
-                      }}
-                      title="재생목록에서 삭제"
-                    >
-                      {'삭제'}
-                    </button>
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}

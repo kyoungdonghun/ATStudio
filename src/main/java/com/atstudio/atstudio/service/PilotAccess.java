@@ -60,7 +60,11 @@ public class PilotAccess {
         return grant;
     }
 
-    record Library(UserSubscription grant, Optional<Set<Long>> publishedIds) {
+    record Library(UserSubscription grant, Optional<Set<Long>> publishedIds, int maxPlaylists) {
+        Library(UserSubscription grant, Optional<Set<Long>> publishedIds) {
+            this(grant, publishedIds, grant.getSubscription().getMaxPlaylists());
+        }
+
         static Library ordinary(UserSubscription grant) {
             return new Library(grant, Optional.empty());
         }

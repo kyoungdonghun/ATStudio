@@ -1,4 +1,4 @@
-import { isListeningMode } from '@/config/appMode';
+import { isListeningMode, isIntegratedSales } from '@/config/appMode';
 import { useListeningCatalog } from '@/hooks/useListeningCatalog';
 import { ListeningCatalogStatus } from '@/components/track/ListeningCatalogControls';
 import { Link } from 'react-router-dom';
@@ -192,6 +192,7 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
 
   /* ── File handlers ── */
   function handleAudioChange(e: ChangeEvent<HTMLInputElement>) {
+    if (isIntegratedSales()) return;
     const file = e.target.files?.[0] ?? null;
     if (file) {
       if (!hasValidAudioExtension(file.name)) {
@@ -257,7 +258,7 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
     formData.append('isActive', String(isActive));
     formData.append('replaceTags', 'true');
 
-    if (audioFile) {
+    if (audioFile && !isIntegratedSales()) {
       formData.append('audioFile', audioFile);
     }
     if (thumbnail.file) {
@@ -356,9 +357,13 @@ function TrackEditForm({ trackId }: { trackId: string | undefined }) {
                   accept={getAudioAccept()}
                   className={styles.fileHidden}
                   onChange={handleAudioChange}
-                  disabled={submitting}
+                  disabled={submitting || isIntegratedSales()}
                 />
-                {audioFile ? audioFile.name : '새 파일 선택'}
+                {isIntegratedSales()
+                  ? '통합 시험 중 원본 교체 중단'
+                  : audioFile
+                    ? audioFile.name
+                    : '새 파일 선택'}
               </label>
               <span
                 className={styles.currentFile}

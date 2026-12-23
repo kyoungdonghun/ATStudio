@@ -56,6 +56,9 @@ public class AdminPaymentRefundService {
     private final PaymentRefundTransactionService refundTransactionService;
     private final List<PaymentRefundProvider> refundProviders;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RefundPolicy refundPolicy;
+
     @Transactional(readOnly = true)
     public ResponseDTO<AdminPaymentRefundResponse> listRefunds(int page, int size) {
         Pageable pageable = pageable(page, size);
@@ -93,10 +96,11 @@ public class AdminPaymentRefundService {
     public ResponseDTO<AdminPaymentRefundResponse> createRefund(
             CustomUserDetails actorDetails,
             AdminPaymentRefundCreateRequest request) {
+        User actor = refundPolicy == null ? null : RefundPolicy.requireAdmin(actorDetails, userRepository);
         SubscriptionPayment payment = findSubscriptionPaymentForUpdate(request.subscriptionPaymentId());
         validateLockedRefundReservation(payment, request.amount());
 
-        User actor = resolveActor(actorDetails);
+        if (refundPolicy == null) actor = resolveActor(actorDetails);
         PaymentRefund refund = paymentRefundRepository.save(PaymentRefund.builder()
                 .subscriptionPayment(payment)
                 .paymentOrder(payment.getPaymentOrder())
@@ -111,6 +115,9 @@ public class AdminPaymentRefundService {
                 .providerPaymentKey(payment.getPgTransactionId())
                 .requestedBy(actor)
                 .build());
+        if (refundPolicy != null) {
+            refundPolicy.reserve(refund, request);
+        }
         auditLogService.recordPaymentRefundEvent(
                 actorDetails,
                 refund,
@@ -128,12 +135,13 @@ public class AdminPaymentRefundService {
             Long refundId,
             CustomUserDetails actorDetails,
             AdminPaymentRefundApproveRequest request) {
+        User actor = refundPolicy == null ? null : RefundPolicy.requireAdmin(actorDetails, userRepository);
         PaymentRefund refund = findRefundForUpdate(refundId);
         if (refund.getStatus() != PaymentRefundStatus.REQUESTED) {
             throw new BusinessException(BUSINESS_ERROR.INVALID_STATE_TRANSITION);
         }
         PaymentRefundStatus beforeStatus = refund.getStatus();
-        PaymentOperationAuditAction action = refund.approve(resolveActor(actorDetails));
+        PaymentOperationAuditAction action = refund.approve(refundPolicy == null ? resolveActor(actorDetails) : actor);
         auditLogService.recordPaymentRefundEvent(
                 actorDetails,
                 refund,
@@ -163,7 +171,8 @@ public class AdminPaymentRefundService {
         PaymentRefundTransactionService.RefundExecutionClaim claim =
                 refundTransactionService.claimExecution(refundId, actorDetails, request.note(), now);
 
-        if (claim.executionMode() == PaymentRefundTransactionService.RefundExecutionMode.LOOKUP_ONLY) {
+        if (refundPolicy == null
+                && claim.executionMode() == PaymentRefundTransactionService.RefundExecutionMode.LOOKUP_ONLY) {
             AdminPaymentRefundResponse response = refundTransactionService.recordReplayUnavailable(
                     refundId,
                     actorDetails,
@@ -175,15 +184,41 @@ public class AdminPaymentRefundService {
 
         refundTransactionService.validateClaimForExecution(claim);
 
-        PaymentRefundProvider provider = refundProvider(claim.provider());
         PaymentRefundProviderResult providerResult;
+        PaymentRefundProviderCommand command;
         try {
-            providerResult = provider.cancelPayment(new PaymentRefundProviderCommand(
+            command = refundPolicy != null
+                    ? refundPolicy.command(claim) : new PaymentRefundProviderCommand(
                     claim.providerPaymentKey(),
                     claim.orderId(),
                     claim.amount(),
                     claim.reason(),
-                    claim.idempotencyKey()));
+                    claim.idempotencyKey());
+        } catch (RuntimeException preflight) {
+            if (claim.executionMode() == PaymentRefundTransactionService.RefundExecutionMode.LOOKUP_ONLY) {
+                providerResult = PaymentRefundProviderResult.pending("REFUND_LOOKUP_UNAVAILABLE",
+                        "Review the original cancellation before any further action.", null);
+            } else if (preflight instanceof RefundPolicy.ManualReview) {
+                providerResult = PaymentRefundProviderResult.failure("REFUND_SUBSEQUENT_USE",
+                        "Delivery after application requires manual review. No cancellation submitted.", null);
+            } else {
+                providerResult = PaymentRefundProviderResult.failure("REFUND_REVIEW_REQUIRED",
+                        "Recheck the original payment and case evidence. No cancellation submitted.", null);
+            }
+            return ResponseDTO.<AdminPaymentRefundResponse>builder()
+                    .data(refundTransactionService.recordExecutionResult(refundId, actorDetails,
+                            claim.leaseStartedAt(), providerResult))
+                    .build();
+        }
+        PaymentRefundProvider provider = refundProvider(claim.provider());
+        try {
+            providerResult = provider.cancelPayment(command);
+            if (refundPolicy != null
+                    && claim.executionMode() == PaymentRefundTransactionService.RefundExecutionMode.LOOKUP_ONLY
+                    && providerResult != null && !providerResult.success() && !providerResult.pendingConfirmation()) {
+                providerResult = PaymentRefundProviderResult.pending("REFUND_LOOKUP_UNAVAILABLE",
+                        "An unsuccessful lookup cannot settle the original cancellation.", null);
+            }
         } catch (RuntimeException exception) {
             AdminPaymentRefundResponse response =
                     refundTransactionService.recordExecutionException(

@@ -76,6 +76,31 @@ describe('TrackManagePage', () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it('exposes metadata editing but holds upload, removal and retry in sales integration', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-integrated');
+    mocks.fetchAdminTracks.mockResolvedValue({
+      dataList: [
+        {
+          ...track,
+          audioProcessing: {
+            trackId: 15,
+            state: 'FAILED',
+            retryAllowed: true,
+            generation: 1,
+            streamReady: false,
+          },
+        },
+      ],
+      pageInfo,
+    });
+    renderPage();
+    expect(await screen.findByRole('button', { name: '수정' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: '삭제' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '음원 변환 재시도' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /새 음원/ })).toBeNull();
   });
 
   it('polls only visible pending rows and ignores a retry response after filter navigation', async () => {

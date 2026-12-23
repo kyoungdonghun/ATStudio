@@ -1,3 +1,5 @@
+import { storefront } from '@/config/storefront';
+import { pcTest } from '@/salesRelease/pcTest';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { resendVerification, verifyEmail } from '@/api/auth';
@@ -61,19 +63,32 @@ function ResendForm() {
 }
 
 export default function EmailVerifyPage() {
+  const restricted = storefront || pcTest;
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const token = searchParams.get('token');
+  const rawToken = searchParams.get('token');
+  const token =
+    restricted &&
+    (location.hash ||
+      location.search !== '?token=' + rawToken ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(rawToken ?? ''))
+      ? null
+      : rawToken;
   const fromUnverifiedLogin = isUnverifiedLoginNavigationState(location.state);
 
   const [status, setStatus] = useState<'loading' | 'success' | 'error' | 'no-token'>(
     token ? 'loading' : 'no-token',
   );
   const [errorMessage, setErrorMessage] = useState('');
+  const [requested, setRequested] = useState(!restricted);
+  useEffect(() => {
+    if (restricted && (location.search || location.hash))
+      history.replaceState(history.state, '', '/email-verify');
+  }, [location.search, location.hash, restricted]);
   const verificationStartedRef = useRef(false);
 
   useEffect(() => {
-    if (!token || verificationStartedRef.current) return;
+    if (!requested || !token || verificationStartedRef.current) return;
 
     verificationStartedRef.current = true;
     verifyEmail(token)
@@ -82,7 +97,18 @@ export default function EmailVerifyPage() {
         setStatus('error');
         setErrorMessage(getEmailVerificationErrorMessage(verificationError));
       });
-  }, [token]);
+  }, [token, requested]);
+  if (token && !requested)
+    return (
+      <div className={styles.page}>
+        <div className={styles.card}>
+          <h1 className={styles.title}>이메일 인증</h1>
+          <button type="button" className={styles.link} onClick={() => setRequested(true)}>
+            메일 인증
+          </button>
+        </div>
+      </div>
+    );
 
   if (status === 'loading') {
     return (
@@ -126,7 +152,7 @@ export default function EmailVerifyPage() {
           </div>
           <h1 className={styles.title}>인증 실패</h1>
           <p className={styles.errorText}>{errorMessage}</p>
-          <ResendForm />
+          {!restricted && <ResendForm />}
           <div className={styles.links}>
             <Link to="/login" className={styles.link}>
               로그인으로 돌아가기
@@ -150,7 +176,7 @@ export default function EmailVerifyPage() {
             ? '이메일 인증을 완료한 후 로그인할 수 있습니다. 가입할 때 받은 이메일의 인증 링크를 클릭해주세요.'
             : '이메일에서 인증 링크를 클릭해주세요.'}
         </p>
-        <ResendForm />
+        {!restricted && <ResendForm />}
         <div className={styles.links}>
           <Link to="/login" className={styles.link}>
             로그인으로 돌아가기

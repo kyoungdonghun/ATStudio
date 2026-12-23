@@ -1,4 +1,4 @@
-import { isB2TestMode } from '@/config/appMode';
+import { isB2TestMode, isSalesCandidate } from '@/config/appMode';
 import type { WhitelistChannelStatus } from '@/types';
 
 export const TRIAL_CHANNEL_NOTICE =
@@ -23,5 +23,9 @@ const trialLabels: Record<WhitelistChannelStatus, string> = {
 };
 
 export function channelStatus(status: WhitelistChannelStatus): string {
+  if (isSalesCandidate()) {
+    if (status === 'EXPORTED') return 'CSV 생성';
+    if (status === 'REGISTERED' || status === 'CANCELLED') return `${labels[status]} (내부 기록)`;
+  }
   return (isB2TestMode() ? trialLabels : labels)[status];
 }

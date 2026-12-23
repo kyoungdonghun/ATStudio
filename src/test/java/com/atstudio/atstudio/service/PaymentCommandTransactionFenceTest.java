@@ -8,6 +8,9 @@ import com.atstudio.atstudio.entity.Subscription;
 import com.atstudio.atstudio.entity.User;
 import com.atstudio.atstudio.entity.UserSubscription;
 import com.atstudio.atstudio.entity.enums.BillingCycle;
+import com.atstudio.atstudio.entity.enums.BillingAgreementStatus;
+import com.atstudio.atstudio.entity.enums.BillingKeyCleanupStatus;
+import com.atstudio.atstudio.service.BillingAgreementCleanupProviderExecutor.CleanupProviderResult;
 import com.atstudio.atstudio.entity.enums.PaymentOrderStatus;
 import com.atstudio.atstudio.entity.enums.PaymentProviderType;
 import com.atstudio.atstudio.entity.enums.PaymentPurpose;
@@ -138,6 +141,61 @@ class PaymentCommandTransactionFenceTest {
 
         assertThat(fixture.subscription().getStatus()).isEqualTo(SubscriptionStatus.CANCELLED);
         verify(subscriptionPaymentRepository, never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    private Fixture initialCharge() {
+        var f = fixture();
+        ReflectionTestUtils.setField(service,"evidence",org.mockito.Mockito.mock(OrderEvidence.class));
+        ReflectionTestUtils.setField(f.order(),"purpose",PaymentPurpose.SUBSCRIBE);
+        ReflectionTestUtils.setField(f.agreement(),"status",BillingAgreementStatus.READY);
+        stubLockedCommand(f);
+        return f;
+    }
+
+    @Test void ambiguousDeleteRetainsKeyAndBlocksASecondAttempt() {
+        var f = initialCharge();
+        var now = LocalDateTime.now();
+        var lease = service.claimDeclinedKeyCleanup(11L,"ORDER-11","ciphertext","DECLINED","Rejected",now);
+        assertThat(f.order().getStatus()).isEqualTo(PaymentOrderStatus.FAILED);
+        assertThatThrownBy(() -> service.claimDeclinedKeyCleanup(
+                11L,"ORDER-11","ciphertext","DECLINED","Rejected",now)).isInstanceOf(BusinessException.class);
+        service.completeDeclinedKeyCleanup(11L,"ORDER-11","ciphertext",lease,
+                CleanupProviderResult.pending("DELETE_UNKNOWN","Unknown"));
+        assertThat(f.agreement().getStatus()).isEqualTo(BillingAgreementStatus.CANCELLED);
+        assertThat(f.agreement().getBillingKeyCleanupStatus()).isEqualTo(BillingKeyCleanupStatus.PENDING_PROVIDER_CONFIRMATION);
+        assertThat(f.agreement().getBillingKeyCiphertext()).isEqualTo("ciphertext");
+        assertThat(f.agreement().getBillingKeyFingerprint()).isEqualTo("fingerprint");
+        verify(incidentService).recordBillingCleanupFailure(f.agreement(),"DELETE_UNKNOWN","Unknown");
+    }
+
+    @Test void clearOnlyTheSameDeclinedOrderAndLease() {
+        var f = initialCharge();
+        var now = LocalDateTime.now();
+        assertThatThrownBy(() -> service.claimDeclinedKeyCleanup(
+                11L,"ORDER-11","another","DECLINED","Rejected",now)).isInstanceOf(BusinessException.class);
+        var lease = service.claimDeclinedKeyCleanup(11L,"ORDER-11","ciphertext","DECLINED","Rejected",now);
+        assertThatThrownBy(() -> service.completeDeclinedKeyCleanup(11L,"ORDER-11","ciphertext",
+                lease.minusSeconds(1),CleanupProviderResult.succeeded())).isInstanceOf(IllegalStateException.class);
+        assertThat(f.agreement().getBillingKeyCiphertext()).isEqualTo("ciphertext");
+        service.completeDeclinedKeyCleanup(11L,"ORDER-11","ciphertext",lease,CleanupProviderResult.succeeded());
+        assertThat(f.agreement().getBillingKeyCiphertext()).isNull();
+        assertThat(f.agreement().getBillingKeyFingerprint()).isNull();
+        verify(incidentService).resolveBillingCleanupIncident(f.agreement());
+    }
+
+    @Test void lateResultCannotTouchReplacementKeyOrOtherOrder() {
+        var f = initialCharge();
+        var lease = service.claimDeclinedKeyCleanup(11L,"ORDER-11","ciphertext","DECLINED","Rejected",LocalDateTime.now());
+        given(paymentOrderRepository.findByOrderIdForUpdate("ORDER-12")).willReturn(Optional.of(f.order()));
+        assertThatThrownBy(() -> service.completeDeclinedKeyCleanup(11L,"ORDER-12","ciphertext",lease,
+                CleanupProviderResult.succeeded())).isInstanceOf(BusinessException.class);
+        f.agreement().storeIssuedKey("other","other-fingerprint","CARD","****");
+        for (var result : java.util.List.of(CleanupProviderResult.succeeded(),CleanupProviderResult.pending("UNKNOWN","Unknown"))) {
+            assertThatThrownBy(() -> service.completeDeclinedKeyCleanup(11L,"ORDER-11","ciphertext",lease,result))
+                    .isInstanceOf(BusinessException.class);
+        }
+        assertThat(f.agreement().getBillingKeyCiphertext()).isEqualTo("other");
+        org.mockito.Mockito.verifyNoInteractions(incidentService);
     }
 
     private void stubLockedCommand(Fixture fixture) {

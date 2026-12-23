@@ -1,0 +1,47 @@
+# Explicit local TEST rehearsal only. Never install as an active site.
+worker_processes 1;
+pid logs/nginx.pid;
+error_log logs/error.log crit;
+events { worker_connections 128; }
+http {
+    access_log off;
+    server_tokens off;
+    client_max_body_size 16k;
+    client_body_temp_path logs/body;
+    proxy_temp_path logs/proxy;
+    fastcgi_temp_path logs/fastcgi;
+    uwsgi_temp_path logs/uwsgi;
+    scgi_temp_path logs/scgi;
+    types {
+        text/html html;
+        text/css css;
+        application/javascript js;
+    }
+    server {
+        listen 127.0.0.1:18084;
+        server_name 127.0.0.1 localhost;
+        if ($http_host !~ "^(127[.]0[.]0[.]1|localhost):18084$") { return 403; }
+        if ($request_uri != $uri) { return 404; }
+        root web;
+        add_header Cache-Control "no-store" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Content-Security-Policy "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" always;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Set-Cookie;
+        proxy_hide_header X-ATStudio-Sales-Mode;
+        add_header X-ATStudio-Sales-Mode "RESTRICTED __ID__" always;
+        proxy_pass_request_headers off;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Idempotency-Key $http_idempotency_key;
+        proxy_set_header Content-Type $content_type;
+        proxy_set_header Range $http_range;
+        proxy_set_header X-ATStudio-Client-IP $remote_addr;
+        location ~ ^/(index[.]html|login|subscriptions/checkout|admin/payments|admin/tracks/[1-9][0-9]*/edit)?$ {
+            if ($request_method !~ "^(GET|HEAD)$") { return 405; }
+            try_files /index.html =503;
+        }
+__LOCATIONS__
+        location / { return 404; }
+    }
+}

@@ -1,3 +1,4 @@
+import { isReadOnlyCandidate } from '@/config/appMode';
 import { useState, useEffect, useCallback, useRef, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -278,7 +279,7 @@ export default function AlbumManagePage() {
             <span className={styles.pageTitleCount}>{`(${pageInfo.total.toLocaleString()})`}</span>
           )}
         </div>
-        <Button size="sm" onClick={openCreateModal}>
+        <Button size="sm" disabled={isReadOnlyCandidate()} onClick={openCreateModal}>
           {'+ 새 앨범'}
         </Button>
       </div>
@@ -312,23 +313,25 @@ export default function AlbumManagePage() {
                   <div className={styles.albumMeta}>
                     {album.trackCount > 0 ? `${album.trackCount}곡` : '트랙 없음'}
                   </div>
-                  <div className={styles.albumActions}>
-                    <button
-                      className={styles.albumActBtn}
-                      onClick={() => navigate(`/admin/albums/${album.id}/edit`)}
-                    >
-                      {'음원 관리'}
-                    </button>
-                    <button className={styles.albumActBtn} onClick={() => openEditModal(album)}>
-                      {'수정'}
-                    </button>
-                    <button
-                      className={styles.albumActBtnDanger}
-                      onClick={() => setDeleteTarget(album)}
-                    >
-                      {'삭제'}
-                    </button>
-                  </div>
+                  {!isReadOnlyCandidate() && (
+                    <div className={styles.albumActions}>
+                      <button
+                        className={styles.albumActBtn}
+                        onClick={() => navigate(`/admin/albums/${album.id}/edit`)}
+                      >
+                        {'음원 관리'}
+                      </button>
+                      <button className={styles.albumActBtn} onClick={() => openEditModal(album)}>
+                        {'수정'}
+                      </button>
+                      <button
+                        className={styles.albumActBtnDanger}
+                        onClick={() => setDeleteTarget(album)}
+                      >
+                        {'삭제'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}

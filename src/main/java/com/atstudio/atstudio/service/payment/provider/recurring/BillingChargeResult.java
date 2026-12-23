@@ -24,6 +24,11 @@ public record BillingChargeResult(
                 null);
     }
 
+    public boolean confirmedDecline() {
+        return !success && transactionId == null && providerPayload == null
+                && ChargeVerification.declinedCode(failureCode);
+    }
+
     public static BillingChargeResult failure(String code, String message) {
         return new BillingChargeResult(false, null, null, null, null, code, message);
     }

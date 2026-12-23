@@ -1,4 +1,6 @@
-import { audioDownloadsPaused, isListeningMode } from '@/config/appMode';
+import { useAudioDownloadsPaused } from '@/hooks/useAudioDownloadsPaused';
+import { storefront, isLocalSubscription } from '@/config/storefront';
+import { isListeningMode, isSalesCandidate, isReadOnlyCandidate } from '@/config/appMode';
 import { isPilotMode } from '@/config/pilotMode';
 import {
   useState,
@@ -49,6 +51,7 @@ export default function PlayerBar() {
 }
 
 function PlayerBarSession() {
+  const downloadsPaused = useAudioDownloadsPaused();
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isStalled = usePlayerStore((s) => s.isStalled);
@@ -107,7 +110,8 @@ function PlayerBarSession() {
   const [subscriptionRetryKey, setSubscriptionRetryKey] = useState(0);
   const hasSubscription = subscriptionStatus === 'active';
   const showLibraryActions =
-    !isListeningMode || (isPilotMode && isAuthenticated && hasSubscription);
+    !isReadOnlyCandidate() &&
+    (!isListeningMode || (isPilotMode && isAuthenticated && hasSubscription));
   const subscriptionGenerationRef = useRef(0);
   const [downloading, setDownloading] = useState(false);
   const downloadOwnershipRef = useRef<{ trackID: number } | null>(null);
@@ -183,7 +187,14 @@ function PlayerBarSession() {
       ? fetchPilotPlaylistCapacity(controller.signal)
       : fetchMySubscription(controller.signal);
     subscription
-      .then(() => {
+      .then((current) => {
+        if (
+          storefront &&
+          (!current ||
+            typeof current !== 'object' ||
+            !isLocalSubscription(current, useAuthStore.getState().user?.id))
+        )
+          throw Error('내 구독 정보를 확인할 수 없습니다.');
         if (subscriptionGenerationRef.current === generation) {
           setSubscriptionStatus('active');
         }
@@ -202,6 +213,7 @@ function PlayerBarSession() {
   }, [authIdentity, isAuthenticated, role, session, subscriptionRetryKey]);
 
   const renderSubscriptionAction = (guestTarget: '/login' | '/subscriptions') => {
+    if (isSalesCandidate() && (!storefront || downloadsPaused)) return null;
     if (isListeningMode && !(isPilotMode && isAuthenticated && subscriptionStatus === 'error')) {
       return null;
     }
@@ -945,17 +957,16 @@ function PlayerBarSession() {
               {'재생목록'}
             </button>
           )}
-          {!audioDownloadsPaused() &&
-            (role === 'ADMIN' || (isAuthenticated && hasSubscription)) && (
-              <button
-                className={styles.downloadBtn}
-                onClick={handleDownload}
-                disabled={downloading}
-                title="음원 다운로드"
-              >
-                {downloading ? '...' : '다운로드'}
-              </button>
-            )}
+          {!downloadsPaused && (role === 'ADMIN' || (isAuthenticated && hasSubscription)) && (
+            <button
+              className={styles.downloadBtn}
+              onClick={handleDownload}
+              disabled={downloading}
+              title="음원 다운로드"
+            >
+              {downloading ? '...' : '다운로드'}
+            </button>
+          )}
           {renderSubscriptionAction('/login')}
         </div>
       </div>
@@ -1191,17 +1202,16 @@ function PlayerBarSession() {
                   {'재생목록'}
                 </button>
               )}
-              {!audioDownloadsPaused() &&
-                (role === 'ADMIN' || (isAuthenticated && hasSubscription)) && (
-                  <button
-                    className={styles.downloadBtn}
-                    onClick={handleDownload}
-                    disabled={downloading}
-                    title="음원 다운로드"
-                  >
-                    {downloading ? '...' : '\u2193 다운로드'}
-                  </button>
-                )}
+              {!downloadsPaused && (role === 'ADMIN' || (isAuthenticated && hasSubscription)) && (
+                <button
+                  className={styles.downloadBtn}
+                  onClick={handleDownload}
+                  disabled={downloading}
+                  title="음원 다운로드"
+                >
+                  {downloading ? '...' : '\u2193 다운로드'}
+                </button>
+              )}
               {renderSubscriptionAction('/login')}
             </div>
           </div>

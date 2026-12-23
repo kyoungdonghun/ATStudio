@@ -1,3 +1,4 @@
+import { isReadOnlyCandidate } from '@/config/appMode';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchAlbums } from '@/api/albums';
@@ -193,7 +194,11 @@ export default function AlbumListImagePage() {
                 album={album}
                 onClick={handleAlbumClick}
                 isLiked={likedAlbumIds.has(album.id)}
-                onToggleLike={isAuthenticated ? (id) => toggleAlbumLike(id) : undefined}
+                onToggleLike={
+                  !isReadOnlyCandidate() && isAuthenticated
+                    ? (id) => toggleAlbumLike(id)
+                    : undefined
+                }
               />
             ))}
           </div>

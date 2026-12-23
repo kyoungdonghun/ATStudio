@@ -74,6 +74,12 @@ public class BillingMailOutbox extends B2TrialWorker {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<Delivery> claim(long id) {
+        return claimInTransaction(id);
+    }
+
+    // A scoped caller may hold additional order and recipient locks until this claim commits.
+    @Transactional(propagation = Propagation.MANDATORY)
+    Optional<Delivery> claimInTransaction(long id) {
         var pending = notices.lockById(id).filter(row -> row.getStatus() == Status.PENDING);
         if (pending.isEmpty()) return Optional.empty();
         BillingMailNotice row = pending.get();
@@ -82,10 +88,18 @@ public class BillingMailOutbox extends B2TrialWorker {
         String recipient = operatorNotice ? operator : owner == null ? null : owner.getEmail();
         if (!singleMailbox(recipient) || (operatorNotice ? owner != null : owner.isDeleted())
                 || !operatorNotice && !currentMember(owner.getId())
-                || row.getKind() == BillingMailEvent.Kind.RENEWAL_REMINDER && !reminders.matchesCurrent(row.event())
+                || row.getKind() == BillingMailEvent.Kind.RENEWAL_FAILED && !reminders.retryStillScheduled(row.event())
                 || row.getKind() == BillingMailEvent.Kind.PRICE_CONSENT_REQUESTED && !currentPriceRequest(row.event())) {
             row.changeStatus(Status.SUPPRESSED);
             return Optional.empty();
+        }
+        if (row.getKind() == BillingMailEvent.Kind.RENEWAL_REMINDER) {
+            var current = reminders.reminderAtDispatch(row.event());
+            if (current.isEmpty()) {
+                row.changeStatus(Status.SUPPRESSED);
+                return Optional.empty();
+            }
+            row.refreshReminder(current.get());
         }
         row.changeStatus(Status.CLAIMED);
         return Optional.of(new Delivery(id, row.getFingerprint(), recipient, row.getKind(), row.getDetails()));

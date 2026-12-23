@@ -65,6 +65,17 @@ function renderPage(strict = false) {
 }
 
 describe('CompanyCertStatusPage', () => {
+  it('keeps a request for revisions visible without collecting documents in preview', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-candidate');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    renderPage();
+    expect(await screen.findByText(revisionRequested.adminNote!)).toBeVisible();
+    expect(screen.queryByLabelText('보완 서류 선택')).not.toBeInTheDocument();
+  });
   beforeEach(() => {
     fetchMyCompanyCert.mockReset();
     resubmitCompanyCert.mockReset();

@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   deleteTag: vi.fn(),
 }));
 vi.mock('@/api/tags', () => mocks);
-vi.mock('@/config/appMode', () => ({ isListeningMode: true }));
+vi.mock('@/config/appMode', () => ({ isListeningMode: true, isReadOnlyCandidate: () => false }));
 import TagManagePage from './TagManagePage';
 
 beforeEach(() => {

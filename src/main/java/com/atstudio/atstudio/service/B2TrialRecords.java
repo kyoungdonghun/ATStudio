@@ -138,7 +138,7 @@ final class B2TrialRecords {
                  JOIN users u ON u.id=m.user_id
                 WHERE m.user_id=? AND u.role='USER' AND u.is_deleted=TRUE AND m.closing_at IS NOT NULL
                 AND a.status='CANCELLED' AND a.billing_key_ciphertext IS NOT NULL
-                AND a.billing_key_cleanup_status IN ('NONE','REQUIRED') FOR UPDATE
+                AND a.billing_key_cleanup_status IN ('NONE','REQUIRED') AND a.billing_key_cleanup_started_at IS NULL FOR UPDATE
                 """, Long.class, id);
         return rows.isEmpty() ? null : rows.get(0);
     }
@@ -147,6 +147,7 @@ final class B2TrialRecords {
         return paymentUncertain(id) || exists("""
                 SELECT 1 FROM billing_agreements WHERE user_id=? AND
                 (status IN ('ACTIVE','SUSPENDED') OR billing_key_ciphertext IS NOT NULL
+                 OR billing_key_fingerprint IS NOT NULL OR billing_key_cleanup_started_at IS NOT NULL
                  OR billing_key_cleanup_status<>'NONE')
                 """, id);
     }
@@ -155,6 +156,17 @@ final class B2TrialRecords {
         return exists("""
                 SELECT 1 FROM payment_orders o WHERE o.user_id=?
                   AND (o.status IN ('PROCESSING','PROVIDER_SUCCEEDED','PENDING_PROVIDER_CONFIRMATION')
+                   OR o.processing_started_at IS NOT NULL
+                   OR (o.status<>'DONE' AND (o.confirmed_at IS NOT NULL OR o.pg_transaction_id IS NOT NULL))
+                   OR (o.status='READY' AND (o.provider_attempt<>0 OR o.provider_idempotency_key IS NOT NULL))
+                   OR (o.status='DONE' AND NOT (o.purpose='BILLING_AGREEMENT' AND o.amount=0)
+                       AND NOT EXISTS(SELECT 1 FROM subscription_payments p
+                            WHERE p.payment_order_id=o.id AND p.user_id=o.user_id AND p.provider=o.provider
+                            AND p.subscription_id=o.subscription_id AND p.amount=o.amount AND p.billing_cycle=o.billing_cycle
+                            AND (o.user_subscription_id IS NULL OR p.user_subscription_id=o.user_subscription_id)
+                            AND (o.billing_agreement_id IS NULL OR p.billing_agreement_id=o.billing_agreement_id)
+                            AND (o.pg_transaction_id IS NULL OR p.pg_transaction_id=o.pg_transaction_id)
+                            AND p.payment_status IN ('DONE','REFUND')))
                    OR (o.status='IN_PROGRESS' AND NOT (
                      o.provider='TOSS' AND o.purpose IN ('SUBSCRIBE','BILLING_AGREEMENT')
                      AND o.provider_attempt=0 AND o.processing_started_at IS NULL
@@ -178,13 +190,28 @@ final class B2TrialRecords {
                      AND NOT EXISTS(SELECT 1 FROM payment_reconciliation_incidents i WHERE i.payment_order_id=o.id)
                    )))
                 """, id)
-                || exists("SELECT 1 FROM subscription_payments WHERE user_id=? AND payment_status='READY'", id)
+                || exists("""
+                        SELECT 1 FROM subscription_payments p LEFT JOIN payment_orders o ON o.id=p.payment_order_id
+                        WHERE p.user_id=? AND (p.payment_status='READY' OR o.id IS NULL OR o.user_id<>p.user_id
+                            OR o.status<>'DONE')
+                        """, id)
                 || exists("SELECT 1 FROM payment_refunds WHERE user_id=? AND status NOT IN ('SUCCEEDED','CANCELLED','FAILED')", id)
-                || exists("SELECT 1 FROM payment_reconciliation_incidents WHERE user_id=? AND status IN ('OPEN','ACKNOWLEDGED')", id)
-                || exists("SELECT 1 FROM payment_entitlement_corrections WHERE user_id=? AND status='PROCESSING'", id)
-                || exists("SELECT 1 FROM admin_subscription_corrections WHERE user_id=? AND status='PROCESSING'", id)
+                || exists("""
+                        SELECT 1 FROM payment_reconciliation_incidents i WHERE i.status IN ('OPEN','ACKNOWLEDGED')
+                        AND (i.user_id=? OR i.billing_agreement_id IN (SELECT id FROM billing_agreements WHERE user_id=?)
+                            OR EXISTS(SELECT 1 FROM payment_orders o WHERE o.user_id=? AND
+                                (o.id=i.payment_order_id OR o.order_id=i.order_id OR o.pg_transaction_id=i.provider_transaction_id)))
+                        """, id, id, id)
+                || exists("SELECT 1 FROM payment_entitlement_corrections WHERE user_id=? AND status IN ('REQUESTED','APPROVED','PROCESSING')", id)
+                || exists("SELECT 1 FROM admin_subscription_corrections WHERE user_id=? AND status IN ('REQUESTED','APPROVED','PROCESSING')", id)
                 // Settlement imports are not produced by the rehearsal. Never assume these are TEST rows.
-                || exists("SELECT 1 FROM payment_settlements WHERE user_id=?", id);
+                || exists("""
+                        SELECT 1 FROM payment_settlements s WHERE s.user_id=?
+                        OR EXISTS(SELECT 1 FROM payment_orders o WHERE o.user_id=? AND
+                            (o.id=s.payment_order_id OR o.order_id=s.order_id OR o.pg_transaction_id=s.provider_payment_key))
+                        OR EXISTS(SELECT 1 FROM subscription_payments p WHERE p.user_id=? AND
+                            (p.id=s.subscription_payment_id OR p.pg_transaction_id=s.provider_payment_key))
+                        """, id, id, id);
     }
 
     private void deleteSettled(long id) {

@@ -185,31 +185,36 @@ describe('UserManagePage administrator role safety', () => {
     mocks.updateUserAdmin.mockReset();
   });
 
-  it('blocks promotion and demotion in the B2 trial while preserving read access', async () => {
-    vi.stubEnv('VITE_APP_MODE', 'b2-test');
-    setSession(currentAdmin);
-    const member = adminUser(2, 'Member');
-    mocks.fetchUsers.mockResolvedValue(
-      page(currentAdminRow, member, adminUser(3, 'Other', 'ADMIN')),
-    );
-    mocks.fetchUserDetail.mockResolvedValue(adminUserDetail(member));
+  it.each(['b2-test', 'sales-candidate', 'sales-integrated'])(
+    'blocks promotion and demotion in %s while preserving read access',
+    async (mode) => {
+      vi.stubEnv('VITE_APP_MODE', mode);
+      setSession(currentAdmin);
+      const member = adminUser(2, 'Member');
+      mocks.fetchUsers.mockResolvedValue(
+        page(currentAdminRow, member, adminUser(3, 'Other', 'ADMIN')),
+      );
+      mocks.fetchUserDetail.mockResolvedValue(adminUserDetail(member));
 
-    renderPage();
-    const selectors = await screen.findAllByRole('combobox');
-    expect(selectors).toHaveLength(3);
-    for (const selector of selectors) {
-      expect(selector).toBeDisabled();
-      expect(selector).toHaveAccessibleDescription(/가오픈 기간/);
-      fireEvent.change(selector, {
-        target: { value: selector === selectors[1] ? 'ADMIN' : 'USER' },
-      });
-    }
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(mocks.updateUserAdmin).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'View details for Member' }));
-    expect(await screen.findByText('Verified')).toBeVisible();
-    expect(mocks.fetchUserDetail).toHaveBeenCalledTimes(1);
-  });
+      renderPage();
+      const selectors = await screen.findAllByRole('combobox');
+      expect(selectors).toHaveLength(3);
+      for (const selector of selectors) {
+        expect(selector).toBeDisabled();
+        expect(selector).toHaveAccessibleDescription(
+          mode === 'b2-test' ? /가오픈 기간/ : /판매 시험/,
+        );
+        fireEvent.change(selector, {
+          target: { value: selector === selectors[1] ? 'ADMIN' : 'USER' },
+        });
+      }
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(mocks.updateUserAdmin).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'View details for Member' }));
+      expect(await screen.findByText('Verified')).toBeVisible();
+      expect(mocks.fetchUserDetail).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('disables the current administrator role control and explains why', async () => {
     setSession(currentAdmin);

@@ -1,6 +1,6 @@
 import client from '@/api/client';
 import { getApiErrorCode } from '@/api/loadError';
-import type { ApiResponse } from '@/types';
+import type { ApiResponse, UserType } from '@/types';
 import type { MySubscription } from '@/api/userSubscriptions';
 
 export const PAYMENT_ORDER_STATUSES = [
@@ -34,7 +34,26 @@ export interface BillingAgreementPrepareRequest {
   purpose: 'SUBSCRIBE' | 'BILLING_AGREEMENT';
 }
 
+export interface PurchaseQuote {
+  quoteId: string;
+  planName: string;
+  userType: UserType;
+  downloadPerDay: number;
+  maxWhitelistChannels: number;
+  maxPlaylists: number;
+  termsVersion: string;
+  priceVersion: string;
+  rightsVersion: string;
+  monthlyListPrice: number;
+  nextAmount: number;
+  rightsScope: string;
+  cancellationMethod: string;
+  confirmations: string[];
+  renewalConsent: string;
+}
+
 export interface BillingAgreementPrepareResponse {
+  purchaseQuote?: PurchaseQuote | null;
   orderId: string;
   provider: 'TOSS';
   purpose: 'SUBSCRIBE' | 'BILLING_AGREEMENT';
@@ -50,6 +69,7 @@ export interface BillingAgreementPrepareResponse {
 
 export interface BillingAgreementConfirmRequest {
   orderId: string;
+  quoteId?: string;
   authKey: string;
   customerKey: string;
   amount: number;
@@ -91,6 +111,19 @@ export async function prepareBillingAgreement(
     '/payments/billing-agreements/prepare',
     req,
     { headers: { 'Idempotency-Key': idempotencyKey } },
+  );
+  return data.data;
+}
+
+export async function recordPurchaseConsent(req: {
+  orderId: string;
+  quoteId: string;
+  confirmations: boolean[];
+  renewalAccepted: boolean;
+}): Promise<string> {
+  const { data } = await client.post<ApiResponse<string>>(
+    '/payments/billing-agreements/consent',
+    req,
   );
   return data.data;
 }

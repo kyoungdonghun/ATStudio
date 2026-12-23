@@ -46,6 +46,23 @@ describe('TrackUploadPage thumbnail contract', () => {
     });
   });
 
+  it('prevents choosing a new audio file in sales integration', async () => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-integrated');
+    try {
+      await act(async () => {
+        render(
+          <MemoryRouter>
+            <TrackUploadPage />
+          </MemoryRouter>,
+        );
+      });
+      expect(screen.getByLabelText('오디오 파일 선택', { selector: 'input' })).toBeDisabled();
+      expect(mocks.createTrack).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('accepts a sized 100MiB WAV and rejects one byte more before creating a row', async () => {
     render(
       <MemoryRouter>

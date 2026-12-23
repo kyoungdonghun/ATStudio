@@ -1,9 +1,19 @@
+import {
+  localPrice,
+  pricingStorefront,
+  storefront,
+  localBuyerBlocked,
+  isLocalPlan,
+  isLocalSubscription,
+  isLocalReturn,
+} from '@/config/storefront';
 /** Screen 16-2: Recurring subscription checkout */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchSubscriptionPlans, type SubscriptionPlan } from '@/api/subscriptions';
 import { getApiErrorCode } from '@/api/client';
 import {
+  audioDownloadsPaused,
   B2_LICENSE_NOTICE,
   B2_USAGE_NOTICE,
   isB2TestMode,
@@ -14,10 +24,40 @@ import {
   fetchMyBillingAgreement,
   fetchPaymentCommandOutcome,
   prepareBillingAgreement,
+  recordPurchaseConsent,
   type BillingAgreementPrepareResponse,
   type PaymentCommandOutcome,
 } from '@/api/payments';
 import { fetchMySubscription } from '@/api/userSubscriptions';
+import { useAccountStorageCurrent } from '@/hooks/useAccountStorageCurrent';
+import { safeStorage } from '@/utils/safeStorage';
+import { pcCheckout, pcContext, pcMember, pcNotice, pcReturn, pcTest } from '@/salesRelease/pcTest';
+import {
+  checkRestrictedTestOrder,
+  restrictedTestConfirmation,
+} from '@/salesRelease/restrictedTestConfirmation';
+import {
+  consumePurchase,
+  hasPendingPurchase,
+  isCalendarDate,
+  nextBillingDate,
+  quoteIsCurrent,
+  rememberPurchase,
+  type PurchaseTarget,
+} from '@/utils/purchaseReturn';
+import {
+  annualRefundNotice,
+  cancellationMethod,
+  downloadHoldNotice,
+  expiryNotice,
+  fullRefundNotice,
+  planScope,
+  previewRightsVersion,
+  purchaseConfirmations,
+  renewalConsent,
+  renewalRetryNotice,
+  renewalTermsNotice,
+} from '@/utils/purchaseTerms';
 import { formatPrice } from '@/utils/format';
 import {
   CorruptCheckoutPrepareAttemptError,
@@ -37,13 +77,14 @@ type BillingPurpose = 'SUBSCRIBE' | 'BILLING_AGREEMENT';
 type PreparedCheckout = BillingAgreementPrepareResponse & { mode: 'test' | 'live' };
 type RecoveryState = 'CHECKING' | 'RELOAD_FAILED' | 'UNKNOWN' | 'FAILED';
 
-const purchaseConfirmations = [
-  '나는 음원의 소유권이 아니라 선택한 범위의 비독점 이용권을 구매합니다.',
-  '라이선스 기간 중 적법하게 게시한 기존 콘텐츠는 종료 후에도 유지할 수 있으나, 종료 후 신규 콘텐츠에는 사용할 수 없습니다.',
-  '음원 원본 재판매·재배포, 제3자 재허락, Content ID 재등록 및 AI 학습·데이터셋 이용은 금지됩니다.',
-  '음원 미리듣기와 상품조건을 확인했으며, 음원 파일 다운로드 등 디지털콘텐츠의 제공이 개시된 이후에는 관련 법령에 따라 청약철회가 제한될 수 있음을 확인합니다.',
-  '정기구독 상품의 결제금액, 결제주기, 다음 결제일과 해지방법을 확인했습니다.',
-];
+function pcSession() {
+  const state = useAuthStore.getState();
+  return {
+    userId: state.user?.id ?? 0,
+    generation: getAuthSessionGeneration(),
+    verifiedIndividualAdult: !!state.accessToken && state.role === 'USER' && pcMember(state.user),
+  };
+}
 
 interface BillingCallbackContext {
   session: number;
@@ -53,6 +94,8 @@ interface BillingCallbackContext {
   customerKey: string | null;
   amount: number | null;
   hasAuthenticationContext: boolean;
+  quotedPurchase: boolean;
+  target?: PurchaseTarget;
   isMalformed: boolean;
   reportedCardHint: string | null;
 }
@@ -89,10 +132,23 @@ export default function SubscriptionPaymentPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const showToast = useToastStore((s) => s.show);
+  const buyerBlocked = useAuthStore(localBuyerBlocked);
   const authenticatedUserType = useAuthStore((s) => s.user?.userType);
   const authenticatedUserId = useAuthStore((s) => s.user?.id);
+  const storageCurrent = useAccountStorageCurrent();
   const session = useAuthStore(() => getAuthSessionGeneration());
   const checkoutSession = useRef(session);
+  const checkoutOwner = useRef(authenticatedUserId);
+  const ownsCheckout = useCallback(
+    () =>
+      !localBuyerBlocked(useAuthStore.getState()) &&
+      (!pcTest || pcSession().verifiedIndividualAdult) &&
+      checkoutSession.current === session &&
+      isAuthSessionCurrent(session) &&
+      checkoutOwner.current === useAuthStore.getState().user?.id &&
+      useAuthStore.getState().accessToken === safeStorage.getItem('accessToken'),
+    [session],
+  );
   const pendingAuthorization = useRef<PreparedCheckout | null>(null);
   const [searchParams] = useSearchParams();
   const purposeParam = getSingleSearchParam(searchParams, 'purpose');
@@ -110,13 +166,19 @@ export default function SubscriptionPaymentPage() {
   const sanitized = new URLSearchParams(location.search);
   sanitized.delete('authKey');
   sanitized.delete('customerKey');
+  if (pcTest && isRedirect) {
+    for (const name of [...sanitized.keys()])
+      if (!['orderId', 'amount', 'purchase'].includes(name)) sanitized.delete(name);
+  }
   const query = sanitized.toString();
-  const callbackRoute = location.pathname + (query ? '?' + query : '') + location.hash;
+  const callbackRoute =
+    location.pathname + (query ? '?' + query : '') + (pcTest ? '' : location.hash);
   if (isRedirect && callbackContextRef.current === null) {
     const orderIdParam = getSingleSearchParam(searchParams, 'orderId');
     const authKeyParam = getSingleSearchParam(searchParams, 'authKey');
     const customerKeyParam = getSingleSearchParam(searchParams, 'customerKey');
     const amountParam = getSingleSearchParam(searchParams, 'amount');
+    const quotedPurchase = searchParams.has('purchase');
     const hasAuthenticationContext = searchParams.has('authKey') || searchParams.has('customerKey');
     callbackContextRef.current = {
       session,
@@ -126,11 +188,21 @@ export default function SubscriptionPaymentPage() {
       customerKey: toNonBlankString(customerKeyParam),
       amount: parseCallbackAmount(amountParam, callbackPurpose),
       hasAuthenticationContext,
+      quotedPurchase,
       reportedCardHint: isFailRedirect
         ? reportedCardHint(getSingleSearchParam(searchParams, 'code'))
         : null,
       isMalformed:
+        (pcTest && (location.hash !== '' || !pcReturn(searchParams, isSuccessRedirect))) ||
+        (storefront &&
+          (location.hash !== '' ||
+            !isLocalReturn(searchParams, hasAuthenticationContext) ||
+            (hasAuthenticationContext && !isSuccessRedirect))) ||
         callbackPurpose === null ||
+        (quotedPurchase &&
+          (getSingleSearchParam(searchParams, 'purchase') !== '1' ||
+            callbackPurpose !== 'SUBSCRIBE' ||
+            isB2TestMode())) ||
         ['orderId', 'authKey', 'customerKey', 'amount', 'purpose'].some(
           (key) => searchParams.getAll(key).length > 1,
         ) ||
@@ -170,6 +242,7 @@ export default function SubscriptionPaymentPage() {
   const [canStartNewAttempt, setCanStartNewAttempt] = useState(false);
   const [recoveryState, setRecoveryState] = useState<RecoveryState>('CHECKING');
   const [suppressCardHint, setSuppressCardHint] = useState(false);
+  const [pcConfirmed, setPcConfirmed] = useState(false);
 
   // Cancel a pending SDK launch on navigation or a new login. A provider
   // callback already submitted has its own read-only reconciliation below.
@@ -194,8 +267,8 @@ export default function SubscriptionPaymentPage() {
   }, [ownsCallback]);
   // While the user browses elsewhere, finish the original read-only checks for the player.
   const ownsSession = useCallback(
-    () => callbackContextRef.current?.session === session && isAuthSessionCurrent(session),
-    [session],
+    () => callbackContextRef.current?.session === session && ownsCheckout(),
+    [session, ownsCheckout],
   );
 
   useLayoutEffect(() => {
@@ -213,6 +286,10 @@ export default function SubscriptionPaymentPage() {
     }
     // A late canonical success still updates the same user's persistent player.
     if (!callbackActive.current) return;
+    if (pcTest) {
+      setPcConfirmed(true);
+      return;
+    }
     showToast(
       'success',
       callbackPurpose === 'BILLING_AGREEMENT'
@@ -236,32 +313,73 @@ export default function SubscriptionPaymentPage() {
     showToast,
   ]);
 
-  const canonicalStateMatches = useCallback(async (outcome: PaymentCommandOutcome) => {
-    const [subscription, agreement] = await Promise.all([
-      fetchMySubscription(),
-      fetchMyBillingAgreement(),
-    ]);
-    const subscriptionStatusMatches =
-      outcome.purpose === 'SUBSCRIBE'
-        ? subscription.status === 'ACTIVE'
-        : subscription.status === 'ACTIVE' || subscription.status === 'CANCELLED';
-    const agreementSubscriptionMatches = Boolean(
-      agreement.subscription &&
-      outcome.userSubscriptionId !== null &&
-      outcome.userSubscriptionId === subscription.id &&
-      outcome.userSubscriptionId === agreement.subscription.id &&
-      agreement.subscription.id === subscription.id &&
-      agreement.subscription.subscription.id === outcome.targetSubscriptionId &&
-      agreement.subscription.billingCycle === outcome.targetBillingCycle,
-    );
-    return (
-      agreement.status === 'ACTIVE' &&
-      agreementSubscriptionMatches &&
-      subscriptionStatusMatches &&
-      subscription.subscription.id === outcome.targetSubscriptionId &&
-      subscription.billingCycle === outcome.targetBillingCycle
-    );
-  }, []);
+  const canonicalStateMatches = useCallback(
+    async (outcome: PaymentCommandOutcome) => {
+      const target = callbackContextRef.current?.target;
+      if (
+        target &&
+        (outcome.targetSubscriptionId !== target.subscriptionId ||
+          outcome.targetBillingCycle !== target.billingCycle)
+      )
+        return false;
+      const [subscription, agreement] = await Promise.all([
+        fetchMySubscription(),
+        fetchMyBillingAgreement(),
+      ]);
+      const registered = agreement.subscription;
+      if (
+        pcTest &&
+        (outcome.targetSubscriptionId !== pcContext().scope.planId ||
+          outcome.targetBillingCycle !== 'MONTHLY' ||
+          subscription.subscription.name !== 'STANDARD' ||
+          registered?.subscription.name !== 'STANDARD' ||
+          subscription.subscription.priceMonthly !== 9900 ||
+          registered.subscription.priceMonthly !== 9900 ||
+          !isCalendarDate(subscription.startedAt) ||
+          nextBillingDate('MONTHLY', new Date(subscription.startedAt)) !== subscription.expiresAt ||
+          subscription.startedAt !== registered.startedAt ||
+          subscription.expiresAt !== registered.expiresAt ||
+          subscription.pilotGrantProtected ||
+          registered.pilotGrantProtected ||
+          agreement.nextBillingAt !== subscription.expiresAt ||
+          agreement.cancelledAt != null)
+      )
+        return false;
+      if (
+        storefront &&
+        (subscription.status !== 'ACTIVE' ||
+          localPrice(outcome.targetBillingCycle) !== callbackContextRef.current?.amount ||
+          !isLocalSubscription(subscription, authenticatedUserId) ||
+          !isLocalSubscription(registered, authenticatedUserId) ||
+          registered?.startedAt !== subscription.startedAt ||
+          registered.expiresAt !== subscription.expiresAt ||
+          agreement.nextBillingAt !== subscription.expiresAt ||
+          agreement.cancelledAt != null)
+      )
+        return false;
+      return (
+        !!authenticatedUserId &&
+        !!authenticatedUserType &&
+        subscription.userId === authenticatedUserId &&
+        registered?.userId === authenticatedUserId &&
+        agreement.provider === 'TOSS' &&
+        agreement.status === 'ACTIVE' &&
+        registered.status === subscription.status &&
+        (subscription.status === 'ACTIVE' ||
+          (outcome.purpose === 'BILLING_AGREEMENT' && subscription.status === 'CANCELLED')) &&
+        outcome.userSubscriptionId !== null &&
+        outcome.userSubscriptionId === subscription.id &&
+        outcome.userSubscriptionId === registered.id &&
+        registered.subscription.userType === authenticatedUserType &&
+        subscription.subscription.userType === authenticatedUserType &&
+        registered.subscription.id === outcome.targetSubscriptionId &&
+        subscription.subscription.id === outcome.targetSubscriptionId &&
+        registered.billingCycle === outcome.targetBillingCycle &&
+        subscription.billingCycle === outcome.targetBillingCycle
+      );
+    },
+    [authenticatedUserId, authenticatedUserType],
+  );
 
   const reconcileCallback = useCallback(
     async (orderId: string) => {
@@ -336,6 +454,13 @@ export default function SubscriptionPaymentPage() {
       }
       if (isFailRedirect) {
         if (orderId) {
+          if (callbackContext.quotedPurchase && callbackContext.amount !== null) {
+            callbackContext.target = consumePurchase(
+              orderId,
+              callbackContext.amount,
+              authenticatedUserId,
+            )?.target;
+          }
           await reconcileCallback(orderId);
         } else {
           setRecoveryState('UNKNOWN');
@@ -369,9 +494,37 @@ export default function SubscriptionPaymentPage() {
         return;
       }
 
+      const purchase = callbackContext.quotedPurchase
+        ? consumePurchase(orderId, amount, authenticatedUserId)
+        : null;
+      const quoteId = purchase?.quoteId;
+      callbackContext.target = purchase?.target;
+      if (
+        (pcTest &&
+          (!quoteId ||
+            purchase?.target.subscriptionId !== pcContext().scope.planId ||
+            purchase.target.billingCycle !== 'MONTHLY' ||
+            amount !== 9900 ||
+            !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+              quoteId,
+            ))) ||
+        (storefront &&
+          (purchase?.target.subscriptionId !== 1 ||
+            localPrice(purchase.target.billingCycle) !== amount)) ||
+        (callbackContext.quotedPurchase && !quoteId) ||
+        (!callbackContext.quotedPurchase && !isB2TestMode() && hasPendingPurchase(orderId))
+      ) {
+        // The provider may already have returned once. Never repeat confirmation
+        // without the one-use quote, but let the member check the owned order.
+        setRecoveryState('UNKNOWN');
+        setErrorMessage(INVALID_CALLBACK_CONTEXT_MESSAGE);
+        setLoading(false);
+        return;
+      }
       try {
         const response = await confirmBillingAgreement({
           orderId,
+          ...(quoteId && { quoteId }),
           authKey,
           customerKey,
           amount,
@@ -387,6 +540,7 @@ export default function SubscriptionPaymentPage() {
     void handleRedirect();
   }, [
     ownsSession,
+    authenticatedUserId,
     isFailRedirect,
     callbackPurpose,
     isRedirect,
@@ -396,9 +550,9 @@ export default function SubscriptionPaymentPage() {
   ]);
 
   useEffect(() => {
-    if (isRedirect || session !== checkoutSession.current || !isAuthSessionCurrent(session)) return;
+    if (isRedirect || !ownsCheckout()) return;
     let active = true;
-    const ownsPreparation = () => active && isAuthSessionCurrent(session);
+    const ownsPreparation = () => active && ownsCheckout();
 
     async function loadAndPrepare() {
       setLoading(true);
@@ -421,6 +575,8 @@ export default function SubscriptionPaymentPage() {
             returnUserType !== routeUserType ||
             (hasReturnAmountParam && returnAmount === null));
         if (
+          (pcTest &&
+            (location.pathname + location.search !== pcCheckout || location.hash !== '')) ||
           !routePlanId ||
           !routeUserType ||
           !routeCycle ||
@@ -444,6 +600,12 @@ export default function SubscriptionPaymentPage() {
           : null;
         if (
           !found ||
+          (pcTest &&
+            (found.id !== pcContext().scope.planId ||
+              found.name !== 'STANDARD' ||
+              found.userType !== 'INDIVIDUAL' ||
+              found.priceMonthly !== 9900 ||
+              !found.isActive)) ||
           found.userType !== routeUserType ||
           (hasAnyReturnContext && (!foundReturnPlan || foundReturnPlan.userType !== returnUserType))
         ) {
@@ -454,13 +616,21 @@ export default function SubscriptionPaymentPage() {
         setPlan(found);
         setReturnPlan(foundReturnPlan ?? null);
 
+        if (
+          storefront &&
+          (!localPrice(routeCycle) ||
+            routePurpose !== 'SUBSCRIBE' ||
+            !isLocalPlan(found) ||
+            routeUserType !== 'INDIVIDUAL')
+        )
+          throw Error('개인 스탠다드만 시험할 수 있습니다.');
         const idempotencyKey = getOrCreateCheckoutPrepareAttempt({
           planId: found.id,
           userType: routeUserType,
           billingCycle: routeCycle,
           purpose: routePurpose,
         });
-        const prepared = await prepareBillingAgreement(
+        const original = await prepareBillingAgreement(
           {
             subscriptionId: found.id,
             billingCycle: routeCycle,
@@ -469,6 +639,10 @@ export default function SubscriptionPaymentPage() {
           idempotencyKey,
         );
         if (!ownsPreparation()) return;
+        const prepared = storefront
+          ? (await import('@/salesRelease/storefrontOrder')).localOrder(original, found, routeCycle)
+          : original;
+        if (!ownsPreparation()) return;
         const expectedAmount =
           routePurpose === 'SUBSCRIBE'
             ? routeCycle === 'YEARLY'
@@ -476,6 +650,7 @@ export default function SubscriptionPaymentPage() {
               : found.priceMonthly
             : 0;
         const mode = getCheckoutMode(prepared?.checkout?.clientKey);
+        if (pcTest) checkRestrictedTestOrder(pcContext().scope, pcSession(), prepared, found);
         if (isB2TestMode() && mode === 'live') {
           setErrorMessage(
             '가오픈 중에는 실제 결제를 진행할 수 없습니다. 운영자에게 문의해 주세요.',
@@ -484,6 +659,7 @@ export default function SubscriptionPaymentPage() {
         }
         if (
           !mode ||
+          !matchesPurchaseQuote(prepared, mode, found) ||
           !isValidPreparedOrder(prepared, found.id, routeCycle, routePurpose, expectedAmount)
         ) {
           setErrorMessage(INVALID_PREPARE_RESPONSE_MESSAGE);
@@ -521,8 +697,12 @@ export default function SubscriptionPaymentPage() {
       active = false;
     };
   }, [
+    location.pathname,
+    location.search,
+    location.hash,
     authenticatedUserType,
     authenticatedUserId,
+    ownsCheckout,
     session,
     hasAnyReturnContext,
     hasReturnAmountParam,
@@ -562,32 +742,80 @@ export default function SubscriptionPaymentPage() {
     }
   };
 
+  const quote = paymentOrder?.purchaseQuote;
+  const requiredChecks = quote
+    ? [...quote.confirmations, quote.renewalConsent]
+    : purchaseConfirmations;
   const canConfirm =
     paymentOrder !== null &&
     !submitting &&
     (paymentOrder.purpose === 'BILLING_AGREEMENT' ||
-      purchaseConfirmations.every((item) => checkedConfirmations.includes(item)));
+      requiredChecks.every((item) => checkedConfirmations.includes(item)));
 
   const handleConfirm = async () => {
-    if (
-      !canConfirm ||
-      !paymentOrder ||
-      pendingAuthorization.current ||
-      !isAuthSessionCurrent(session)
-    )
+    if (!canConfirm || !paymentOrder || pendingAuthorization.current) return;
+    if (!ownsCheckout()) {
+      setPaymentOrder(null);
       return;
+    }
     pendingAuthorization.current = paymentOrder;
-    const ownsAuthorization = () =>
-      pendingAuthorization.current === paymentOrder && isAuthSessionCurrent(session);
+    const ownsAuthorization = () => pendingAuthorization.current === paymentOrder && ownsCheckout();
+    const checkValidity = () => {
+      if (!ownsAuthorization()) return false;
+      if (!quote || quoteIsCurrent(paymentOrder)) return true;
+      setPaymentOrder(null);
+      setCheckedConfirmations([]);
+      setErrorMessage('견적이 만료되었습니다. 결제 조건을 다시 확인해 주세요.');
+      return false;
+    };
+    let storedReturn = false;
+    let awaitingReturn = false;
     setSubmitting(true);
     try {
       const { clientKey, customerKey, successUrl, failUrl, method } = paymentOrder.checkout;
       if (!clientKey || !customerKey || !successUrl || !failUrl || method !== 'CARD') {
         throw new Error('Toss 자동결제 설정이 아직 준비되지 않았습니다.');
       }
+      const guard =
+        pcTest && plan
+          ? restrictedTestConfirmation(
+              pcContext().scope,
+              pcSession(),
+              paymentOrder,
+              plan,
+              checkedConfirmations,
+            )
+          : null;
+      if (pcTest && (!guard || !quote)) throw Error();
+      let acknowledgedQuote = '';
+      if (quote) {
+        if (!checkValidity()) return;
+        acknowledgedQuote = await recordPurchaseConsent(
+          guard?.consent ?? {
+            orderId: paymentOrder.orderId,
+            quoteId: quote.quoteId,
+            confirmations: quote.confirmations.map((text) => checkedConfirmations.includes(text)),
+            renewalAccepted: checkedConfirmations.includes(quote.renewalConsent),
+          },
+        );
+        if (!checkValidity()) return;
+        if (acknowledgedQuote !== quote.quoteId) {
+          throw new Error('주문과 동의 기록이 일치하지 않습니다. 결제 조건을 다시 확인해 주세요.');
+        }
+        guard?.afterConsent(acknowledgedQuote, pcSession());
+      }
       const TossPayments = await loadTossPaymentsSdk();
-      if (!ownsAuthorization()) return;
-      const payment = TossPayments(clientKey).payment({ customerKey });
+      if (!checkValidity()) return;
+      const launch = guard?.afterConsent(acknowledgedQuote, pcSession());
+      if (quote) {
+        storedReturn = rememberPurchase(paymentOrder, authenticatedUserId);
+        if (!storedReturn) {
+          throw new Error('주문 정보를 저장할 수 없어 카드 인증을 중단했습니다.');
+        }
+      }
+      const payment = launch
+        ? launch.payment(TossPayments)
+        : TossPayments(clientKey).payment({ customerKey });
       await payment.requestBillingAuth({
         method,
         successUrl: withBillingQuery(
@@ -595,7 +823,7 @@ export default function SubscriptionPaymentPage() {
           paymentOrder.orderId,
           paymentOrder.amount,
           paymentOrder.purpose,
-          { returnPlanId, returnUserType, returnCycle, returnAmount },
+          { returnPlanId, returnUserType, returnCycle, returnAmount, quoted: !!quote },
         ),
         failUrl: withBillingQuery(
           failUrl,
@@ -607,31 +835,66 @@ export default function SubscriptionPaymentPage() {
             returnUserType,
             returnCycle,
             returnAmount,
+            quoted: !!quote,
           },
         ),
       });
+      // A resolved SDK launch can precede the browser redirect. Keep this
+      // order locked until navigation so a second click cannot launch it again.
+      awaitingReturn = !!quote;
     } catch (err: unknown) {
       if (!ownsAuthorization()) return;
+      if (storedReturn) {
+        consumePurchase(paymentOrder.orderId, paymentOrder.amount, authenticatedUserId);
+      }
+      if (pcTest) {
+        setPaymentOrder(null);
+        setErrorMessage(
+          '시험 결제 요청을 중단했습니다. 다시 요청하지 말고 주문 상태를 확인해 주세요.',
+        );
+        return;
+      }
       const msg =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
         (err instanceof Error ? err.message : null) ??
         '구독 결제 처리 중 오류가 발생했습니다.';
       showToast('error', msg);
     } finally {
-      if (ownsAuthorization()) {
+      if (!awaitingReturn && ownsAuthorization()) {
         pendingAuthorization.current = null;
         setSubmitting(false);
       }
     }
   };
 
-  if ((isRedirect && !ownsCallback) || session !== checkoutSession.current) {
+  if (buyerBlocked)
+    return (
+      <div className={styles.page}>
+        <p role="alert">이메일 인증을 마친 시험 구매자만 모의 결제를 진행할 수 있습니다.</p>
+      </div>
+    );
+  if (
+    !storageCurrent ||
+    (isRedirect && !ownsCallback) ||
+    session !== checkoutSession.current ||
+    checkoutOwner.current !== authenticatedUserId
+  ) {
     return (
       <div className={styles.page}>
         <div className={styles.pgNotice} role="alert">
           로그인 또는 주문 정보가 변경되었습니다. 결제한 계정의 내 구독에서 상태를 확인해 주세요.
         </div>
       </div>
+    );
+  }
+  if (pcConfirmed) {
+    return (
+      <main className={styles.page}>
+        <h1 className={styles.pageTitle}>TEST 결제 확인 완료</h1>
+        <p role="status">
+          개인 STANDARD 월 9,900원 시험 승인을 확인했습니다. 실제 청구와 자동 갱신은 없습니다.
+        </p>
+      </main>
     );
   }
   if (loading) {
@@ -669,9 +932,11 @@ export default function SubscriptionPaymentPage() {
               {'\uC0C1\uD0DC \uB2E4\uC2DC \uD655\uC778'}
             </button>
           )}
-          <button className={styles.btnBack} onClick={() => navigate('/subscriptions')}>
-            {'플랜 선택으로 돌아가기'}
-          </button>
+          {!pcTest && (
+            <button className={styles.btnBack} onClick={() => navigate('/subscriptions')}>
+              {'플랜 선택으로 돌아가기'}
+            </button>
+          )}
         </div>
       </div>
     );
@@ -697,9 +962,11 @@ export default function SubscriptionPaymentPage() {
         <h1 className={styles.pageTitle}>{'구독 결제'}</h1>
         <div className={styles.error} role="alert">
           {errorMessage ?? '선택한 플랜이 없습니다. '}
-          <button className={styles.btnBack} onClick={() => navigate('/subscriptions')}>
-            {'플랜 선택으로 돌아가기'}
-          </button>
+          {!pcTest && (
+            <button className={styles.btnBack} onClick={() => navigate('/subscriptions')}>
+              {'플랜 선택으로 돌아가기'}
+            </button>
+          )}
         </div>
       </div>
     );
@@ -745,6 +1012,11 @@ export default function SubscriptionPaymentPage() {
             {plan.downloadPerDay === -1 ? '무제한' : `${plan.downloadPerDay}곡`}
           </span>
         </div>
+        {audioDownloadsPaused() && (
+          <p className={styles.dateNote} role="note">
+            {downloadHoldNotice}
+          </p>
+        )}
         <div className={styles.row}>
           <span className={styles.label}>
             {paymentOrder
@@ -765,7 +1037,9 @@ export default function SubscriptionPaymentPage() {
         {paymentOrder?.purpose === 'SUBSCRIBE' && (
           <>
             <div className={styles.row}>
-              <span className={styles.label}>다음 결제 예정일</span>
+              <span className={styles.label}>
+                {pcTest ? '다음 결제일 예시' : '다음 결제 예정일'}
+              </span>
               <time
                 className={styles.value}
                 dateTime={paymentOrder.expectedNextBillingDate ?? undefined}
@@ -773,13 +1047,65 @@ export default function SubscriptionPaymentPage() {
                 {paymentOrder.expectedNextBillingDate}
               </time>
             </div>
+            {quote && (
+              <>
+                <div className={styles.row}>
+                  <span className={styles.label}>
+                    {pcTest ? '다음 결제액 예시' : '다음 결제 예정액'}
+                  </span>
+                  <span className={styles.value}>{formatPrice(quote.nextAmount)}</span>
+                </div>
+                <div className={styles.row}>
+                  <span className={styles.label}>월 정상가</span>
+                  <span className={styles.value}>{formatPrice(quote.monthlyListPrice)}</span>
+                </div>
+                {paymentOrder.billingCycle === 'YEARLY' && (
+                  <p className={styles.dateNote}>{annualRefundNotice}</p>
+                )}
+                {pcTest ? (
+                  <p className={styles.dateNote}>{pcNotice}</p>
+                ) : (
+                  <>
+                    {storefront && (
+                      <p className={styles.dateNote}>
+                        {pricingStorefront
+                          ? '시험 이용권은 조건에 따라 자동갱신을 해지하거나 재개할 수 있습니다.'
+                          : '시험 중 자동갱신 변경은 보류 중입니다.'}
+                        {' 플랜 변경과 환불 신청은 보류 중입니다.'}
+                      </p>
+                    )}
+                    <p className={styles.dateNote}>{renewalTermsNotice}</p>
+                    <p className={styles.dateNote}>{renewalRetryNotice}</p>
+                    <p className={styles.dateNote}>{expiryNotice}</p>
+                    <p className={styles.dateNote}>{fullRefundNotice}</p>
+                  </>
+                )}
+                <p className={styles.dateNote}>이용 범위 · {quote.rightsScope}</p>
+                <p className={styles.dateNote}>
+                  {quote.userType === 'BUSINESS' ? '사업자' : '개인'} · 다운로드{' '}
+                  {quote.downloadPerDay === -1 ? '무제한' : `하루 ${quote.downloadPerDay}곡`} ·
+                  화이트리스트 채널 {quote.maxWhitelistChannels}개
+                  {storefront && !pcTest ? ' (한도 예시 · 신규 등록 요청 보류)' : ''} · 재생목록{' '}
+                  {quote.maxPlaylists}개
+                </p>
+                <p className={styles.dateNote}>
+                  약관 {quote.termsVersion} · 요금표 {quote.priceVersion} · 이용 범위{' '}
+                  {quote.rightsVersion}
+                </p>
+              </>
+            )}
             <p className={styles.dateNote}>
-              결제 준비 시점에 계산한 예정일입니다. 실제 다음 결제일은 첫 결제가 완료되어 구독이
-              시작된 날짜를 기준으로 정해집니다.
+              {pcTest
+                ? '표시된 다음 결제일과 금액, 이용 범위, 해지 방법은 정식 판매 조건을 확인하기 위한 예시입니다.'
+                : quote
+                  ? '결제 준비 시점에 계산한 예정일입니다. 실제 다음 결제일은 한국 시각 기준 첫 결제 승인일에 따라 정해집니다.'
+                  : '결제 준비 시점에 계산한 예정일입니다. 실제 다음 결제일은 첫 결제가 완료되어 구독이 시작된 날짜를 기준으로 정해집니다.'}
             </p>
             <div className={styles.row}>
               <span className={styles.label}>해지 방법</span>
-              <span className={styles.value}>내 구독 → 구독 취소 → 취소 확정</span>
+              <span className={styles.value}>
+                {quote?.cancellationMethod ?? cancellationMethod}
+              </span>
             </div>
           </>
         )}
@@ -820,9 +1146,13 @@ export default function SubscriptionPaymentPage() {
       {paymentOrder?.purpose === 'SUBSCRIBE' && (
         <fieldset className={styles.confirmations} disabled={submitting}>
           <legend className={styles.cardTitle}>
-            {isB2TestMode() ? '결제 전 필수 확인 (정식 판매 조건 미리보기)' : '결제 전 필수 확인'}
+            {pcTest
+              ? '시험용 구매 조건 확인 · 실제 청구 및 자동 갱신 없음'
+              : isB2TestMode()
+                ? '결제 전 필수 확인 (정식 판매 조건 미리보기)'
+                : '결제 전 필수 확인'}
           </legend>
-          {purchaseConfirmations.map((item) => (
+          {requiredChecks.map((item) => (
             <label key={item} className={styles.confirmation}>
               <input
                 type="checkbox"
@@ -862,7 +1192,10 @@ export default function SubscriptionPaymentPage() {
       </div>
 
       <div className={styles.btnGroup}>
-        <button className={styles.btnBack} onClick={() => navigate('/subscriptions')}>
+        <button
+          className={styles.btnBack}
+          onClick={() => navigate(pcTest ? '/' : '/subscriptions')}
+        >
           {'돌아가기'}
         </button>
         {requiresCompanyCertification && (
@@ -873,12 +1206,16 @@ export default function SubscriptionPaymentPage() {
             {'기업 인증 관리'}
           </button>
         )}
-        {!paymentOrder && errorMessage && !requiresCompanyCertification && !canStartNewAttempt && (
-          <button className={styles.btnBack} onClick={retryPrepare}>
-            {'결제 준비 다시 시도'}
-          </button>
-        )}
-        {!paymentOrder && canStartNewAttempt && (
+        {!pcTest &&
+          !paymentOrder &&
+          errorMessage &&
+          !requiresCompanyCertification &&
+          !canStartNewAttempt && (
+            <button className={styles.btnBack} onClick={retryPrepare}>
+              {'결제 준비 다시 시도'}
+            </button>
+          )}
+        {!pcTest && !paymentOrder && canStartNewAttempt && (
           <button className={styles.btnPay} onClick={startNewPrepareAttempt}>
             {'새 결제 시도 시작'}
           </button>
@@ -902,7 +1239,7 @@ function parseCallbackAmount(
   if (!purpose || !rawAmount || !/^\d+$/.test(rawAmount)) return null;
   const amount = Number(rawAmount);
   if (!Number.isSafeInteger(amount)) return null;
-  if (purpose === 'BILLING_AGREEMENT') return amount;
+  if (purpose === 'BILLING_AGREEMENT') return amount === 0 ? 0 : null;
   return amount > 0 ? amount : null;
 }
 
@@ -916,6 +1253,7 @@ function toNonBlankString(value: string | null): string | null {
 }
 
 interface BillingReturnContext {
+  quoted: boolean;
   returnPlanId: number | null;
   returnUserType: UserType | null;
   returnCycle: BillingCycle | null;
@@ -932,6 +1270,7 @@ function withBillingQuery(
   const next = new URL(url, window.location.origin);
   next.searchParams.set('orderId', orderId);
   next.searchParams.set('amount', String(amount));
+  if (context.quoted) next.searchParams.set('purchase', '1');
   if (purpose !== 'SUBSCRIBE') {
     next.searchParams.set('purpose', purpose);
   }
@@ -979,14 +1318,64 @@ function getCheckoutMode(clientKey: unknown): PreparedCheckout['mode'] | null {
 }
 
 function getCheckoutNotice(order: PreparedCheckout): string {
+  if (pcTest)
+    return '토스페이먼츠 TEST 카드 인증으로 이어집니다. 결제 조건과 갱신 동의는 이번 시험에만 사용합니다.';
+  if (storefront) return '로컬 모의 승인으로 결제가 진행됩니다. 카드 입력과 실제 청구는 없습니다.';
   if (order.purpose === 'BILLING_AGREEMENT') {
     return order.mode === 'live'
       ? '토스페이먼츠에 실제 정기결제 카드를 다시 등록합니다. 지금 청구되는 금액은 0원입니다. 플랜 변경은 등록 후 내 구독에서 확정합니다.'
       : '토스페이먼츠 테스트 환경에서 카드 재등록을 연습합니다. 실제 청구는 없습니다.';
   }
   return order.mode === 'live'
-    ? `카드 인증을 마치면 실제 첫 결제가 진행됩니다. 첫 구독료는 ${formatPrice(order.amount)}이며, 이후 ${order.billingCycle === 'MONTHLY' ? '매월' : '매년'} 자동결제됩니다.`
+    ? `카드 인증을 마치면 실제 첫 결제가 진행됩니다. 첫 구독료는 ${formatPrice(order.amount)}이며, 이후 자동갱신 조건을 충족하면 ${order.billingCycle === 'MONTHLY' ? '매월' : '매년'} 결제를 시도합니다.`
     : '토스페이먼츠 테스트 환경에서 첫 결제와 정기결제를 시험합니다. 실제 청구는 없습니다.';
+}
+
+function matchesPurchaseQuote(
+  response: BillingAgreementPrepareResponse,
+  mode: PreparedCheckout['mode'],
+  plan: SubscriptionPlan,
+): boolean {
+  const quote = response.purchaseQuote;
+  if (response.purpose !== 'SUBSCRIBE' || isB2TestMode()) return quote == null;
+  if (quote == null) return mode === 'test';
+  return (
+    [
+      quote.quoteId,
+      quote.termsVersion,
+      quote.priceVersion,
+      quote.rightsVersion,
+      quote.rightsScope,
+    ].every(isNonBlank) &&
+    plan.isActive === true &&
+    quote.planName === plan.name &&
+    isNonBlank(quote.planName) &&
+    quote.userType === plan.userType &&
+    (quote.rightsVersion !== previewRightsVersion || quote.rightsScope === planScope(plan)) &&
+    quote.downloadPerDay === plan.downloadPerDay &&
+    Number.isSafeInteger(quote.downloadPerDay) &&
+    quote.downloadPerDay >= -1 &&
+    quote.maxPlaylists === plan.maxPlaylists &&
+    Number.isSafeInteger(quote.maxPlaylists) &&
+    quote.maxPlaylists >= 0 &&
+    quote.maxWhitelistChannels === plan.maxWhitelistChannels &&
+    Number.isSafeInteger(quote.maxWhitelistChannels) &&
+    quote.maxWhitelistChannels >= 0 &&
+    quoteIsCurrent(response) &&
+    response.amount > 0 &&
+    response.checkout.successUrl === window.location.origin + '/subscriptions/checkout/success' &&
+    response.checkout.failUrl === window.location.origin + '/subscriptions/checkout/fail' &&
+    quote.monthlyListPrice === plan.priceMonthly &&
+    Number.isSafeInteger(quote.monthlyListPrice) &&
+    quote.monthlyListPrice > 0 &&
+    Number.isSafeInteger(quote.nextAmount) &&
+    quote.nextAmount > 0 &&
+    quote.cancellationMethod === cancellationMethod &&
+    quote.renewalConsent === renewalConsent &&
+    Array.isArray(quote.confirmations) &&
+    quote.confirmations.length === purchaseConfirmations.length &&
+    purchaseConfirmations.every((text, index) => text === quote.confirmations[index])
+  );
 }
 
 function isValidPreparedOrder(
@@ -1015,12 +1404,6 @@ function isValidPreparedOrder(
     isUsableCheckoutUrl(checkout.successUrl) &&
     isUsableCheckoutUrl(checkout.failUrl)
   );
-}
-
-function isCalendarDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 function isNonBlank(value: unknown): value is string {

@@ -20,6 +20,15 @@ public record BillingAgreementPrepareResponse(
         String currency,
         LocalDateTime expiresAt,
         LocalDate expectedNextBillingDate,
-        BillingAgreementCheckoutResponse checkout
+        BillingAgreementCheckoutResponse checkout,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        PurchaseQuote purchaseQuote
 ) {
+    public BillingAgreementPrepareResponse(String orderId, PaymentProviderType provider, PaymentPurpose purpose,
+            BillingAgreementStatus agreementStatus, Long subscriptionId, BillingCycle billingCycle,
+            BigDecimal amount, String currency, LocalDateTime expiresAt, LocalDate expectedNextBillingDate,
+            BillingAgreementCheckoutResponse checkout) {
+        this(orderId, provider, purpose, agreementStatus, subscriptionId, billingCycle, amount, currency,
+                expiresAt, expectedNextBillingDate, checkout, null);
+    }
 }

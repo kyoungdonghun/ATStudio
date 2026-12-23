@@ -53,25 +53,30 @@ public class BillingMailDispatcher extends B2TrialWorker {
     public void dispatch() {
         for (long id : B2TestRelease.packaged() ? outbox.pendingTrialIds()
                 : notices.findPendingIds(Status.PENDING, PageRequest.of(0, 32))) {
-            whileOpen(() -> outbox.claim(id).ifPresent(delivery -> {
-                Status outcome;
-                try {
-                    var message = smtp.createMimeMessage();
-                    var helper = new MimeMessageHelper(message, false, "UTF-8");
-                    helper.setFrom(from);
-                    helper.setTo(delivery.recipient());
-                    helper.setSubject(delivery.kind().subject());
-                    helper.setText(delivery.kind().html(details(delivery, B2TestRelease.packaged()), contact), true);
-                    message.setHeader("X-ATStudio-Billing-Event", delivery.fingerprint());
-                    relay.send(message);
-                    outcome = Status.ACCEPTED;
-                } catch (Exception unconfirmed) {
-                    // The relay may already have submitted it. An operator must reconcile this attempt.
-                    outcome = Status.UNKNOWN;
-                }
-                outbox.finish(id, outcome);
-            }));
+            whileOpen(() -> outbox.claim(id).ifPresent(delivery ->
+                    deliverClaimed(delivery, details(delivery, B2TestRelease.packaged()))));
         }
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    Status deliverClaimed(BillingMailOutbox.Delivery delivery, String displayDetails) {
+        Status outcome;
+        try {
+            var message = smtp.createMimeMessage();
+            var helper = new MimeMessageHelper(message, false, "UTF-8");
+            helper.setFrom(from);
+            helper.setTo(delivery.recipient());
+            helper.setSubject(delivery.kind().subject());
+            helper.setText(delivery.kind().html(displayDetails, contact), true);
+            message.setHeader("X-ATStudio-Billing-Event", delivery.fingerprint());
+            relay.send(message);
+            outcome = Status.ACCEPTED;
+        } catch (Exception unconfirmed) {
+            // The relay may already have submitted it. An operator must reconcile this attempt.
+            outcome = Status.UNKNOWN;
+        }
+        outbox.finish(delivery.id(), outcome);
+        return outcome;
     }
 
     static String details(BillingMailOutbox.Delivery delivery, boolean rehearsal) {

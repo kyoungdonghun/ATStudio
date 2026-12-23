@@ -76,6 +76,8 @@ public class AdminPaymentEntitlementCorrectionService {
     private final ApplicationEventPublisher events;
     @Value("${app.mail.billing.enabled:false}")
     private boolean billingMailEnabled;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PeriodCorrection periodCorrection;
 
     public ResponseDTO<AdminPaymentEntitlementCorrectionResponse> listCorrections(int page, int size) {
         Pageable pageable = PageRequest.of(Math.max(0, page - 1), Math.max(1, size),
@@ -233,7 +235,8 @@ public class AdminPaymentEntitlementCorrectionService {
                 request.note());
 
         PaymentEntitlementCorrectionStatus beforeResult = correction.getStatus();
-        current.applyEntitlementCorrection(
+        boolean currentOrder = periodCorrection == null || periodCorrection.apply(correction, current);
+        if (currentOrder) current.applyEntitlementCorrection(
                 correction.getTargetSubscription(),
                 correction.getTargetBillingCycle(),
                 correction.getTargetStatus(),
@@ -241,7 +244,7 @@ public class AdminPaymentEntitlementCorrectionService {
                 correction.isClearPendingChange());
 
         BillingAgreementStatus afterAgreementStatus = correction.getBeforeBillingAgreementStatus();
-        if (correction.isCancelBillingAgreement()) {
+        if (currentOrder && correction.isCancelBillingAgreement()) {
             if (agreement != null
                     && agreement.getStatus() != BillingAgreementStatus.CANCELLED
                     && agreement.getStatus() != BillingAgreementStatus.EXPIRED) {
@@ -251,7 +254,7 @@ public class AdminPaymentEntitlementCorrectionService {
         }
 
         PaymentOperationAuditAction resultAction = correction.markSucceeded(afterAgreementStatus);
-        if (billingMailEnabled) {
+        if (currentOrder && billingMailEnabled) {
             events.publishEvent(BillingNotices.change(current, agreement, "refund-correction-" + correction.getId(),
                     "환불 후 이용권 조정이 적용되었습니다. 이전 이용권 " + BillingNotices.plan(
                             correction.getBeforeSubscription(), correction.getBeforeBillingCycle())));
@@ -316,6 +319,7 @@ public class AdminPaymentEntitlementCorrectionService {
         if (!targetSubscription.isActive()) {
             return "Target subscription is inactive.";
         }
+        if (periodCorrection != null) return periodCorrection.invalidReason(refund, current, request);
         if (request.targetStatus() == SubscriptionStatus.EXPIRED
                 && request.targetExpiresAt().isAfter(LocalDate.now())) {
             return "Expired subscriptions must not have a future expiration date.";
@@ -397,9 +401,12 @@ public class AdminPaymentEntitlementCorrectionService {
     }
 
     private User resolveActor(CustomUserDetails actorDetails) {
-        if (actorDetails == null || actorDetails.getId() == null) {
-            return null;
+        User actor = actorDetails == null || actorDetails.getId() == null
+                ? null : userRepository.findById(actorDetails.getId()).orElse(null);
+        if (periodCorrection != null && (actor == null || actor.isDeleted()
+                || actor.getRole() != com.atstudio.atstudio.entity.enums.UserRole.ADMIN)) {
+            throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_ACCESS);
         }
-        return userRepository.findById(actorDetails.getId()).orElse(null);
+        return actor;
     }
 }

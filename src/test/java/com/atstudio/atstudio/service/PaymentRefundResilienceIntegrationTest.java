@@ -422,6 +422,34 @@ class PaymentRefundResilienceIntegrationTest {
     }
 
     @Test
+    void salesReceiptCountsConfirmedReturnsOnceAndDirectsRemediesOnlyAtFullRefund() {
+        var fixture = persistApprovedRefund(BigDecimal.valueOf(9900), BigDecimal.valueOf(9800));
+        var sibling = persistSiblingApprovedRefund(fixture, "synthetic-second");
+        var now = firstClaimAt(fixture);
+        transactionService.claimExecution(fixture.refundID(), actor(fixture.adminID()), "first", now);
+        transactionService.claimExecution(sibling.getId(), actor(fixture.adminID()), "second", now);
+        // Exercise only result recording and the sales notice selector, without provider calls.
+        var field = "refundPolicy";
+        var prior = org.springframework.test.util.ReflectionTestUtils.getField(transactionService, field);
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(transactionService, field,
+                    org.mockito.Mockito.mock(RefundPolicy.class));
+            for (long id : List.of(fixture.refundID(), sibling.getId())) {
+                transactionService.recordExecutionResult(id, actor(fixture.adminID()), now,
+                        PaymentRefundProviderResult.success("synthetic-" + id, "{}"));
+            }
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(transactionService, field, prior);
+        }
+        assertThat(notices.stream(BillingMailEvent.class)).satisfiesExactly(
+                partial -> assertThat(partial.details()).contains("누적 환불액 9,800원", "부분 환불")
+                        .doesNotContain("파일을 삭제", "게시 중단"),
+                full -> assertThat(full.details()).contains("확정 환불액 100원", "누적 환불액 9,900원", "전액 환불",
+                        "해당", "파일을 삭제", "게시 중단", "음원 교체", "별도 합의"));
+        assertThat(refundProvider.callCount()).isZero();
+    }
+
+    @Test
     @DisplayName("provider exception commits pending refund and retry reuses the same idempotency key")
     void providerExceptionCommitsPendingAndRetryReusesIdempotencyKey() {
         RefundFixture fixture = persistApprovedRefund(BigDecimal.valueOf(9900), BigDecimal.valueOf(4000));

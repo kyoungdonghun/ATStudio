@@ -3,12 +3,16 @@ package com.atstudio.atstudio.service;
 import com.atstudio.atstudio.common.exception.BUSINESS_ERROR;
 import com.atstudio.atstudio.common.exception.BusinessException;
 import com.atstudio.atstudio.config.JpaConfig;
+import com.atstudio.atstudio.config.SalesDomain;
+import com.atstudio.atstudio.controller.AuthController;
 import com.atstudio.atstudio.entity.PasswordResetToken;
 import com.atstudio.atstudio.entity.User;
 import com.atstudio.atstudio.repository.EmailVerificationTokenRepository;
 import com.atstudio.atstudio.repository.PasswordResetTokenRepository;
 import com.atstudio.atstudio.repository.UserRepository;
+import com.atstudio.atstudio.service.auth.AuthService;
 import com.atstudio.atstudio.service.auth.PasswordLoginPolicy;
+import com.atstudio.atstudio.service.mail.NcpMailTransport;
 import jakarta.persistence.EntityManager;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.junit.jupiter.api.AfterEach;
@@ -19,9 +23,12 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -38,6 +45,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @DataJpaTest
 @Import({JpaConfig.class, PasswordResetConsumptionIntegrationTest.Config.class})
@@ -48,6 +57,7 @@ class PasswordResetConsumptionIntegrationTest {
     @Autowired PasswordResetTokenRepository resets;
     @Autowired LockProbe probe;
     @MockitoBean JavaMailSender mail;
+    @MockitoBean NcpMailTransport transport;
     @MockitoBean PasswordEncoder encoder;
     @MockitoBean PasswordLoginPolicy policy;
 
@@ -120,6 +130,96 @@ class PasswordResetConsumptionIntegrationTest {
         verifyNoInteractions(encoder);
     }
 
+    @Test
+    void salesFailedResendPreservesOriginalLinkAndOnlyItsOwnerCanBeReset() throws Exception {
+        Fixture owner = fixture(false, false);
+        Fixture other = fixture(false, false);
+        String address = users.findById(owner.userId()).orElseThrow().getEmail();
+        when(transport.isEnabled()).thenReturn(true);
+        var body = org.mockito.ArgumentCaptor.forClass(String.class);
+        doThrow(new java.io.IOException()).when(transport).submit(anyString(), eq(address), anyString(), body.capture());
+        try (var mode = mockStatic(SalesDomain.class)) {
+            mode.when(() -> SalesDomain.enabled(EmailService.class.getClassLoader())).thenReturn(true);
+            email.sendPasswordResetEmail("unknown@example.test");
+            verifyNoInteractions(transport);
+            email.sendPasswordResetEmail(address);
+        }
+        String failedLink = resetToken(body.getValue());
+        assertThat(java.util.List.of(resets.findByToken(owner.token()).isPresent(),
+                resets.findByToken(failedLink).isPresent())).containsExactly(true, false);
+        assertRejected(failedLink, BUSINESS_ERROR.INVALID_TOKEN);
+        when(encoder.encode("retry")).thenReturn("encoded-retry");
+        email.resetPassword(owner.token(), "retry");
+        assertRejected(owner.token(), BUSINESS_ERROR.INVALID_TOKEN);
+        assertThat(users.findById(owner.userId()).orElseThrow().getPassword()).isEqualTo("encoded-retry");
+        assertThat(users.findById(other.userId()).orElseThrow().getPassword()).isEqualTo("encoded-old");
+        assertThat(resets.findByToken(other.token()).orElseThrow().isUsed()).isFalse();
+    }
+
+    @Test
+    void salesForgotPasswordReturnsTheSameResponseAfterRollbackAndCommit() throws Exception {
+        Fixture owner = fixture(false, false);
+        String address = users.findById(owner.userId()).orElseThrow().getEmail();
+        var mvc = MockMvcBuilders.standaloneSetup(new AuthController(mock(AuthService.class), email)).build();
+        when(transport.isEnabled()).thenReturn(true);
+        when(transport.submit(anyString(), eq(address), anyString(), anyString()))
+                .thenThrow(new java.io.IOException())
+                .thenReturn(new NcpMailTransport.Accepted("synthetic"));
+        try (var mode = mockStatic(SalesDomain.class)) {
+            mode.when(() -> SalesDomain.enabled(EmailService.class.getClassLoader())).thenReturn(true);
+            byte[] unknown = forgotPassword(mvc, "unknown@example.test");
+            verifyNoInteractions(transport);
+            assertThat(unknown).isNotEmpty();
+            assertThat(forgotPassword(mvc, address)).isEqualTo(unknown);
+            assertThat(resets.findByToken(owner.token()).isPresent()).isTrue();
+            assertThat(forgotPassword(mvc, address)).isEqualTo(unknown);
+            assertThat(resets.findByToken(owner.token()).isPresent()).isFalse();
+        }
+        verify(transport, times(2)).submit(anyString(), eq(address), anyString(), anyString());
+    }
+
+    private byte[] forgotPassword(MockMvc mvc, String address) throws Exception {
+        return mvc.perform(post("/api/auth/forgot-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + address + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+    }
+
+    @Test
+    void acceptedSalesResendReplacesTheOriginalLink() throws Exception {
+        verifyReplacement(true);
+    }
+
+    @Test
+    void nonSalesFailureRetainsLegacyReplacementBehavior() throws Exception {
+        verifyReplacement(false);
+    }
+
+    private void verifyReplacement(boolean sales) throws Exception {
+        Fixture owner = fixture(false, false);
+        String address = users.findById(owner.userId()).orElseThrow().getEmail();
+        when(transport.isEnabled()).thenReturn(true);
+        var body = org.mockito.ArgumentCaptor.forClass(String.class);
+        var submission = when(transport.submit(anyString(), eq(address), anyString(), body.capture()));
+        if (sales) submission.thenReturn(new NcpMailTransport.Accepted("synthetic"));
+        else submission.thenThrow(new java.io.IOException());
+        try (var mode = mockStatic(SalesDomain.class)) {
+            mode.when(() -> SalesDomain.enabled(EmailService.class.getClassLoader())).thenReturn(sales);
+            email.sendPasswordResetEmail(address);
+        }
+        assertRejected(owner.token(), BUSINESS_ERROR.INVALID_TOKEN);
+        when(encoder.encode("retry")).thenReturn("encoded-retry");
+        email.resetPassword(resetToken(body.getValue()), "retry");
+        assertThat(users.findById(owner.userId()).orElseThrow().getPassword()).isEqualTo("encoded-retry");
+    }
+
+    private String resetToken(String body) {
+        var match = java.util.regex.Pattern.compile("password-reset[?]token=([0-9a-f-]{36})").matcher(body);
+        assertThat(match.find()).isTrue();
+        return match.group(1);
+    }
+
     private void assertRejected(String token, BUSINESS_ERROR expected) {
         assertThatThrownBy(() -> email.resetPassword(token, "unused"))
                 .isInstanceOf(BusinessException.class)
@@ -162,7 +262,7 @@ class PasswordResetConsumptionIntegrationTest {
         }
 
         @Bean
-        EmailService emailService(JavaMailSender mail, EmailVerificationTokenRepository emails,
+        EmailService emailService(JavaMailSender mail, NcpMailTransport transport, EmailVerificationTokenRepository emails,
                                   PasswordResetTokenRepository resets, UserRepository users,
                                   PasswordEncoder encoder, PasswordLoginPolicy policy,
                                   LockProbe probe, EntityManager entityManager) {
@@ -177,7 +277,7 @@ class PasswordResetConsumptionIntegrationTest {
                 }
                 return invocation.proceed();
             });
-            return new EmailService(mail, org.mockito.Mockito.mock(com.atstudio.atstudio.service.mail.NcpMailTransport.class), emails, resets, (UserRepository) factory.getProxy(), encoder, policy);
+            return new EmailService(mail, transport, emails, resets, (UserRepository) factory.getProxy(), encoder, policy);
         }
     }
 }

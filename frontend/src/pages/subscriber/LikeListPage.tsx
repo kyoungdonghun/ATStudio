@@ -1,4 +1,5 @@
-import { audioDownloadsPaused } from '@/config/appMode';
+import { useAudioDownloadsPaused } from '@/hooks/useAudioDownloadsPaused';
+import { isReadOnlyCandidate } from '@/config/appMode';
 /** Screen D-1: Liked tracks + albums (tabbed) */
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -26,6 +27,7 @@ import styles from './LikeListPage.module.css';
 type TabKey = 'tracks' | 'albums';
 
 export default function LikeListPage() {
+  const downloadsPaused = useAudioDownloadsPaused();
   const [tab, setTab] = useState<TabKey>('tracks');
 
   /* ── Track state ── */
@@ -340,41 +342,45 @@ export default function LikeListPage() {
                       <td className={styles.cellKey}>{item.tonality ?? '-'}</td>
                       <td className={styles.cellDate}>{formatDate(item.createdAt)}</td>
                       <td className={styles.cellActions}>
-                        <span className={styles.hoverActions}>
-                          <button
-                            className={styles.addPlBtn}
-                            onClick={() => {
-                              if (isCurrentProjection()) setAddToPlTrackId(item.trackId);
-                            }}
-                            title="재생목록에 추가"
-                          >
-                            +
-                          </button>
-                          {!audioDownloadsPaused() && (
+                        {!isReadOnlyCandidate() && (
+                          <>
+                            <span className={styles.hoverActions}>
+                              <button
+                                className={styles.addPlBtn}
+                                onClick={() => {
+                                  if (isCurrentProjection()) setAddToPlTrackId(item.trackId);
+                                }}
+                                title="재생목록에 추가"
+                              >
+                                +
+                              </button>
+                              {!downloadsPaused && (
+                                <button
+                                  className={styles.dlBtn}
+                                  onClick={() => handleDownload(item)}
+                                  disabled={
+                                    readKey !== null &&
+                                    pendingDownloadKeys.has(`${readKey}:${item.trackId}`)
+                                  }
+                                  aria-busy={
+                                    readKey !== null &&
+                                    pendingDownloadKeys.has(`${readKey}:${item.trackId}`)
+                                  }
+                                  title="다운로드"
+                                >
+                                  {'\u2193'}
+                                </button>
+                              )}
+                            </span>
                             <button
-                              className={styles.dlBtn}
-                              onClick={() => handleDownload(item)}
-                              disabled={
-                                readKey !== null &&
-                                pendingDownloadKeys.has(`${readKey}:${item.trackId}`)
-                              }
-                              aria-busy={
-                                readKey !== null &&
-                                pendingDownloadKeys.has(`${readKey}:${item.trackId}`)
-                              }
-                              title="다운로드"
+                              className={styles.unlikeBtn}
+                              onClick={() => handleUnlike(item.trackId)}
+                              title="좋아요 해제"
                             >
-                              {'\u2193'}
+                              {'\u2665'}
                             </button>
-                          )}
-                        </span>
-                        <button
-                          className={styles.unlikeBtn}
-                          onClick={() => handleUnlike(item.trackId)}
-                          title="좋아요 해제"
-                        >
-                          {'\u2665'}
-                        </button>
+                          </>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -442,16 +448,18 @@ export default function LikeListPage() {
                       <td className={styles.cellCount}>{`${item.trackCount}곡`}</td>
                       <td className={styles.cellDate}>{formatDate(item.createdAt)}</td>
                       <td className={styles.cellActions}>
-                        <button
-                          className={styles.unlikeBtn}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleUnlikeAlbum(item.albumId);
-                          }}
-                          title="좋아요 해제"
-                        >
-                          {'\u2665'}
-                        </button>
+                        {!isReadOnlyCandidate() && (
+                          <button
+                            className={styles.unlikeBtn}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleUnlikeAlbum(item.albumId);
+                            }}
+                            title="좋아요 해제"
+                          >
+                            {'\u2665'}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}

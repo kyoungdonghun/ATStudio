@@ -2,7 +2,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { fetchTags, createTag, updateTag, fetchTagDeletionImpact, deleteTag } from '@/api/tags';
 import { getApiErrorCode } from '@/api/loadError';
-import { isListeningMode } from '@/config/appMode';
+import { isListeningMode, isReadOnlyCandidate } from '@/config/appMode';
 import type { TagDeletionImpact, TagItem, TagType } from '@/types';
 import {
   formatTagNameForDisplay,
@@ -276,7 +276,7 @@ export default function TagManagePage() {
     <div className={styles.page}>
       <div className={styles.pageHeader}>
         <h1 className={styles.title}>Tag Management</h1>
-        <Button size="sm" onClick={openCreate}>
+        <Button size="sm" disabled={isReadOnlyCandidate()} onClick={openCreate}>
           + New Tag
         </Button>
       </div>
@@ -327,10 +327,15 @@ export default function TagManagePage() {
                 </td>
                 <td>
                   <div className={styles.actionBtns}>
-                    <Button variant="outline" size="sm" onClick={() => openEdit(tag)}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={isReadOnlyCandidate()}
+                      onClick={() => openEdit(tag)}
+                    >
                       Edit
                     </Button>
-                    {!isListeningMode ? (
+                    {!isListeningMode && !isReadOnlyCandidate() ? (
                       <Button variant="danger" size="sm" onClick={() => openDelete(tag)}>
                         Delete
                       </Button>

@@ -32,6 +32,8 @@ public class LicenseService {
 
     @Autowired
     private PilotAccess pilot;
+    @Autowired(required = false)
+    private LicenseEvidence evidence;
 
     public ResponseDTO<LicenseListItemResponse> getMyLicenses(CustomUserDetails userDetails, int page, int size) {
         List<Long> published = pilot != null && pilot.enabled() ? pilot.publishedIdsFor(userDetails.getId()) : null;
@@ -52,13 +54,13 @@ public class LicenseService {
                 || !published.contains(license.getTrack().getId()))) {
             return LicenseResponse.unpublished(license);
         }
-        return LicenseResponse.from(license);
+        return evidence == null ? LicenseResponse.from(license) : LicenseResponse.from(license, evidence.history(license));
     }
 
     public LicenseResponse getUserLicense(Long userId, Long licenseId) {
         License license = licenseRepository.findByIdAndUser_Id(licenseId, userId)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND));
-        return LicenseResponse.from(license);
+        return evidence == null ? LicenseResponse.from(license) : LicenseResponse.from(license, evidence.history(license));
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────

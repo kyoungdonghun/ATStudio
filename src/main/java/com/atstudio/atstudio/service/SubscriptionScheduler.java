@@ -32,6 +32,10 @@ public class SubscriptionScheduler extends B2TrialWorker.TransactionalWorker {
     private final RecurringRenewalService recurringRenewalService;
     private final PaymentOrderRepository paymentOrderRepository;
     private final Clock paymentClock;
+    @Autowired(required = false)
+    private OrderEvidence evidence;
+    @Autowired(required = false)
+    private com.atstudio.atstudio.repository.BillingAgreementRepository agreements;
     @Value("${app.mail.billing.enabled:false}")
     private boolean billingMailEnabled;
     private final ApplicationEventPublisher events;
@@ -72,9 +76,10 @@ public class SubscriptionScheduler extends B2TrialWorker.TransactionalWorker {
     }
 
     private void expireOrders() {
-        List<PaymentOrder> expiredOrders = paymentOrderRepository.findByStatusInAndExpiresAtBefore(
-                EXPIRABLE_ORDER_STATUSES,
-                LocalDateTime.now(paymentClock));
+        LocalDateTime now = LocalDateTime.now(paymentClock);
+        List<PaymentOrder> expiredOrders = evidence == null
+                ? paymentOrderRepository.findByStatusInAndExpiresAtBefore(EXPIRABLE_ORDER_STATUSES,now)
+                : paymentOrderRepository.findSalesExpirableForUpdate(EXPIRABLE_ORDER_STATUSES,now);
 
         int count = 0;
         for (PaymentOrder order : expiredOrders) {
@@ -98,8 +103,39 @@ public class SubscriptionScheduler extends B2TrialWorker.TransactionalWorker {
         writeWhileOpen(this::expireSubscriptions);
     }
 
+    // Match charge lock order. Retry eligibility never extends expiresAt or paid access.
+    void expireSalesSubscriptions(LocalDate today) {
+        for (Long owner : userSubscriptionRepository.findExpiredOwnerIds(today)) {
+            var agreement = agreements.findByUserIDAndProviderForUpdate(
+                    owner, com.atstudio.atstudio.entity.enums.PaymentProviderType.TOSS).orElse(null);
+            var period = userSubscriptionRepository.findByUserIDForUpdate(owner).orElse(null);
+            if (period == null || !period.getExpiresAt().isBefore(today)
+                    || period.getStatus()==SubscriptionStatus.EXPIRED) continue;
+            if (agreement != null) {
+                if (evidence.hasSubmittedOrder(agreement.getId())) continue;
+                if (agreement.getStatus()==com.atstudio.atstudio.entity.enums.BillingAgreementStatus.ACTIVE
+                        && period.getExpiresAt().equals(agreement.getNextBillingAt())) {
+                    if (agreement.getRenewalRetryAt()!=null && !today.isAfter(agreement.getNextBillingAt()
+                            .plusDays(PaymentCommandTransactionService.RENEWAL_GRACE_DAYS))) continue;
+                    if (billingMailEnabled && agreement.getRenewalRetryAt() != null) {
+                        paymentOrderRepository.findFailedRenewalAtGraceExpiry(period, period.getExpiresAt())
+                                .ifPresent(order -> events.publishEvent(BillingNotices.renewalFailure(order,
+                                        period.getExpiresAt().plusDays(PaymentCommandTransactionService.RENEWAL_GRACE_DAYS),
+                                        null, true, true)));
+                    }
+                    agreement.suspend();
+                }
+            }
+            period.expire();
+        }
+    }
+
     private void expireSubscriptions() {
         LocalDate today = LocalDate.now(paymentClock);
+        if (evidence != null) {
+            expireSalesSubscriptions(today);
+            return;
+        }
         List<UserSubscription> expired = userSubscriptionRepository.findExpired(today);
 
         int expiredCount = 0;

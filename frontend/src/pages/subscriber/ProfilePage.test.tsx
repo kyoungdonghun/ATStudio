@@ -108,6 +108,23 @@ describe('ProfilePage', () => {
     fetchMySubscriptionMock.mockRejectedValue(new Error('no subscription'));
   });
 
+  it('keeps candidate profile read-only even on an edit deep link', async ({ onTestFinished }) => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-candidate');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    fetchMeMock.mockResolvedValue(
+      buildProfile({ userType: 'BUSINESS', phoneCompany: '0123456789' }),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByText('회원 탈퇴 안내'));
+    expect(screen.getByText(/계정을 삭제할 수 없습니다/)).toBeVisible();
+    expect(screen.queryByText('0123456789')).toBeNull();
+    expect(screen.queryByText('프로필 수정')).toBeNull();
+    expect(screen.queryByText('비밀번호 변경')).toBeNull();
+    expect(clientPutMock).not.toHaveBeenCalled();
+  });
+
   it.each([1, 2])(
     'retires a pending profile edit on account switch before dispatch for user %i',
     async (id) => {
@@ -463,6 +480,66 @@ describe('ProfilePage', () => {
     expect(await screen.findByText('지인 시험 이용권')).toBeVisible();
     expect(screen.getByText('자동 갱신 없음')).toBeVisible();
     expect(screen.getByText('2026.12.22')).toBeVisible();
+  });
+
+  describe('sales subscription guidance', () => {
+    const cancelled = {
+      id: 7,
+      userId: 1,
+      subscription: { name: 'STANDARD' },
+      billingCycle: 'YEARLY',
+      status: 'CANCELLED',
+      startedAt: '2026-01-31',
+      expiresAt: '2027-01-31',
+    };
+
+    beforeEach(({ onTestFinished }) => {
+      vi.stubEnv('VITE_APP_MODE', 'sales-candidate');
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
+      fetchMeMock.mockResolvedValue(buildProfile());
+    });
+
+    it('preserves the server calendar day even west of UTC', async () => {
+      fetchMySubscriptionMock.mockResolvedValue(cancelled);
+      renderPage({ initialEntries: ['/profile?tab=subscription'] });
+      expect(await screen.findByText('자동 갱신 해지')).toBeVisible();
+      expect(screen.getByText('2027.01.31')).toBeVisible();
+      expect(screen.getByText(/마지막 유료 이용일이 지나면/)).toBeVisible();
+    });
+
+    it('hides a profile response for a different account', async () => {
+      fetchMeMock.mockResolvedValue(buildProfile({ id: 2 }));
+      fetchMySubscriptionMock.mockResolvedValue(cancelled);
+      renderPage({ initialEntries: ['/profile?tab=subscription'] });
+      expect(await screen.findByText('내 프로필을 확인할 수 없습니다.')).toBeVisible();
+      expect(screen.queryByText('스탠다드')).toBeNull();
+    });
+
+    it.each([
+      { userId: 2 },
+      { expiresAt: '2027-02-30' },
+      { startedAt: '2027-02-01' },
+      { status: 'UNKNOWN' },
+      { billingCycle: null },
+    ])('withholds unverified subscription details %#', async (fields) => {
+      fetchMySubscriptionMock.mockResolvedValue({ ...cancelled, ...fields });
+      renderPage({ initialEntries: ['/profile?tab=subscription'] });
+      expect(await screen.findByRole('alert')).toBeVisible();
+      expect(screen.queryByText('스탠다드')).toBeNull();
+    });
+
+    it('explains the retry window even after the last paid day', async () => {
+      fetchMySubscriptionMock.mockRejectedValue({
+        response: { status: 403, data: { errorCode: 'NO_ACTIVE_SUBSCRIPTION' } },
+      });
+      renderPage({ initialEntries: ['/profile?tab=subscription'] });
+      expect(await screen.findByText(/현재 이용 가능한 구독/)).toBeVisible();
+      expect(screen.getByText(/D\+3/)).toHaveTextContent('이용 기간이 연장되지 않으며');
+      expect(screen.getByText(/정상 만료 전/)).toBeVisible();
+      expect(screen.queryByText('자동 갱신 해지')).toBeNull();
+    });
   });
   it('separates retryable subscription failure from authoritative absence', async () => {
     fetchMeMock.mockResolvedValue(buildProfile());

@@ -1,3 +1,4 @@
+import { isReadOnlyCandidate } from '@/config/appMode';
 /** Screen 22: Notice detail */
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -25,7 +26,9 @@ interface DownloadOperation {
 }
 
 export default function NoticeDetailPage() {
-  const canManage = useAuthStore((state) => state.role === 'ADMIN' && !!state.accessToken);
+  const canManage = useAuthStore(
+    (state) => !isReadOnlyCandidate() && state.role === 'ADMIN' && !!state.accessToken,
+  );
   const { noticeId } = useParams<{ noticeId: string }>();
   const parsedNoticeID = parsePositiveDecimalRouteID(noticeId);
   const currentTargetRef = useRef(parsedNoticeID);

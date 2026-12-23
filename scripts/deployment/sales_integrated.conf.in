@@ -1,0 +1,82 @@
+# Synthetic local testing only. Use the verified bundle as the nginx prefix.
+worker_processes 1;
+pid logs/nginx.pid;
+error_log logs/error.log crit;
+events { worker_connections 128; }
+http {
+    access_log off;
+    server_tokens off;
+    client_max_body_size 12m;
+    client_body_temp_path logs/body;
+    proxy_temp_path logs/proxy;
+    fastcgi_temp_path logs/fastcgi;
+    uwsgi_temp_path logs/uwsgi;
+    scgi_temp_path logs/scgi;
+    types {
+        text/html html;
+        text/css css;
+        application/javascript js;
+    }
+    map $request_uri $original_path {
+        default "";
+        ~^(?<raw_path>/[^?]*) $raw_path;
+    }
+    map $request_method $required_origin {
+        GET $http_origin;
+        HEAD $http_origin;
+        default "http://$http_host";
+    }
+    # Reject writes from a tab still running a different local release.
+    map "$request_method:$http_x_atstudio_app_mode" $write_mode {
+        default reject;
+        "~^(GET|HEAD):" "";
+        "~^(POST|PUT|DELETE):INTEGRATED __ID__$" $http_x_atstudio_app_mode;
+    }
+    # Attachment paths also serve reads and notice deletion, all without bodies.
+    map "$request_method:$http_content_length:$http_transfer_encoding" $unexpected_body {
+        default 0;
+        ~^(GET|HEAD|DELETE):0?:$ 0;
+        ~^(GET|HEAD|DELETE): 1;
+    }
+    # Never apply the proxy's own version to an unrecognised upstream response.
+    map $upstream_http_x_atstudio_app_mode $verified_app_mode {
+        default "";
+        "~^INTEGRATED __ID__$" $upstream_http_x_atstudio_app_mode;
+    }
+    map "$status:$uri" $response_mode {
+        default "";
+        ~^[0-9]+:/(api|uploads)/ $verified_app_mode;
+        "~^(200|206|304):/" "INTEGRATED __ID__";
+    }
+    server {
+        listen 127.0.0.1:18084;
+        server_name 127.0.0.1 localhost;
+        if ($http_host !~ "^(127[.]0[.]0[.]1|localhost):18084$") { return 403; }
+        if ($original_path != $uri) { return 404; }
+        if ($http_origin != $required_origin) { return 403; }
+        if ($write_mode = reject) { return 403; }
+        if ($unexpected_body) { return 400; }
+        root web;
+        add_header Cache-Control "no-store" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" always;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Set-Cookie;
+        proxy_hide_header X-ATStudio-Sales-Mode;
+        proxy_hide_header X-ATStudio-App-Mode;
+        proxy_ignore_headers X-Accel-Redirect;
+        add_header X-ATStudio-Sales-Mode $response_mode always;
+        proxy_pass_request_headers off;
+        proxy_set_header X-ATStudio-App-Mode $write_mode;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Idempotency-Key $http_idempotency_key;
+        proxy_set_header Content-Type $content_type;
+        proxy_set_header Range $http_range;
+        proxy_set_header X-ATStudio-Client-IP $remote_addr;
+        proxy_request_buffering on;
+        proxy_buffering off;
+__LOCATIONS__
+        location / { return 404; }
+    }
+}

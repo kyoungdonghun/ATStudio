@@ -46,6 +46,8 @@ public class RecurringRenewalService extends B2TrialWorker {
     private boolean billingMailEnabled;
     private final Map<PaymentProviderType, RecurringPaymentProvider> recurringProviders;
     private final Clock paymentClock;
+    @Autowired(required = false)
+    private OrderEvidence evidence;
 
     @Autowired
     public RecurringRenewalService(
@@ -94,7 +96,11 @@ public class RecurringRenewalService extends B2TrialWorker {
         int skipped = 0;
 
         while (true) {
-            List<Long> dueAgreementIDs = billingAgreementRepository.findDueRenewalCandidateIDs(
+            List<Long> dueAgreementIDs = evidence != null
+                    ? billingAgreementRepository.findSalesDueRenewalIDs(BillingAgreementStatus.ACTIVE,
+                            today, today.minusDays(RENEWAL_GRACE_DAYS), lastSeenID,
+                            PageRequest.of(0, DUE_SCAN_PAGE_SIZE))
+                    : billingAgreementRepository.findDueRenewalCandidateIDs(
                     BillingAgreementStatus.ACTIVE,
                     today,
                     today.minusDays(RENEWAL_GRACE_DAYS),
@@ -228,6 +234,12 @@ public class RecurringRenewalService extends B2TrialWorker {
             }
         }
 
+        if (evidence != null && !chargeResult.confirmedDecline()) {
+            // Integration errors and unknown responses cannot authorize another charge.
+            recordAmbiguousProviderFailure(claim, today, chargeResult.failureCode(),
+                    "Renewal requires confirmation before another attempt.");
+            return RenewalOutcome.failure();
+        }
         RenewalFailureResult failure = paymentCommandTransactions.recordRenewalProviderFailure(
                 claim.agreementID(),
                 claim.orderID(),
@@ -288,7 +300,7 @@ public class RecurringRenewalService extends B2TrialWorker {
         String summary = finalFailure
                 ? "구독 갱신 결제가 완료되지 않아 자동 갱신이 중지되었습니다."
                 : "구독 갱신 결제를 완료하지 못했습니다.";
-        String retryGuide = finalFailure
+        String retryGuide = evidence != null ? BillingNotices.retryGuide(graceEndsAt, finalFailure) : finalFailure
                 ? "서비스 이용 유예 종료일은 " + graceEndsAt
                     + "입니다. 고객센터에 문의하거나 유효한 결제 수단을 등록해 주세요."
                 : "유예 종료일인 " + graceEndsAt

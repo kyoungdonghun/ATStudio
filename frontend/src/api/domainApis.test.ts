@@ -246,6 +246,18 @@ describe('domain API contracts', () => {
     });
   });
 
+  it('records the order-specific checkout consent before authorization', async () => {
+    const consent = {
+      orderId: 'order-1',
+      quoteId: 'quote-1',
+      confirmations: [true, true, true, true, true],
+      renewalAccepted: true,
+    };
+    mockedClient.post.mockResolvedValueOnce({ data: { data: consent.quoteId } });
+    expect(await payments.recordPurchaseConsent(consent)).toBe(consent.quoteId);
+    expect(mockedClient.post).toHaveBeenCalledWith('/payments/billing-agreements/consent', consent);
+  });
+
   it('uses recurring payment and subscription contracts', async () => {
     mockedClient.post
       .mockResolvedValueOnce(apiResponse({ orderId: 'order-1' }))

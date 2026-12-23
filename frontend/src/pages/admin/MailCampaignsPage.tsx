@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { isB2TestMode } from '@/config/appMode';
+import { isB2TestMode, isSalesCandidate } from '@/config/appMode';
 import {
   createCampaign,
   listCampaigns,
@@ -198,6 +198,7 @@ export default function MailCampaignsPage() {
   }
 
   async function action(request: CampaignAction) {
+    if (isSalesCandidate() && request.type !== 'preview') return;
     if (pending.current) return;
     pending.current = true;
     setSelected(null);
@@ -260,88 +261,92 @@ export default function MailCampaignsPage() {
     <main className={styles.page}>
       <h1 className={styles.title}>{trial ? '정책 메일' : '정책·광고 메일'}</h1>
       {trial && <p>가오픈 기간에는 정책 안내만 발송하며 광고 메일은 보내지 않습니다.</p>}
-      <form onSubmit={create} className={styles.form}>
-        <label className={styles.formGroup}>
-          종류
-          <select
-            value={kind}
-            onChange={(e) => {
-              const next = e.target.value as Kind;
-              if (
-                Object.prototype.hasOwnProperty.call(kinds, next) &&
-                !(trial && next === 'MARKETING')
-              ) {
-                setKind(next);
-              }
-            }}
-          >
-            {Object.entries(kinds)
-              .filter(([key]) => !trial || key !== 'MARKETING')
-              .map(([key, label]) => (
+      {isSalesCandidate() ? (
+        <p>판매 시험에서는 메일 초안 작성과 발행을 할 수 없습니다.</p>
+      ) : (
+        <form onSubmit={create} className={styles.form}>
+          <label className={styles.formGroup}>
+            종류
+            <select
+              value={kind}
+              onChange={(e) => {
+                const next = e.target.value as Kind;
+                if (
+                  Object.prototype.hasOwnProperty.call(kinds, next) &&
+                  !(trial && next === 'MARKETING')
+                ) {
+                  setKind(next);
+                }
+              }}
+            >
+              {Object.entries(kinds)
+                .filter(([key]) => !trial || key !== 'MARKETING')
+                .map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className={styles.formGroup}>
+            적용 대상
+            <select value={audience} onChange={(e) => setAudience(e.target.value as Audience)}>
+              {Object.entries(audiences).map(([key, label]) => (
                 <option key={key} value={key}>
                   {label}
                 </option>
               ))}
-          </select>
-        </label>
-        <label className={styles.formGroup}>
-          적용 대상
-          <select value={audience} onChange={(e) => setAudience(e.target.value as Audience)}>
-            {Object.entries(audiences).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {audience === 'PLAN' && (
-          <label className={styles.formGroup}>
-            대상 상품
-            <select className={styles.formInput} name="planId" required disabled={!plans?.length}>
-              <option value="">
-                {plans ? (plans.length ? '상품 선택' : '등록된 상품 없음') : '상품 확인 필요'}
-              </option>
-              {plans?.map((plan) => (
-                <option key={plan.id} value={plan.id}>
-                  {planLabel(plan)}
-                </option>
-              ))}
             </select>
           </label>
-        )}
-        {Object.entries(labels)
-          .filter(
-            ([field]) => kind !== 'MARKETING' || ['title', 'reason', 'revision'].includes(field),
-          )
-          .map(([field, label]) => (
-            <label className={styles.formGroup} key={field}>
-              {field === 'reason' && kind === 'MARKETING' ? '행사 대상·조건·혜택' : label}
-              <input
-                className={styles.formInput}
-                name={field}
-                required
-                maxLength={field === 'revision' ? 80 : field === 'title' ? 120 : 600}
-                pattern={field === 'revision' ? '[A-Za-z0-9._\\-]+' : undefined}
-              />
+          {audience === 'PLAN' && (
+            <label className={styles.formGroup}>
+              대상 상품
+              <select className={styles.formInput} name="planId" required disabled={!plans?.length}>
+                <option value="">
+                  {plans ? (plans.length ? '상품 선택' : '등록된 상품 없음') : '상품 확인 필요'}
+                </option>
+                {plans?.map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {planLabel(plan)}
+                  </option>
+                ))}
+              </select>
             </label>
-          ))}
-        <label>
-          발송 시작일 <input type="date" name="sendOn" required />
-        </label>
-        <label>
-          {kind === 'MARKETING' ? '행사 종료일' : '정책 시행일'}{' '}
-          <input type="date" name="effectiveOn" required />
-        </label>
-        {kind === 'ADVERSE_TERMS' && (
-          <p>공지 게시와 개별 안내는 시행 30일 전까지 시작해야 합니다.</p>
-        )}
-        {kind === 'MARKETING' && (
-          <p>발송 직전 유효한 광고 이메일 수신 동의가 있는 회원에게만 발송합니다.</p>
-        )}
-        <button type="submit" disabled={busy || (audience === 'PLAN' && !plans?.length)}>
-          초안 저장 및 대상 확인
-        </button>
-      </form>
+          )}
+          {Object.entries(labels)
+            .filter(
+              ([field]) => kind !== 'MARKETING' || ['title', 'reason', 'revision'].includes(field),
+            )
+            .map(([field, label]) => (
+              <label className={styles.formGroup} key={field}>
+                {field === 'reason' && kind === 'MARKETING' ? '행사 대상·조건·혜택' : label}
+                <input
+                  className={styles.formInput}
+                  name={field}
+                  required
+                  maxLength={field === 'revision' ? 80 : field === 'title' ? 120 : 600}
+                  pattern={field === 'revision' ? '[A-Za-z0-9._\\-]+' : undefined}
+                />
+              </label>
+            ))}
+          <label>
+            발송 시작일 <input type="date" name="sendOn" required />
+          </label>
+          <label>
+            {kind === 'MARKETING' ? '행사 종료일' : '정책 시행일'}{' '}
+            <input type="date" name="effectiveOn" required />
+          </label>
+          {kind === 'ADVERSE_TERMS' && (
+            <p>공지 게시와 개별 안내는 시행 30일 전까지 시작해야 합니다.</p>
+          )}
+          {kind === 'MARKETING' && (
+            <p>발송 직전 유효한 광고 이메일 수신 동의가 있는 회원에게만 발송합니다.</p>
+          )}
+          <button type="submit" disabled={busy || (audience === 'PLAN' && !plans?.length)}>
+            초안 저장 및 대상 확인
+          </button>
+        </form>
+      )}
 
       <h2>캠페인 목록</h2>
       <button type="button" disabled={busy} onClick={() => showPage(page)}>
@@ -396,7 +401,9 @@ export default function MailCampaignsPage() {
               <p>현재 예상 수신자 {selected.eligibleNow}명</p>
               <button
                 type="button"
-                disabled={busy || (selected.audience === 'PLAN' && !selectedPlan)}
+                disabled={
+                  isSalesCandidate() || busy || (selected.audience === 'PLAN' && !selectedPlan)
+                }
                 onClick={() => action({ type: 'publish', target: selected })}
               >
                 {selected.kind === 'MARKETING'

@@ -44,6 +44,8 @@ public class DownloadService {
     private PilotAccess pilot;
     @Autowired(required = false)
     private B2TrialService trial;
+    @Autowired(required = false)
+    private LicenseEvidence evidence;
 
     @Transactional
     public Resource download(Long trackId, CustomUserDetails userDetails) {
@@ -68,19 +70,25 @@ public class DownloadService {
                 .filter(Track::isActive)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.TRACK_NOT_FOUND));
 
-        boolean isRedownload = licenseRepository.findByUserAndTrack(user, track).isPresent();
-        if (user.getRole() != UserRole.ADMIN) {
-            UserSubscription subscription = pilotMode ? pilotGrant : userSubscriptionRepository
-                    .findActiveByUser(user, accessDate)
+        License license = licenseRepository.findByUserAndTrack(user, track).orElse(null);
+        boolean isRedownload = license != null;
+        LicenseEvidence.Grant paid = null;
+        // The sales member route always needs a paid period, even for an administrator.
+        if (evidence != null || user.getRole() != UserRole.ADMIN) {
+            UserSubscription subscription = pilotMode ? pilotGrant : (evidence == null
+                    ? userSubscriptionRepository.findActiveByUser(user, accessDate)
+                    : userSubscriptionRepository.findActiveByUserForUpdate(user, accessDate))
                     .filter(grant -> !grant.getStartedAt().isAfter(accessDate))
                     .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
 
+            if (evidence != null) paid = evidence.grant(user, subscription, accessDate);
+
             if (!isRedownload) {
-                LocalDate today = pilotMode || trialMode ? accessDate : LocalDate.now();
-                long todayCount = pilotMode || trialMode ? PilotAccess.dayCount(trackDownloadRepository, user, today)
+                LocalDate today = pilotMode || trialMode || paid != null ? accessDate : LocalDate.now();
+                long todayCount = pilotMode || trialMode || paid != null ? PilotAccess.dayCount(trackDownloadRepository, user, today)
                         : trackDownloadRepository.countByUserAndDownloadedAtBetween(user,
                                 today.atStartOfDay(), today.plusDays(1).atStartOfDay());
-                int downloadPerDay = subscription.getSubscription().getDownloadPerDay();
+                int downloadPerDay = paid != null ? paid.dailyLimit() : subscription.getSubscription().getDownloadPerDay();
                 if (downloadPerDay != -1 && todayCount >= downloadPerDay) {
                     throw new BusinessException(BUSINESS_ERROR.DOWNLOAD_LIMIT_EXCEEDED);
                 }
@@ -93,7 +101,7 @@ public class DownloadService {
                     .track(track)
                     .build());
 
-            licenseRepository.save(License.builder()
+            license = licenseRepository.save(License.builder()
                     .user(user)
                     .track(track)
                     .licenseCode(UUID.randomUUID().toString())
@@ -110,7 +118,9 @@ public class DownloadService {
             throw new BusinessException(BUSINESS_ERROR.RESOURCE_NOT_FOUND);
         }
 
-        return storageService.loadAsResource(StorageRoot.PUBLIC, audioFile);
+        Resource original = storageService.loadAsResource(StorageRoot.PUBLIC, audioFile);
+        if (paid != null) evidence.record(license, paid, original, isRedownload);
+        return original;
     }
 
     /**

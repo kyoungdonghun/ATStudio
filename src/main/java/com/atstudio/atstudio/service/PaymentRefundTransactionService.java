@@ -51,6 +51,8 @@ public class PaymentRefundTransactionService {
     private final ApplicationEventPublisher events;
     @Value("${app.mail.billing.enabled:false}")
     private boolean billingMailEnabled;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RefundPolicy refundPolicy;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RefundExecutionClaim claimExecution(
@@ -67,6 +69,8 @@ public class PaymentRefundTransactionService {
             String note,
             LocalDateTime now) {
         LocalDateTime claimedAt = requireSecondPrecision(now);
+        User actor = refundPolicy == null ? null : RefundPolicy.requireAdmin(actorDetails, userRepository);
+        if (refundPolicy != null) refundPolicy.lockExecution(refundId);
         PaymentRefund refund = findRefundForUpdate(refundId);
         PaymentRefundStatus beforeProcessing = refund.getStatus();
         LocalDateTime previousLeaseStartedAt = refund.getProcessingStartedAt();
@@ -77,11 +81,11 @@ public class PaymentRefundTransactionService {
         PaymentOperationAuditAction processingAction;
         if (beforeProcessing == PaymentRefundStatus.APPROVED
                 || beforeProcessing == PaymentRefundStatus.PENDING_PROVIDER_CONFIRMATION) {
-            processingAction = refund.markProcessing(resolveActor(actorDetails), claimedAt);
+            processingAction = refund.markProcessing(refundPolicy == null ? resolveActor(actorDetails) : actor, claimedAt);
         } else if (beforeProcessing == PaymentRefundStatus.PROCESSING
                 && isStale(previousLeaseStartedAt, claimedAt)) {
             processingAction = refund.reclaimProcessing(
-                    resolveActor(actorDetails),
+                    refundPolicy == null ? resolveActor(actorDetails) : actor,
                     previousLeaseStartedAt,
                     claimedAt);
             staleReclaim = true;
@@ -217,7 +221,11 @@ public class PaymentRefundTransactionService {
                 refund.getStatus(),
                 providerResult.failureMessage());
         if (billingMailEnabled) {
-            events.publishEvent(BillingNotices.refund(refund));
+            // JPA flushes this transaction's confirmed result before the aggregate query.
+            BigDecimal salesReturned = refundPolicy == null ? null
+                    : paymentRefundRepository.sumAmountBySubscriptionPaymentAndStatuses(
+                            refund.getSubscriptionPayment(), java.util.List.of(PaymentRefundStatus.SUCCEEDED));
+            events.publishEvent(BillingNotices.refund(refund, salesReturned));
         }
         return AdminPaymentRefundResponse.from(refund);
     }
@@ -312,6 +320,9 @@ public class PaymentRefundTransactionService {
             LocalDateTime now) {
         if (!recoveryClaim) {
             return RefundExecutionMode.PROVIDER_MUTATION;
+        }
+        if (refundPolicy != null) {
+            return RefundExecutionMode.LOOKUP_ONLY;
         }
         LocalDateTime createdAt = refund.getCreatedAt();
         boolean sameKeyReplayAllowed = refund.getProvider() == PaymentProviderType.TOSS

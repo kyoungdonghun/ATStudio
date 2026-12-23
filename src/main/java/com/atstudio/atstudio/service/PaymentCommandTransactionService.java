@@ -46,11 +46,14 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class PaymentCommandTransactionService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrderEvidence evidence;
+
 
     private static final PaymentProviderType RECURRING_PROVIDER = PaymentProviderType.TOSS;
     private static final int STALE_PROCESSING_MINUTES = 15;
-    static final int RENEWAL_GRACE_DAYS = 3;
-    private static final int RENEWAL_MAX_RETRY_COUNT = 3;
+    public static final int RENEWAL_GRACE_DAYS = 3;
+    static final int RENEWAL_MAX_RETRY_COUNT = 3;
     private static final int MAX_FAILURE_CODE_LENGTH = 100;
     private static final int MAX_FAILURE_MESSAGE_LENGTH = 500;
     private static final int PAYMENT_EXPIRY_MINUTES = 10;
@@ -81,6 +84,13 @@ public class PaymentCommandTransactionService {
             Long targetSubscriptionID,
             BillingCycle targetBillingCycle,
             LocalDateTime claimedAt) {
+        return claimPlannedUpgrade(userID, currentSubscriptionID, targetSubscriptionID, targetBillingCycle, claimedAt);
+    }
+
+    // In the sales candidate, selection, price decision and provider claim share one transaction.
+    @Transactional(propagation = Propagation.MANDATORY)
+    public UpgradeClaim claimPlannedUpgrade(Long userID, Long currentSubscriptionID, Long targetSubscriptionID,
+                                            BillingCycle targetBillingCycle, LocalDateTime claimedAt) {
         BillingAgreement agreement = billingAgreementRepository
                 .findByUserIDAndProviderForUpdate(userID, RECURRING_PROVIDER)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_NOT_FOUND));
@@ -116,6 +126,15 @@ public class PaymentCommandTransactionService {
             return UpgradeClaim.finalizeOnly(agreement.getId(), existing.getOrderId(), targetBillingCycle);
         }
         validateReusableBillingAgreement(current, agreement);
+        if (evidence != null) {
+            evidence.checkChange(current);
+            if (current.getUser().isDeleted() || !target.isActive()
+                    || agreement.getBillingKeyCleanupStatus()!=com.atstudio.atstudio.entity.enums.BillingKeyCleanupStatus.NONE
+                    || agreement.getRenewalRetryAt()!=null
+                    || evidence.hasSubmittedOrder(agreement.getId())) {
+                throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+            }
+        }
         validateUpgradeTarget(current, target, targetBillingCycle);
         BigDecimal proratedAmount = calculateProratedUpgradeAmount(current, target);
         if (proratedAmount.signum() <= 0) {
@@ -158,6 +177,7 @@ public class PaymentCommandTransactionService {
 
         int providerAttempt = order.getProviderAttempt() + 1;
         String providerIdempotencyKey = keyFactory.upgradeAttempt(order.getOrderId(), providerAttempt);
+        if (evidence != null) evidence.captureTerms(order, checkoutDay());
         order.claimProviderAttempt(order.getCommandKey(), providerIdempotencyKey, claimedAt);
 
         return UpgradeClaim.callProvider(
@@ -182,6 +202,13 @@ public class PaymentCommandTransactionService {
             String customerKey,
             BigDecimal amount,
             LocalDateTime claimedAt) {
+        return claimBillingConfirm(userID, orderID, customerKey, amount, claimedAt, null);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = BusinessException.class)
+    public BillingConfirmClaim claimBillingConfirm(
+            Long userID, String orderID, String customerKey, BigDecimal amount,
+            LocalDateTime claimedAt, String quoteId) {
         Long agreementID = paymentOrderRepository.findBillingAgreementIDByOrderId(orderID)
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_NOT_FOUND));
         BillingAgreement agreement = lockAgreement(agreementID);
@@ -192,6 +219,11 @@ public class PaymentCommandTransactionService {
         validateCommandOwner(userID, order, agreement);
         validateBillingOrder(order);
         validateRequest(order, agreement, customerKey, amount);
+        if (evidence != null) {
+            evidence.checkCallback(order, quoteId);
+        } else if (quoteId != null) {
+            throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+        }
 
         if (order.getStatus() == PaymentOrderStatus.DONE) {
             return BillingConfirmClaim.completed(agreementID, orderID, toConfirmResponse(order, agreement));
@@ -213,6 +245,9 @@ public class PaymentCommandTransactionService {
                 || order.getStatus() == PaymentOrderStatus.EXPIRED) {
             throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
         }
+        if (evidence != null && order.getStatus() != PaymentOrderStatus.IN_PROGRESS) {
+            throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+        }
         if (agreement.getStatus() != BillingAgreementStatus.READY) {
             throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_INVALID_STATE);
         }
@@ -222,6 +257,7 @@ public class PaymentCommandTransactionService {
         }
 
         validateInitialSubscriptionState(order, source);
+        if (evidence != null && order.getPurpose() == PaymentPurpose.SUBSCRIBE) evidence.checkAccepted(order);
 
         int providerAttempt = order.getProviderAttempt() + 1;
         String commandKey = order.getCommandKey();
@@ -263,9 +299,9 @@ public class PaymentCommandTransactionService {
             return RenewalClaim.skipped(billingAgreementID);
         }
 
-        UserSubscription current = userSubscriptionRepository
-                .findActiveByUserForUpdate(agreement.getUser(), today)
-                .orElse(null);
+        UserSubscription current = (evidence == null
+                ? userSubscriptionRepository.findActiveByUserForUpdate(agreement.getUser(), today)
+                : userSubscriptionRepository.findByUserForUpdate(agreement.getUser())).orElse(null);
         if (current == null) {
             suspendAgreementWithoutActiveSubscription(agreement, today);
             return RenewalClaim.skipped(billingAgreementID);
@@ -283,12 +319,25 @@ public class PaymentCommandTransactionService {
                         PaymentPurpose.RENEWAL,
                         billingPeriodStart)
                 .orElse(null);
+        if (evidence != null) {
+            if (!current.getExpiresAt().equals(billingPeriodStart) || current.getStartedAt().isAfter(today)
+                    || (order == null && !today.equals(billingPeriodStart))
+                    || ((order == null || order.getStatus() == PaymentOrderStatus.FAILED)
+                        && evidence.hasSubmittedOrder(agreement.getId()))
+                    || !paymentOrderRepository.findUnresolvedUpgradesForUpdate(current).isEmpty()) {
+                return RenewalClaim.skipped(billingAgreementID);
+            }
+            evidence.checkChange(current);
+        }
         if (order == null && agreement.getRenewalRetryAt() != null) {
             return RenewalClaim.skipped(billingAgreementID);
         }
         if ((order == null || order.getStatus() == PaymentOrderStatus.FAILED)
                 && !pricing.permits(current, billingPeriodStart)) {
             agreement.suspend();
+            if (evidence != null && billingMailEnabled) {
+                events.publishEvent(BillingNotices.priceStopped(current, billingAgreementID));
+            }
             return RenewalClaim.skipped(billingAgreementID);
         }
         if (order == null) {
@@ -327,7 +376,7 @@ public class PaymentCommandTransactionService {
         if (today.isAfter(graceEndsAt)) {
             finalizeRenewalFailure(agreement, current, graceEndsAt, today);
             if (billingMailEnabled) {
-                events.publishEvent(BillingNotices.renewalFailure(order, graceEndsAt, null, true));
+                events.publishEvent(BillingNotices.renewalFailure(order, graceEndsAt, null, true, evidence != null));
             }
             return RenewalClaim.failedWithoutAttempt(
                     billingAgreementID,
@@ -337,12 +386,19 @@ public class PaymentCommandTransactionService {
                     true);
         }
 
+        if (retryClaim && evidence != null && !evidence.matchesRenewalTerms(order, billingPeriodStart)) {
+            // Preserve the original decline and stop retries when its terms can no longer be confirmed.
+            agreement.suspend();
+            if (billingMailEnabled) events.publishEvent(BillingNotices.renewalTermsStopped(order));
+            return RenewalClaim.skipped(billingAgreementID);
+        }
         int providerAttempt = order.getProviderAttempt() + 1;
         String commandKey = keyFactory.renewal(
                 agreement.getId(),
                 current.getId(),
                 billingPeriodStart);
         String providerIdempotencyKey = keyFactory.renewalAttempt(order.getOrderId(), providerAttempt);
+        if (evidence != null) evidence.captureTerms(order, billingPeriodStart);
         order.claimProviderAttempt(commandKey, providerIdempotencyKey, claimedAt);
         if (retryClaim) {
             agreement.consumeRenewalRetry();
@@ -360,10 +416,14 @@ public class PaymentCommandTransactionService {
                 providerIdempotencyKey);
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = PriceConsentWithdrawn.class)
+    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = RenewalSubmissionStopped.class)
     public void authorizeRenewalProviderCall(Long agreementID, String orderID) {
-        LockedBillingCommand command = lockBillingCommand(agreementID, orderID);
-        PaymentOrder order = command.order();
+        BillingAgreement agreement = lockAgreement(agreementID);
+        UserSubscription locked = evidence == null ? null
+                : userSubscriptionRepository.findByUserIDForUpdate(agreement.getUser().getId()).orElseThrow(
+                        () -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
+        PaymentOrder order = lockOrder(orderID);
+        validateLockedCommand(agreementID, orderID, agreement, order);
         if (order.getStatus() != PaymentOrderStatus.PROCESSING) {
             throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
         }
@@ -371,17 +431,37 @@ public class PaymentCommandTransactionService {
         if (current == null) {
             throw new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION);
         }
-        validateRenewalOrder(order, command.agreement(), current, command.agreement().getNextBillingAt());
-        validateRenewalCancellationFence(command.agreement(), current);
+        validateRenewalOrder(order, agreement, current, agreement.getNextBillingAt());
+        validateRenewalCancellationFence(agreement, current);
+        if (evidence != null) {
+            if (!locked.getId().equals(current.getId())) {
+                throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+            }
+            evidence.checkChange(current);
+            if (checkoutDay().isBefore(order.getBillingPeriodStart())
+                    || checkoutDay().isAfter(renewalGraceEndsAt(order))
+                    || !order.getSubscription().isActive()
+                    || order.getAmount().compareTo(order.getSubscription()
+                            .priceFor(order.getBillingCycle(), order.getBillingPeriodStart())) != 0
+                    || !current.getExpiresAt().equals(order.getBillingPeriodStart())
+                    || !evidence.matchesRenewalTerms(order, order.getBillingPeriodStart())) {
+                order.markCancelled("Renewal no longer eligible before provider submission.");
+                agreement.suspend();
+                throw new RenewalSubmissionStopped();
+            }
+        }
         if (!pricing.permits(current, order.getBillingPeriodStart())) {
             order.markCancelled("New renewal amount was not authorized before provider submission.");
-            command.agreement().suspend();
-            throw new PriceConsentWithdrawn();
+            agreement.suspend();
+            if (evidence != null && billingMailEnabled) {
+                events.publishEvent(BillingNotices.priceStopped(current, agreementID));
+            }
+            throw new RenewalSubmissionStopped();
         }
     }
 
-    private static final class PriceConsentWithdrawn extends BusinessException {
-        private PriceConsentWithdrawn() { super(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE); }
+    private static final class RenewalSubmissionStopped extends BusinessException {
+        private RenewalSubmissionStopped() { super(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE); }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -392,11 +472,25 @@ public class PaymentCommandTransactionService {
             String billingKeyFingerprint,
             String payMethod,
             String maskedMethod) {
-        LockedBillingCommand command = lockBillingCommand(agreementID, orderID);
-        if (command.order().getStatus() != PaymentOrderStatus.PROCESSING) {
+        BillingAgreement agreement = lockAgreement(agreementID);
+        UserSubscription source = evidence == null ? null
+                : userSubscriptionRepository.findByUserIDForUpdate(agreement.getUser().getId()).orElse(null);
+        PaymentOrder order = lockOrder(orderID);
+        validateLockedCommand(agreementID, orderID, agreement, order);
+        if (order.getStatus() != PaymentOrderStatus.PROCESSING) {
             throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
         }
-        command.agreement().storeIssuedKey(
+        if (evidence != null) {
+            if (agreement.getStatus() != BillingAgreementStatus.READY || !isBlank(agreement.getBillingKeyCiphertext())
+                    || !isBlank(agreement.getBillingKeyFingerprint()) || order.getUser().isDeleted()) {
+                throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+            }
+            validateCommandOwner(agreement.getUser().getId(), order, agreement);
+            validateBillingOrder(order);
+            validateInitialSubscriptionState(order, source);
+            if (order.getPurpose() == PaymentPurpose.SUBSCRIBE) evidence.checkAccepted(order);
+        }
+        agreement.storeIssuedKey(
                 billingKeyCiphertext,
                 billingKeyFingerprint,
                 payMethod,
@@ -468,6 +562,54 @@ public class PaymentCommandTransactionService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public LocalDateTime claimDeclinedKeyCleanup(
+            Long agreementID, String orderID, String ciphertext, String code, String message, LocalDateTime now) {
+        var command = lockDeclinedCommand(agreementID, orderID, ciphertext, PaymentOrderStatus.PROCESSING);
+        var agreement = command.agreement();
+        if (!agreement.isInitialSubscriptionFinalizationEligible()) {
+            throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_INVALID_STATE);
+        }
+        // Failure and the one permitted DELETE are claimed atomically, before leaving the DB.
+        applyProviderFailure(command, code, message, ProviderFailureDisposition.FAILED, true);
+        agreement.cancel();
+        agreement.claimBillingKeyCleanup(now);
+        return agreement.getBillingKeyCleanupStartedAt();
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void completeDeclinedKeyCleanup(Long agreementID, String orderID, String ciphertext,
+            LocalDateTime lease, BillingAgreementCleanupProviderExecutor.CleanupProviderResult result) {
+        var agreement = lockDeclinedCommand(agreementID, orderID, ciphertext, PaymentOrderStatus.FAILED).agreement();
+        if (agreement.getStatus() != BillingAgreementStatus.CANCELLED) {
+            throw new BusinessException(BUSINESS_ERROR.BILLING_AGREEMENT_INVALID_STATE);
+        }
+        switch (result.disposition()) {
+            case SUCCEEDED -> {
+                agreement.markBillingKeyCleanupSucceeded(lease);
+                incidentService.resolveBillingCleanupIncident(agreement);
+                return;
+            }
+            case FAILED -> agreement.markBillingKeyCleanupFailed(lease);
+            case PENDING_PROVIDER_CONFIRMATION -> agreement.markBillingKeyCleanupPendingProviderConfirmation(lease);
+        }
+        incidentService.recordBillingCleanupFailure(agreement, result.failureCode(), result.failureMessage());
+    }
+
+    private LockedBillingCommand lockDeclinedCommand(Long agreementID, String orderID, String ciphertext,
+                                                      PaymentOrderStatus expected) {
+        var command = lockBillingCommand(agreementID, orderID);
+        var agreement = command.agreement();
+        var order = command.order();
+        if (evidence == null || order.getPurpose() != PaymentPurpose.SUBSCRIBE || order.getStatus() != expected
+                || order.getProvider() != RECURRING_PROVIDER || agreement.getProvider() != RECURRING_PROVIDER
+                || !agreement.isOwnedBy(order.getUser()) || isBlank(ciphertext)
+                || !ciphertext.equals(agreement.getBillingKeyCiphertext())) {
+            throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
+        }
+        return command;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordProviderFailure(
             Long agreementID,
             String orderID,
@@ -476,6 +618,11 @@ public class PaymentCommandTransactionService {
             ProviderFailureDisposition disposition,
             boolean recordFailedCharge) {
         LockedBillingCommand command = lockBillingCommand(agreementID, orderID);
+        applyProviderFailure(command, failureCode, failureMessage, disposition, recordFailedCharge);
+    }
+
+    private void applyProviderFailure(LockedBillingCommand command, String failureCode, String failureMessage,
+                                      ProviderFailureDisposition disposition, boolean recordFailedCharge) {
         PaymentOrder order = command.order();
 
         if (isSameFailureState(order.getStatus(), disposition)) {
@@ -536,16 +683,17 @@ public class PaymentCommandTransactionService {
                 ? graceEndsAt
                 : today.plusDays(1);
         agreement.recordFailedCharge(nextRetryAt);
-        if (subscription.getExpiresAt().isBefore(graceEndsAt)) {
+        if (evidence == null && subscription.getExpiresAt().isBefore(graceEndsAt)) {
             subscription.adminUpdate(null, null, graceEndsAt);
         }
-        boolean finalFailure = agreement.getFailureCount() >= RENEWAL_MAX_RETRY_COUNT
+        int failures = evidence == null ? agreement.getFailureCount() : order.getProviderAttempt();
+        boolean finalFailure = failures >= RENEWAL_MAX_RETRY_COUNT
                 || !today.isBefore(graceEndsAt);
         if (finalFailure) {
             finalizeRenewalFailure(agreement, subscription, graceEndsAt, today);
         }
         if (billingMailEnabled && (finalFailure || order.getProviderAttempt() == 1)) {
-            events.publishEvent(BillingNotices.renewalFailure(order, graceEndsAt, nextRetryAt, finalFailure));
+            events.publishEvent(BillingNotices.renewalFailure(order, graceEndsAt, nextRetryAt, finalFailure, evidence != null));
         }
         return new RenewalFailureResult(order.getOrderId(), agreement.getUser(), graceEndsAt, finalFailure);
     }
@@ -586,16 +734,17 @@ public class PaymentCommandTransactionService {
         SubscriptionPayment existingPayment = lockExistingPaymentForFinalization(order);
         if (existingPayment != null) {
             UserSubscription existingSubscription = existingPayment.getUserSubscription();
+            if (evidence != null) evidence.bindPeriod(order, existingSubscription);
             order.markDone(order.getPgTransactionId(), existingSubscription, order.getProviderPayload());
             activateAgreement(agreement, existingSubscription);
             agreement.recordSuccessfulCharge(existingSubscription.getExpiresAt());
             if (billingMailEnabled) {
-                events.publishEvent(BillingNotices.payment(order, existingSubscription, agreement, false, false));
+                events.publishEvent(BillingNotices.payment(order, existingSubscription, agreement, false, false, evidence));
             }
             return toConfirmResponse(order, agreement);
         }
 
-        LocalDate startedAt = LocalDate.now();
+        LocalDate startedAt = evidence == null ? checkoutDay() : evidence.approvalDay(order);
         LocalDate expiresAt = order.getBillingCycle().nextBillingDate(startedAt);
         UserSubscription userSubscription = lockedSubscription;
         if (userSubscription == null) {
@@ -629,11 +778,12 @@ public class PaymentCommandTransactionService {
                 .build());
 
         order.markDone(order.getPgTransactionId(), userSubscription, order.getProviderPayload());
+        if (evidence != null) evidence.bindPeriod(order, userSubscription);
         pricing.recordNewCheckout(order, LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")));
         activateAgreement(agreement, userSubscription);
         agreement.recordSuccessfulCharge(userSubscription.getExpiresAt());
         if (billingMailEnabled) {
-            events.publishEvent(BillingNotices.payment(order, userSubscription, agreement, false, false));
+            events.publishEvent(BillingNotices.payment(order, userSubscription, agreement, false, false, evidence));
         }
         paymentReceiptEvidenceService.publishSuccessfulChargeEvidence(
                 order,
@@ -694,12 +844,14 @@ public class PaymentCommandTransactionService {
                     .build());
         }
 
+        if (evidence != null) evidence.checkChange(current);
         reactivateIfCancelled(current, agreement);
         current.upgradeKeepingPeriod(order.getSubscription(), targetBillingCycle);
         order.markDone(order.getPgTransactionId(), current, order.getProviderPayload());
+        if (evidence != null) evidence.bindPeriod(order, current);
         agreement.recordSuccessfulCharge(agreement.getNextBillingAt());
         if (billingMailEnabled) {
-            events.publishEvent(BillingNotices.payment(order, current, agreement, false, false));
+            events.publishEvent(BillingNotices.payment(order, current, agreement, false, false, evidence));
         }
         paymentReceiptEvidenceService.publishSuccessfulChargeEvidence(
                 order,
@@ -748,6 +900,7 @@ public class PaymentCommandTransactionService {
                     .build());
         }
 
+        if (evidence != null) evidence.checkChange(current);
         boolean recovered = order.getProviderAttempt() > 1;
         boolean changed = current.hasPending();
         LocalDate periodStart = order.getBillingPeriodStart();
@@ -758,9 +911,10 @@ public class PaymentCommandTransactionService {
                 periodStart,
                 newExpiresAt);
         order.markDone(order.getPgTransactionId(), current, order.getProviderPayload());
+        if (evidence != null) evidence.bindPeriod(order, current);
         agreement.recordSuccessfulCharge(newExpiresAt);
         if (billingMailEnabled) {
-            events.publishEvent(BillingNotices.payment(order, current, agreement, recovered, changed));
+            events.publishEvent(BillingNotices.payment(order, current, agreement, recovered, changed, evidence));
         }
         paymentReceiptEvidenceService.publishSuccessfulChargeEvidence(
                 order,
@@ -796,7 +950,7 @@ public class PaymentCommandTransactionService {
             UserSubscription lockedSubscription) {
         UserSubscription activeSubscription = userSubscriptionRepository.findActiveByUser(
                         order.getUser(),
-                        LocalDate.now())
+                        checkoutDay())
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
         if (lockedSubscription == null
                 || !Objects.equals(lockedSubscription.getId(), activeSubscription.getId())
@@ -807,6 +961,10 @@ public class PaymentCommandTransactionService {
 
         order.markDone(order.getPgTransactionId(), activeSubscription, order.getProviderPayload());
         activateAgreement(agreement, activeSubscription);
+        if (evidence != null && activeSubscription.getStatus()==SubscriptionStatus.CANCELLED) {
+            // Replacing a card does not undo a separate request to stop future renewals.
+            agreement.cancel();
+        }
         return toConfirmResponse(order, agreement);
     }
 
@@ -901,7 +1059,9 @@ public class PaymentCommandTransactionService {
         validateRenewalPaymentOrder(order);
         Subscription expectedSubscription = current.renewalSubscription();
         BillingCycle expectedBillingCycle = current.renewalBillingCycle();
-        BigDecimal expectedAmount = expectedSubscription.priceFor(expectedBillingCycle, billingPeriodStart);
+        // Submitted orders have frozen terms. Catalog changes cannot erase a prior provider outcome.
+        // In sales mode a due retry checks the entire frozen offer before claiming another attempt.
+        boolean checkCurrentPrice = evidence == null || order.getStatus() == PaymentOrderStatus.READY;
         String expectedCommandKey = keyFactory.renewal(
                 agreement.getId(),
                 current.getId(),
@@ -914,7 +1074,8 @@ public class PaymentCommandTransactionService {
                 || !Objects.equals(order.getSubscription().getId(), expectedSubscription.getId())
                 || order.getBillingCycle() != expectedBillingCycle
                 || !Objects.equals(order.getCommandKey(), expectedCommandKey)
-                || order.getAmount().compareTo(expectedAmount) != 0) {
+                || (checkCurrentPrice && order.getAmount().compareTo(
+                        expectedSubscription.priceFor(expectedBillingCycle, billingPeriodStart)) != 0)) {
             throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
         }
     }
@@ -1006,7 +1167,7 @@ public class PaymentCommandTransactionService {
                 && current.getStatus() != SubscriptionStatus.CANCELLED) {
             throw new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION);
         }
-        if (current.getExpiresAt().isBefore(LocalDate.now())) {
+        if (current.getExpiresAt().isBefore(checkoutDay())) {
             throw new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION);
         }
         if (target.getUserType() != current.getUser().getUserType()) {
@@ -1102,7 +1263,7 @@ public class PaymentCommandTransactionService {
     private BigDecimal calculateProratedUpgradeAmount(
             UserSubscription current,
             com.atstudio.atstudio.entity.Subscription target) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = checkoutDay();
         long remainingDays = Math.max(0, ChronoUnit.DAYS.between(today, current.getExpiresAt()));
         long totalDays = ChronoUnit.DAYS.between(current.getStartedAt(), current.getExpiresAt());
         if (remainingDays == 0 || totalDays <= 0) {
@@ -1130,7 +1291,7 @@ public class PaymentCommandTransactionService {
             LocalDate graceEndsAt,
             LocalDate today) {
         agreement.suspend();
-        if (subscription.getExpiresAt().isBefore(graceEndsAt)) {
+        if (evidence == null && subscription.getExpiresAt().isBefore(graceEndsAt)) {
             subscription.adminUpdate(null, null, graceEndsAt);
         }
         if (today.isAfter(graceEndsAt)) {
@@ -1160,7 +1321,7 @@ public class PaymentCommandTransactionService {
     }
 
     private String generateUpgradeOrderID() {
-        return "ATS-UPG-" + LocalDate.now().format(ORDER_DATE) + "-"
+        return "ATS-UPG-" + checkoutDay().format(ORDER_DATE) + "-"
                 + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
     }
 
@@ -1359,6 +1520,16 @@ public class PaymentCommandTransactionService {
         validateInitialSubscriptionSource(order, subscription);
     }
 
+    boolean matchesLapsedPurchase(PaymentOrder order, UserSubscription source) {
+        if (evidence == null || source == null) return false;
+        try {
+            validateInitialSubscriptionSource(order, source);
+            return true;
+        } catch (BusinessException mismatch) {
+            return false;
+        }
+    }
+
     private void validateInitialSubscriptionSource(PaymentOrder order, UserSubscription source) {
         if (source == null && order.getUserSubscription() == null) {
             return;
@@ -1367,7 +1538,7 @@ public class PaymentCommandTransactionService {
                 || !Objects.equals(source.getId(), order.getUserSubscription().getId())
                 || !Objects.equals(source.getUser().getId(), order.getUser().getId())
                 || (source.getStatus() != SubscriptionStatus.EXPIRED
-                && !source.getExpiresAt().isBefore(LocalDate.now()))
+                && !source.getExpiresAt().isBefore(checkoutDay()))
                 || !keyFactory.matchesSubscriptionSource(order.getCommandKey(), source)) {
             throw new BusinessException(BUSINESS_ERROR.PAYMENT_ORDER_INVALID_STATE);
         }
@@ -1443,6 +1614,10 @@ public class PaymentCommandTransactionService {
         }
     }
 
+    private LocalDate checkoutDay() {
+        return evidence == null ? LocalDate.now() : LocalDate.now(PilotAccess.SEOUL);
+    }
+
     private void validateInitialSubscriptionState(PaymentOrder order, UserSubscription source) {
         User user = order.getUser();
         if (order.getSubscription().getUserType() != user.getUserType()) {
@@ -1457,14 +1632,14 @@ public class PaymentCommandTransactionService {
                 throw new BusinessException(BUSINESS_ERROR.COMPANY_CERTIFICATION_REQUIRED);
             }
             if (source != null && source.getStatus() != SubscriptionStatus.EXPIRED
-                    && !source.getExpiresAt().isBefore(LocalDate.now())) {
+                    && !source.getExpiresAt().isBefore(checkoutDay())) {
                 throw new BusinessException(BUSINESS_ERROR.SUBSCRIPTION_ALREADY_EXISTS);
             }
             validateInitialSubscriptionSource(order, source);
             return;
         }
 
-        UserSubscription activeSubscription = userSubscriptionRepository.findActiveByUser(user, LocalDate.now())
+        UserSubscription activeSubscription = userSubscriptionRepository.findActiveByUser(user, checkoutDay())
                 .orElseThrow(() -> new BusinessException(BUSINESS_ERROR.NO_ACTIVE_SUBSCRIPTION));
         if (!Objects.equals(activeSubscription.getSubscription().getId(), order.getSubscription().getId())
                 || activeSubscription.getBillingCycle() != order.getBillingCycle()) {

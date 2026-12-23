@@ -9,7 +9,7 @@ import {
   type AdminUserListItem,
 } from '@/api/admin';
 import { classifyLoadError, getApiErrorCode } from '@/api/loadError';
-import { isB2TestMode } from '@/config/appMode';
+import { isB2TestMode, isSalesCandidate } from '@/config/appMode';
 import { useAuthStore } from '@/store/authStore';
 import type { PageInfo } from '@/types';
 import { formatDate } from '@/utils/format';
@@ -41,7 +41,7 @@ function roleChangeErrorMessage(error: unknown): string {
 }
 
 export default function UserManagePage() {
-  const trial = isB2TestMode();
+  const roleChangeHeld = isB2TestMode() || isSalesCandidate();
   const [users, setUsers] = useState<AdminUserListItem[]>([]);
   const [pageInfo, setPageInfo] = useState<PageInfo | null>(null);
   const [page, setPage] = useState(1);
@@ -153,7 +153,7 @@ export default function UserManagePage() {
   };
 
   const handleRoleChange = (user: AdminUserListItem, newRole: AdminAssignableRole) => {
-    if (trial || newRole === user.role) return;
+    if (roleChangeHeld || newRole === user.role) return;
     if (user.id === currentUserID && user.role === 'ADMIN' && newRole === 'USER') {
       setRoleFeedback({
         userID: user.id,
@@ -213,7 +213,7 @@ export default function UserManagePage() {
   };
 
   const confirmRoleChange = async () => {
-    if (trial || !roleTarget || roleMutationPendingRef.current) return;
+    if (roleChangeHeld || !roleTarget || roleMutationPendingRef.current) return;
     const operation = roleTarget;
     const normalizedReason = roleReason.trim();
     if (!normalizedReason) {
@@ -291,9 +291,10 @@ export default function UserManagePage() {
     <div className={styles.page}>
       <h1 className={styles.title}>User Management</h1>
 
-      {trial && (
+      {roleChangeHeld && (
         <p id="trial-role-notice" className={styles.roleHint}>
-          가오픈 기간에는 관리자와 회원의 권한을 변경할 수 없습니다.
+          {isSalesCandidate() ? '판매 시험에서는' : '가오픈 기간에는'} 관리자와 회원의 권한을 변경할
+          수 없습니다.
         </p>
       )}
 
@@ -360,10 +361,10 @@ export default function UserManagePage() {
                       <select
                         className={styles.roleSelect}
                         value={u.role}
-                        disabled={trial || isCurrentAdmin}
+                        disabled={roleChangeHeld || isCurrentAdmin}
                         aria-label={`Change role for ${u.nickname}`}
                         aria-describedby={
-                          trial
+                          roleChangeHeld
                             ? 'trial-role-notice'
                             : isCurrentAdmin
                               ? roleControlHintID
@@ -377,7 +378,7 @@ export default function UserManagePage() {
                           </option>
                         ))}
                       </select>
-                      {!trial && isCurrentAdmin && (
+                      {!roleChangeHeld && isCurrentAdmin && (
                         <span className={styles.roleHint} id={roleControlHintID}>
                           Your own administrator role cannot be changed here.
                         </span>

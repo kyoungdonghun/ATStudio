@@ -1,7 +1,20 @@
+import PricingWithdrawal from './PricingWithdrawal';
+import {
+  isLocalBuyer,
+  pricingStorefront,
+  storefront,
+  isLocalSubscription,
+} from '@/config/storefront';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { isB2TestMode, isListeningMode } from '@/config/appMode';
+import {
+  isB2TestMode,
+  isListeningMode,
+  isSalesCandidate,
+  isIntegratedSales,
+} from '@/config/appMode';
 import TrialWithdrawal from '@/pages/auth/TrialWithdrawal';
+import { SalesSubscriptionNotice } from './SalesMemberNotice';
 import {
   checkNicknameAvailability,
   checkPhoneAvailability,
@@ -17,6 +30,7 @@ import client from '@/api/client';
 import { classifyLoadError, getLoadErrorMessage } from '@/api/loadError';
 import { getPasswordUpdateErrorMessage, getProfileUpdateErrorMessage } from '@/api/authError';
 import { formatDate } from '@/utils/format';
+import { isCalendarDate } from '@/utils/purchaseReturn';
 import type { ApiResponse, UserJob } from '@/types';
 import {
   COMPANY_NAME_MAX,
@@ -98,6 +112,8 @@ const MENU_ITEMS: MenuItem[] = [
 ];
 
 function isPanelTabKey(value: string | null): value is PanelTabKey {
+  if (isSalesCandidate() && ((value === 'edit' && !isIntegratedSales()) || value === 'password'))
+    return false;
   return value !== null && PANEL_TABS.has(value);
 }
 
@@ -106,6 +122,22 @@ function isActivityTabKey(value: string | null): value is ActivityTabKey {
 }
 
 type SubscriptionLoadState = 'loading' | 'success' | 'empty' | 'error';
+
+function matchesSalesSubscription(subscription: MySubscription) {
+  const owner = useAuthStore.getState().user?.id;
+  if (storefront) return isLocalSubscription(subscription, owner);
+  return (
+    owner != null &&
+    subscription.userId === owner &&
+    typeof subscription.subscription?.name === 'string' &&
+    subscription.subscription.name.trim().length > 0 &&
+    (subscription.billingCycle === 'MONTHLY' || subscription.billingCycle === 'YEARLY') &&
+    (subscription.status === 'ACTIVE' || subscription.status === 'CANCELLED') &&
+    isCalendarDate(subscription.startedAt) &&
+    isCalendarDate(subscription.expiresAt) &&
+    subscription.startedAt <= subscription.expiresAt
+  );
+}
 
 export default function ProfilePage() {
   const session = useAuthStore(() => getAuthSessionGeneration());
@@ -171,6 +203,11 @@ function AccountProfile({ session }: { session: number }) {
     try {
       const subscription = await fetchMySubscription(controller.signal);
       if (requestId !== subscriptionRequestIdRef.current) return;
+      if (isSalesCandidate() && !matchesSalesSubscription(subscription)) {
+        setSubscriptionError('내 구독 정보를 확인할 수 없습니다.');
+        setSubscriptionState('error');
+        return;
+      }
 
       setMySub(subscription);
       setSubscriptionState('success');
@@ -205,6 +242,10 @@ function AccountProfile({ session }: { session: number }) {
         setError(null);
         const me = await fetchMe();
         if (!cancelled) {
+          if (isSalesCandidate() && me.id !== useAuthStore.getState().user?.id) {
+            setError('내 프로필을 확인할 수 없습니다.');
+            return;
+          }
           setProfile(me);
           setNickname(me.nickname);
           setPhonePersonal(me.phonePersonal ?? '');
@@ -399,7 +440,12 @@ function AccountProfile({ session }: { session: number }) {
   }
 
   /* ── Sidebar menu grouped ── */
-  const groups = MENU_ITEMS.reduce<Record<string, MenuItem[]>>((acc, item) => {
+  const groups = MENU_ITEMS.filter(
+    (item) =>
+      !isSalesCandidate() ||
+      (isIntegratedSales() && item.key === 'edit') ||
+      !['edit', 'password'].includes(item.key),
+  ).reduce<Record<string, MenuItem[]>>((acc, item) => {
     (acc[item.group] ??= []).push(item);
     return acc;
   }, {});
@@ -458,7 +504,7 @@ function AccountProfile({ session }: { session: number }) {
                     <span className={styles.infoLabel}>{'회사명 또는 업종'}</span>
                     <span className={styles.infoValue}>{profile.companyName ?? '-'}</span>
                   </div>
-                  {!isB2TestMode() && (
+                  {!isSalesCandidate() && !isB2TestMode() && (
                     <div className={styles.infoRow}>
                       <span className={styles.infoLabel}>{'회사 연락처'}</span>
                       <span className={styles.infoValue}>{profile.phoneCompany ?? '-'}</span>
@@ -493,10 +539,24 @@ function AccountProfile({ session }: { session: number }) {
               </div>
 
               {/* 기업 회원 전용: 기업 인증 */}
-              {!isListeningMode && profile.role === 'USER' && (
+              {!isListeningMode && !isSalesCandidate() && profile.role === 'USER' && (
                 <Link to="/marketing/preferences">광고 이메일 수신 설정</Link>
               )}
               {isB2TestMode() && profile.role === 'USER' && <TrialWithdrawal />}
+              {isSalesCandidate() &&
+                profile.role === 'USER' &&
+                (pricingStorefront && isLocalBuyer(profile) && mySub ? (
+                  <PricingWithdrawal session={session} subscription={mySub} />
+                ) : (
+                  <details>
+                    <summary>회원 탈퇴 안내</summary>
+                    <p>
+                      {isIntegratedSales()
+                        ? '시험 환경에서는 계정을 직접 삭제할 수 없습니다.'
+                        : '현재 계정은 조회 전용입니다. 회원 탈퇴 및 개인정보 처리 절차가 확정되기 전에는 이 화면에서 계정을 삭제할 수 없습니다.'}
+                    </p>
+                  </details>
+                ))}
               {profile.userType === 'BUSINESS' && (
                 <div className={styles.infoRow}>
                   <span className={styles.infoLabel}>{'기업 인증'}</span>
@@ -558,34 +618,51 @@ function AccountProfile({ session }: { session: number }) {
                       >
                         {isB2TestMode() && mySub.pilotGrantProtected
                           ? '지인 시험 이용권'
-                          : (SUB_STATUS_LABELS[mySub.status] ?? mySub.status)}
+                          : isSalesCandidate() && mySub.status === 'CANCELLED'
+                            ? '자동 갱신 해지'
+                            : (SUB_STATUS_LABELS[mySub.status] ?? mySub.status)}
                       </span>
                     </span>
                   </div>
                   <div className={styles.infoRow}>
-                    <span className={styles.infoLabel}>{'만료일'}</span>
-                    <span className={styles.infoValue}>{formatDate(mySub.expiresAt)}</span>
+                    <span className={styles.infoLabel}>
+                      {isSalesCandidate() ? '만료일 (한국 시각)' : '만료일'}
+                    </span>
+                    <span className={styles.infoValue}>
+                      {isSalesCandidate()
+                        ? mySub.expiresAt.replace(/-/g, '.')
+                        : formatDate(mySub.expiresAt)}
+                    </span>
                   </div>
-                  <div className={styles.buttonRow}>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => navigate('/subscriptions/manage')}
-                    >
-                      {'구독 관리'}
-                    </Button>
-                  </div>
+                  {(!isSalesCandidate() || storefront) && (
+                    <div className={styles.buttonRow}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => navigate('/subscriptions/manage')}
+                      >
+                        {'구독 관리'}
+                      </Button>
+                    </div>
+                  )}
                 </>
               ) : subscriptionState === 'empty' ? (
                 <div className={styles.noSub}>
-                  <p>{'현재 구독 중인 플랜이 없습니다.'}</p>
+                  <p>
+                    {storefront
+                      ? '현재 이용 가능한 모의 구독이 없습니다.'
+                      : isSalesCandidate()
+                        ? '현재 이용 가능한 구독이 없습니다. 갱신 결제 재시도 여부는 결제 안내를 확인해 주세요.'
+                        : '현재 구독 중인 플랜이 없습니다.'}
+                  </p>
                   {profile.role !== 'ADMIN' && (
                     <Button variant="primary" size="sm" onClick={() => navigate('/subscriptions')}>
-                      {'구독 시작하기'}
+                      {isSalesCandidate() ? '플랜 둘러보기' : '구독 시작하기'}
                     </Button>
                   )}
                 </div>
               ) : null}
+              {isSalesCandidate() && <SalesSubscriptionNotice />}
             </div>
           )}
 
@@ -638,7 +715,7 @@ function AccountProfile({ session }: { session: number }) {
                     placeholder="010-0000-0000"
                   />
                 </div>
-                {isBusinessUser && !isB2TestMode() && (
+                {isBusinessUser && !isSalesCandidate() && !isB2TestMode() && (
                   <div className={styles.formGroup}>
                     <label className={styles.formLabel} htmlFor="profile-phone-company">
                       {'회사 연락처'}

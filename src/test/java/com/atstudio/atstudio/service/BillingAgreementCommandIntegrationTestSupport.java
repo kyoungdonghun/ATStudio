@@ -181,6 +181,7 @@ abstract class BillingAgreementCommandIntegrationTestSupport {
         private Runnable chargeProbe = () -> { };
         private Runnable cancelProbe = () -> { };
         private BillingChargeCommand lastChargeCommand;
+        private Function<BillingAgreementPrepareCommand, BillingAgreementPrepareResult> prepareResponder;
         private Function<BillingChargeCommand, BillingChargeResult> chargeResponder;
 
         void reset() {
@@ -204,7 +205,12 @@ abstract class BillingAgreementCommandIntegrationTestSupport {
             chargeProbe = () -> { };
             cancelProbe = () -> { };
             lastChargeCommand = null;
+            prepareResponder = null;
             chargeResponder = null;
+        }
+
+        void prepareResponder(Function<BillingAgreementPrepareCommand, BillingAgreementPrepareResult> responder) {
+            prepareResponder = responder;
         }
 
         void confirmResult(BillingAgreementConfirmResult result) {
@@ -262,6 +268,7 @@ abstract class BillingAgreementCommandIntegrationTestSupport {
         public BillingAgreementPrepareResult prepareAgreement(BillingAgreementPrepareCommand command) {
             assertNoTransaction();
             calls.add("prepare");
+            if (prepareResponder != null) return prepareResponder.apply(command);
             return new BillingAgreementPrepareResult(PaymentProviderType.TOSS, "TOSS_BILLING_AUTH",
                     "{\"phase\":\"prepare\"}", Map.of(
                             "clientKey", "synthetic-test-client",

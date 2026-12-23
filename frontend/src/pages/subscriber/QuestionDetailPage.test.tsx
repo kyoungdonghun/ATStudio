@@ -318,3 +318,26 @@ describe('QuestionDetailPage load ownership', () => {
     expect(screen.getByRole('button', { name: 'old.txt' })).toBeEnabled();
   });
 });
+it.each(['USER', 'ADMIN'] as const)(
+  'keeps pending sales withdrawal evidence for %s',
+  async (role) => {
+    vi.stubEnv('VITE_APP_MODE', 'sales-integrated');
+    try {
+      authState.role = role;
+      mocks.fetchQuestionDetail.mockResolvedValueOnce(
+        detail(1, '회원 탈퇴 요청', {
+          content:
+            '회원 탈퇴를 요청합니다. 미사용 기간과 환불 가능 여부를 확인한 뒤 처리해 주세요.',
+          category: 'PRIVACY_DELETION',
+          isPublic: false,
+          user: { id: 1, nickname: 'Buyer' },
+        }),
+      );
+      renderPage('/questions/1');
+      await screen.findByText('회원 탈퇴 요청');
+      expect(screen.queryByRole('button', { name: '삭제' })).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);

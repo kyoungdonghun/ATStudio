@@ -1,0 +1,62 @@
+body {
+  margin: 0;
+  background: #101827;
+  color: #e0e8f2;
+  font:
+    16px/1.6 system-ui,
+    sans-serif;
+}
+main {
+  max-width: 600px;
+  margin: auto;
+  padding: 5vh 20px;
+  overflow-wrap: anywhere;
+}
+header,
+[role='status'] {
+  color: #54e3be;
+}
+fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+label,
+small,
+input[type='password'] {
+  display: block;
+  margin: 14px 0;
+}
+input[type='password'],
+article {
+  border: 1px solid #45556b;
+  background: #192638;
+  color: inherit;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  border-radius: 8px;
+}
+small {
+  color: #b5c3d6;
+  white-space: pre-line;
+}
+input[type='checkbox'] {
+  accent-color: #54e3be;
+  margin-right: 10px;
+}
+button {
+  margin-top: 16px;
+  background: #54e3be;
+  color: #101827;
+  padding: 14px;
+  border: none;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: bold;
+  width: 100%;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.6;
+}
