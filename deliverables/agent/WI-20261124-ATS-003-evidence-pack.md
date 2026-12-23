@@ -6,7 +6,7 @@
 
 - The [role matrix](WI-20261124-ATS-001-evidence-pack.md) compares accepted sales sources with the November 23 B1 deployment receipts and current source. Publication state, existing license eligibility and the pilot roster require a cross-mode regression fixture before enabling additional sales routes.
 - The [integration inventory](WI-20261124-ATS-002-evidence-pack.md) traces NCP submission, SMTP-biased capability reporting, verification recovery, and existing provider billing, refund and entitlement workflows. Independent offline mail and PG work can share the fixture. Effective carrier settings, domain authorization, agreed costs and LIVE outcomes require later confirmation.
-- The [prior roadmap](../user/REQ-20261104-ATS-002.md), [policy comparison](../user/WI-20261025-ATS-010-summary.md) and [rollout acceptance](../user/WI-20261123-ATS-018-summary.md) establish client inputs and the dated production boundary. The new [ordered plan](../user/WI-20261124-ATS-003-summary.md) keeps pilot rights decisions, client acceptance, new charges and external actions explicit.
+- The [prior roadmap · public summary](../../docs/registry/git-checkpoint-20261223.md#stage-b-rollout-2026-11-21), [policy comparison](../user/WI-20261025-ATS-010-summary.md) and [rollout acceptance](../user/WI-20261123-ATS-018-summary.md) establish client inputs and the dated production boundary. The new [ordered plan](../user/WI-20261124-ATS-003-summary.md) keeps pilot rights decisions, client acceptance, new charges and external actions explicit.
 
 ## Verification and handoff
 

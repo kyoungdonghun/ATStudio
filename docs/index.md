@@ -1,6 +1,6 @@
 ---
-version: 3.144.0
-last_updated: 2026-11-17
+version: 3.145.0
+last_updated: 2026-12-23
 project: ATS
 owner: EO
 category: registry
@@ -18,6 +18,16 @@ dependencies:
 > **Single operational flow**: `MA + Subagents + Skills` (details: `docs/architecture/system-design.md`, `AGENTS.md`, `CLAUDE.md`)
 
 ## Current Decision Entry
+
+### 2026-12-23 Operations source and historical references
+
+[The December 23 checkpoint](registry/git-checkpoint-20261223.md) connects
+the backup timer, PC signer, receipt route, operator mail and offline tests
+to their dated evidence. The MA confirmed one 23:00 KST reservation at
+16:50–16:56 KST. Backup completion and restore require separate evidence.
+The pilot and original-download restrictions remain in effect. Commercial
+release and LIVE payments remain on hold. Historical links marked as public
+summaries describe materials retained locally.
 
 ### 2026-11-17 Taxonomy display source checkpoint
 
@@ -113,7 +123,7 @@ will remain; KG Inicis was a document misunderstanding. Do not ask the client to
 choose the PG again. Contract/LIVE readiness is still pending, and historical
 HWP/PDF artifacts remain unchanged. See [integrated result](../deliverables/user/WI-20261026-ATS-003-summary.md).
 
-[Operating review](../deliverables/agent/WI-20261026-ATS-001-evidence-pack.md)
+[Operating review · public summary](registry/git-checkpoint-20261223.md#october-24-to-30-operations)
 reused the actual October24 backup/isolated-verification and TLS evidence. Its
 fresh local check matched 11 public source pins and the preserved JAR; no target
 was observed. That snapshot predates audio/reset and October25 role/grant changes.
@@ -2119,7 +2129,7 @@ state, not proof of graceful shutdown. MySQL was inactive/dead/masked.
 
 MA matched 641/641 source inputs at 13:58:31 and the unchanged 70,306,351-byte JAR,
 SHA-256 `01d5623972e17d0b6e1d3e532096239cd87e9995a08771c59292c94bf3699dcb`.
-[WI032 owner evidence](../deliverables/agent/WI-20261011-ATS-032-evidence-pack.md)
+[WI032 owner evidence · public summary](registry/git-checkpoint-20261223.md#october-11-startup-checks)
 records 88/88 local mocked tests; [WI033](../deliverables/agent/WI-20261011-ATS-033-evidence-pack.md)
 records PG's rerun 88/88 plus 7/7 focused tests and exact-byte conditional ALLOW.
 These overlapping local executions are separate from MA's native result.
@@ -2184,7 +2194,7 @@ KST; DocOps integrated them without new target access.
 MA verified641/641 source inputs unchanged at13:03:30, dirty
 `main/58b1011dad796017e47dbcc82a4225ca449bcdf6`. New JAR:70,306,351 bytes,
 SHA-256 `01d5623972e17d0b6e1d3e532096239cd87e9995a08771c59292c94bf3699dcb`;
-no rebuild. [WI027 conditional ALLOW](../deliverables/agent/WI-20261011-ATS-027-evidence-pack.md)
+no rebuild. [WI027 conditional ALLOW · public summary](registry/git-checkpoint-20261223.md#october-11-startup-checks)
 covered bundle `7136e749de6b7dd2ae6ecbf2585a3dc1ddb0fd083ef81ab48f96e2f82aa44f05`
 and the exact [frozen recipe](../build/WI026-private-start/recipe-pins.json).
 
@@ -2217,7 +2227,7 @@ rewrites the failed receipt nor proves full restoration PASS. At13:23:05 the
 owned SSH key was removed, no agent identities remained and Stopped/Disabled
 was restored. This fresh attempt is exhausted; no automatic retry.
 
-[REQ003 current progress](../deliverables/user/REQ-20261011-ATS-003.md),
+[REQ003 current progress · public summary](registry/git-checkpoint-20261223.md#october-11-startup-checks),
 [WI028 evidence](../deliverables/agent/WI-20261011-ATS-028-evidence-pack.md),
 [sanitized receipt](../deliverables/agent/WI-20261011-ATS-028-native-result.json)
 and [summary](../deliverables/user/WI-20261011-ATS-028-summary.md) distinguish
@@ -2646,9 +2656,9 @@ the separately approved precise plugin correction and v3 review/native gates.
 All older execution identities remain history, not approval for replay.
 
 Follow [REQ008](../deliverables/user/REQ-20261010-ATS-008.md),
-[WI025 preparation](../deliverables/agent/WI-20261010-ATS-025-evidence-pack.md),
+[WI025 preparation · public summary](registry/git-checkpoint-20261223.md#october-10-deployment-preparation),
 [WI026 completion addendum](../deliverables/agent/WI-20261010-ATS-026-evidence-pack.md#completion-addendum-approved-isolated-frontend-build),
-[WI027 review](../deliverables/agent/WI-20261010-ATS-027-evidence-pack.md) and
+[WI027 review · public summary](registry/git-checkpoint-20261223.md#october-10-deployment-preparation) and
 [WI028 receipt ledger](../deliverables/agent/WI-20261010-ATS-028-evidence-pack.md).
 
 Domain `atmusic.co.kr` purchase remains pending before DNS/HTTPS. Runtime TCP/JDBC
@@ -2744,9 +2754,9 @@ warning review has a new hash; its historical identity is retained in WI024.
 
 Current follow-up under [REQ007](../deliverables/user/REQ-20261010-ATS-007.md):
 [WI019 correction](../deliverables/agent/WI-20261010-ATS-019-evidence-pack.md#2026-10-10-correction-and-recovery-addendum),
-[WI020 local review](../deliverables/agent/WI-20261010-ATS-020-evidence-pack.md)
+[WI020 local review · public summary](registry/git-checkpoint-20261223.md#october-10-deployment-preparation)
 and [WI021 execution integration](../deliverables/agent/WI-20261010-ATS-021-evidence-pack.md).
-Use the [corrected staged runbook](../deploy/single-vps/runbooks/host-hardening.md).
+Use the [corrected staged runbook · public summary](../deploy/single-vps/runbooks/host-hardening-public.md).
 SE corrected the journal destination to `zz-atstudio.conf`; PG independently
 retested the corrected source locally. This is not native application proof.
 
@@ -2838,11 +2848,11 @@ the [current configuration](../deploy/single-vps/CONFIGURATION.md) and
 
 Verification: 2026-10-10, Windows/local isolated tests and synthetic fixtures.
 [SE WI011](../deliverables/agent/WI-20261010-ATS-011-evidence-pack.md) records
-Java105 (57 new); [WI012](../deliverables/agent/WI-20261010-ATS-012-evidence-pack.md)
+Java105 (57 new); [WI012 · public summary](registry/git-checkpoint-20261223.md#october-10-deployment-preparation)
 settings39; [WI013](../deliverables/agent/WI-20261010-ATS-013-evidence-pack.md)
 backup35. MA independently reran all selected Java105 (12 suites, zero
 failures/errors/skips; 43s, five tasks executed), settings39 (15.496s) and
-backup35 (0.739s). [Final PG WI014](../deliverables/agent/WI-20261010-ATS-014-evidence-pack.md)
+backup35 (0.739s). [Final PG WI014 · public summary](registry/git-checkpoint-20261223.md#october-10-deployment-preparation)
 reproduced Java57/settings39/backup35 plus seven injected-failure probes and
 found no new blocking defect within local preparation. Reviewed source hashes
 are in those EPs; earlier pending-review statements there are historical.
@@ -2916,10 +2926,10 @@ in progress; **Stage B NOT RUN, production HOLD**. Existing Gmail, WAV/128kbps
 MP3, phone and reconstruction evidence above retains its original bounds.
 
 Verification: **2026-10-03, Windows/local synthetic fixtures, QA WI005**.
-[Independent QA](../deliverables/agent/WI-20261003-ATS-005-evidence-pack.md)
+[Independent QA · public summary](registry/git-checkpoint-20261223.md#decision-entries-and-template-checks)
 records 30/30 tests, CLI/text/JSON and syntax PASS, 13 documents/103 links/30
 dependencies checked and 27/27 preservation hashes unchanged, with no blocking
-findings. [PG review](../deliverables/agent/WI-20261003-ATS-004-evidence-pack.md)
+findings. [PG review · public summary](registry/git-checkpoint-20261223.md#decision-entries-and-template-checks)
 independently resolved both P2 template findings. These are attributed results,
 not new runtime checks by this documentation closeout. Actual Linux
 Nginx/systemd/MySQL, target access/TLS, restore, alerts and load remain **NOT RUN**;

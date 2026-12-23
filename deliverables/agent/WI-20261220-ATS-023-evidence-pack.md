@@ -32,7 +32,7 @@ Read-only checks included `git rev-parse --short HEAD` (2076274), `Get-FileHash 
 
 MA checked the same JAR using Python zipfile. Its entry point is SalesCandidate, the B2 marker is absent, all seven candidate source classes are represented and the three SQL files plus the marker match the local bytes. This does not prove compiled class identity with current source. MA reported git ls-files counts of zero tracked out of 11 candidate files and zero out of eight candidate test files. Select and screen dependencies and changes, commit under separate authority and verify a fresh build before release.
 
-The [registration consent check](../../src/main/java/com/atstudio/atstudio/service/UserService.java#L501) conditions age confirmation on B2 packaging. Confirm age and minor purchase criteria before testing acceptance and refusal. [December 19 scheduling evidence](../user/WI-20261219-ATS-001-summary.md) predates the last scheduled run and cannot establish its outcome.
+The [registration consent check](../../src/main/java/com/atstudio/atstudio/service/UserService.java#L501) conditions age confirmation on B2 packaging. Confirm age and minor purchase criteria before testing acceptance and refusal. [December 19 scheduling evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#december-19-backup-history) predates the last scheduled run and cannot establish its outcome.
 
 ## Risks and rollback
 

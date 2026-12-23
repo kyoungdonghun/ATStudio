@@ -60,6 +60,6 @@ intact. IPv4-only implementation/review belongs to WI024/025; REQ003 stays open.
 
 ## Related Documents
 
-- [Evidence Pack](../agent/WI-20261011-ATS-023-evidence-pack.md): Pins, reproduction and conditions.
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): Pins, reproduction and conditions.
 - [Independent test](../../build/WI023-review/test_inspector_boundaries.py): Inert boundary tests and F01 regression.
-- [REQ003](REQ-20261011-ATS-003.md): Current authority and WI chain.
+- [REQ003 · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): Current authority and WI chain.

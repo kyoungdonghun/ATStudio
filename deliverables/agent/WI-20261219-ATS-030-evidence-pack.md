@@ -33,7 +33,7 @@ Injected through the [handoff](WI-20261219-ATS-030-handoff.md) under [REQ011](..
 | 0 | `docs/standards/{core-principles,development-standards,documentation-standards,glossary}.md` for scope, service responsibilities, traceability and terminology |
 | 1 | `docs/policies/{security-policy,quality-gates}.md` for private inputs and validation limits |
 | 2 | `docs/index.md`, `docs/design/`, `docs/ui/atstudio-front-list.md`, `frontend/src`, `src/main`, `scripts/deployment` for source and candidate boundaries |
-| 2 | REQ-20261104-ATS-002, [December 1 decisions and completion](../user/REQ-20261201-ATS-004.md), REQ-20261212-ATS-001/002, [December 12 review](../user/WI-20261212-ATS-007-summary.md), private HWP extracts identified in the handoff, REQ-20261213-ATS-019, [WI130 addendum](WI-20261213-ATS-130-evidence-pack.md) for policy precedence and the file hold |
+| 2 | REQ-20261104-ATS-002, [December 1 decisions and completion](../user/REQ-20261201-ATS-004.md), REQ-20261212-ATS-001/002, [December 12 review](../user/WI-20261212-ATS-007-summary.md), private HWP extracts identified in the handoff, REQ-20261213-ATS-019, [WI130 addendum · public summary](../../docs/registry/git-checkpoint-20261223.md#december-13-b2-restrictions) for policy precedence and the file hold |
 | 2 | December 19 WI017–020 and WI024–026 summaries and evidence, WI027–029 summaries and evidence for scope, current gaps, prior tests and proposals. MA supplied the final clarifications and the public cross-checks linked beside each claim in the brief. |
 
 ## Evidence Pointers

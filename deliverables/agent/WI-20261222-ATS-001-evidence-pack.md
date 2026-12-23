@@ -27,7 +27,7 @@ The [handoff](WI-20261222-ATS-001-handoff.md) carries the ordered context from M
 | 1 | docs/policies/{security-policy,quality-gates,access-control-policy}.md | Privacy, explicit handoffs and limits |
 | 2 | docs/index.md, docs/templates/eval-report-template.md, docs/standards/frontend-standards.md, .agents/skills/react-best-practices/AGENTS.md | Current decisions and UI scope |
 
-Later evidence takes precedence over the November entry. See [B2 allowance](../user/REQ-20261213-ATS-006.md#L56), [December 13 reset receipt](../user/WI-20261213-ATS-121-summary.md), [sales recovery](../user/WI-20261220-ATS-110-summary.md), [PC review](WI-20261220-ATS-139-evidence-pack.md) and [sales restrictions](../user/REQ-20261220-ATS-031.md). Prior reset receipt did not exercise the link. The later PC test used simulated providers.
+Later evidence takes precedence over the November entry. See [B2 allowance](../user/REQ-20261213-ATS-006.md#L56), [December 13 reset receipt · public summary](../../docs/registry/git-checkpoint-20261223.md#december-13-b2-restrictions), [sales recovery](../user/WI-20261220-ATS-110-summary.md), [PC review](WI-20261220-ATS-139-evidence-pack.md) and [sales restrictions](../user/REQ-20261220-ATS-031.md). Prior reset receipt did not exercise the link. The later PC test used simulated providers.
 
 ## Reproduction and direct references
 

@@ -155,7 +155,7 @@ Skill gate and injection order retained; no broad architecture reread.
 ## Related Documents
 
 - [WI028 handoff](WI-20261011-ATS-028-handoff.md): Authority and supplied native observations.
-- [REQ003](../user/REQ-20261011-ATS-003.md): Active/HOLD and remaining cleanup criterion.
+- [REQ003 · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): Active/HOLD and remaining cleanup criterion.
 - [Current entry](../../docs/index.md#current-decision-entry): Superseding checkpoint.
 - [User summary](../user/WI-20261011-ATS-028-summary.md): Compact result and approval boundary.
-- [WI027](WI-20261011-ATS-027-evidence-pack.md): Conditional exact-byte review.
+- [WI027 · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): Conditional exact-byte review.

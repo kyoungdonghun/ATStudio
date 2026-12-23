@@ -199,7 +199,7 @@ Console recovery/reset approval can remain held without blocking local handback.
 
 - [Handoff](WI-20261010-ATS-019-handoff.md)
 - [User summary](../user/WI-20261010-ATS-019-summary.md)
-- [Runbook](../../deploy/single-vps/runbooks/host-hardening.md)
+- [Runbook · public summary](../../deploy/single-vps/runbooks/host-hardening-public.md)
 - [REQ007](../user/REQ-20261010-ATS-007.md)
 
 ## 2026-10-10 Correction and Recovery Addendum

@@ -446,9 +446,9 @@ bytes require renewed exact-delta review; normal native unmet gates require HOLD
 ## Related Documents
 
 - [WI025 handoff](WI-20261011-ATS-025-handoff.md): Final review contract.
-- [WI024 handoff](WI-20261011-ATS-024-handoff.md): Implementation ownership.
+- [WI024 handoff · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): Implementation ownership.
 - [Summary](../user/WI-20261011-ATS-025-summary.md): Early MA findings.
 - [Static comparisons](../../build/WI025-review/test_partial_config.py): Reproduction.
 - [HTTP lifetime regression](../../build/WI025-review/test_http_lifetime.py): F03 reproduction without native sockets.
 - [WI024 evidence](WI-20261011-ATS-024-evidence-pack.md): Attributed owner freeze and test results.
-- [REQ003](../user/REQ-20261011-ATS-003.md): Approval and remaining WI chain.
+- [REQ003 · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): Approval and remaining WI chain.

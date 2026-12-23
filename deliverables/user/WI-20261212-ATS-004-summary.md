@@ -18,8 +18,8 @@
 
 ## 전달 자료
 
-- [PC·모바일 메인 미리보기와 사용 조건](client/b2-local-preview/README.md), [PC 화면](client/b2-local-preview/home-desktop.png), [모바일 화면](client/b2-local-preview/home-mobile.png)
-- [추가 과업 협의안 Word 문서](client/ATStudio_B2_scope_20261212.docx), [동일 내용의 원문](client/ATStudio_B2_scope_20261212.md)
+- [PC·모바일 메인 미리보기와 사용 조건 · 공개 요약](../../docs/registry/git-checkpoint-20261223.md#b2-proposal-and-previews), [PC 화면 · 공개 요약](../../docs/registry/git-checkpoint-20261223.md#b2-proposal-and-previews), [모바일 화면 · 공개 요약](../../docs/registry/git-checkpoint-20261223.md#b2-proposal-and-previews)
+- [추가 과업 협의안 Word 문서 · 공개 요약](../../docs/registry/git-checkpoint-20261223.md#b2-proposal-and-previews), [동일 내용의 Markdown 문서 · 공개 요약](../../docs/registry/git-checkpoint-20261223.md#b2-proposal-and-previews)
 
 ## 실제 전환 전에 확인할 사항
 

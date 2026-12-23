@@ -60,7 +60,7 @@ Do not infer password disablement from an unauthenticated client failure alone.
 - Direct checker invocation on Windows rejected inspection with native exit 2.
 - Three in-memory last-scalar examples reproduced the old failure, corrected
   known-vendor ordering, and a hypothetical later override. Not systemd execution.
-- Exact final hashes are in the [Evidence Pack](../agent/WI-20261010-ATS-020-evidence-pack.md).
+- Exact final hashes are in the [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation).
 - MA reports authenticated root recovery console, unchanged root password status P,
   retained original root PTY, successful strict-pinned root SSH and completed fresh
   baseline checks. At the last supplied update no remote configuration was changed.
@@ -86,9 +86,9 @@ remains active; domain purchase before DNS/HTTPS and other deployment gates rema
 
 ## Related Documents
 
-- [Reviewed runbook](../../deploy/single-vps/runbooks/host-hardening.md)
+- [Reviewed runbook · public summary](../../deploy/single-vps/runbooks/host-hardening-public.md)
 - [WI019 correction evidence](../agent/WI-20261010-ATS-019-evidence-pack.md)
-- [WI020 Evidence Pack](../agent/WI-20261010-ATS-020-evidence-pack.md)
+- [WI020 Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation)
 - [REQ007](REQ-20261010-ATS-007.md)
 
 ## 2026-10-10 MySQL Validation-Path Addendum
@@ -105,7 +105,7 @@ validate the actual service include chain. Both gates precede the bounded DB pro
 Preserve original and isolated candidates; no AppArmor or `/root` permission
 change, deletion or DB start is authorized by this path review alone. MA owns
 native evidence; PG did not connect to the host. The
-[Evidence Pack addendum](../agent/WI-20261010-ATS-020-evidence-pack.md) records the
+[Evidence Pack addendum · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation) records the
 exact hash, command sequence, HOLD conditions and unchanged stop/remask boundary.
 
 MA subsequently reports standalone mysql-user, explicit actual-include and

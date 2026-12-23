@@ -2,7 +2,7 @@
 
 **QA observation, 2026-12-12 KST.** The December 5–11 receipt and stored snapshot checks passed for all seven dates. The finite policy has expired. Its Windows observer is disabled and its VPS timer has no future event. B2 needs a successor for both roles.
 
-[Approved scope](../user/REQ-20261212-ATS-001.md) · [Handoff and Tier 0–2 inputs](WI-20261212-ATS-001-handoff.md) · [Reader procedure](WI-20261207-ATS-001-evidence-pack.md) · [Release binding](WI-20261206-ATS-006-evidence-pack.md) · [User summary](../user/WI-20261212-ATS-001-summary.md)
+[Approved scope](../user/REQ-20261212-ATS-001.md) · [Handoff and Tier 0–2 inputs](WI-20261212-ATS-001-handoff.md) · [Reader procedure · public summary](../../docs/registry/git-checkpoint-20261223.md#december-6-and-7-recovery-inputs) · [Release binding · public summary](../../docs/registry/git-checkpoint-20261223.md#december-6-and-7-recovery-inputs) · [User summary](../user/WI-20261212-ATS-001-summary.md)
 
 ## Dated evidence
 

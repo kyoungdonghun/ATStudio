@@ -8,7 +8,7 @@ status: completed
 ---
 # Pilot publication and personal records · WI-20261121-ATS-002
 
-The [approved request](../user/REQ-20261121-ATS-001.md) and [handoff](WI-20261121-ATS-002-handoff.md) update the [canonical plan](../user/REQ-20261104-ATS-002.md#stage-b-rollout-2026-11-21), [current entry](../../docs/index.md#current-decision-entry) and [work summary](../user/WI-20261121-ATS-002-summary.md). The [earlier evidence review](WI-20261121-ATS-001-evidence-pack.md) remains a dated record.
+The [approved request](../user/REQ-20261121-ATS-001.md) and [handoff](WI-20261121-ATS-002-handoff.md) update the [canonical plan · public summary](../../docs/registry/git-checkpoint-20261223.md#stage-b-rollout-2026-11-21), [current entry](../../docs/index.md#current-decision-entry) and [work summary](../user/WI-20261121-ATS-002-summary.md). The [earlier evidence review](WI-20261121-ATS-001-evidence-pack.md) remains a dated record.
 
 ## Local source evidence
 

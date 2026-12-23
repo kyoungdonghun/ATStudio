@@ -87,3 +87,35 @@ src/main/resources/static/
 /output/test-application-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/
 /output/ui-ux-audit/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/
 /output/client-demo-screenshots-*.zip
+
+# Local chat attachments and the operator's private recovery notes.
+/.codex-attachments/
+/deploy/single-vps/runbooks/host-hardening.md
+
+# Preserved QA builds and the four dated B2 client exports.
+/output/qa/WI-20261010-ATS-026-preserved-20261010T213253/ATStudio-0.0.1-SNAPSHOT.jar
+/output/qa/WI-20261010-ATS-026-preserved-20261010T213253/ATStudio-0.0.1-SNAPSHOT-plain.jar
+/output/pdf/ATStudio-server-purchase-guide.pdf
+/output/ATM-B2-20261213/
+/output/ATM-B2-20261213.zip
+/output/ATM-B2-20261213-v[234]/
+/output/ATM-B2-20261213-v[234].zip
+
+# Client proposal, previews and purchase-guide material. Keep builders visible.
+/deliverables/user/client/ATStudio_B2_scope_20261212.docx
+/deliverables/user/client/ATStudio_B2_scope_20261212.md
+/deliverables/user/client/b2-local-preview/
+/deliverables/user/client/b2-local-preview-20261213/
+/docs/client-guides/iwinv/README.md
+/docs/client-guides/iwinv/atmusic-domain-purchase-guide.pdf
+/docs/client-guides/iwinv/iwinv-console-quick-guide.pdf
+/docs/client-guides/iwinv/qa/domain-guide-[12].png
+/docs/client-guides/iwinv/qa/guide-[12].png
+/docs/client-guides/iwinv/qa/domain-validation.json
+/docs/client-guides/iwinv/qa/validation.json
+/docs/client-guides/iwinv/screenshots/01-console-main.jpg
+/docs/client-guides/iwinv/screenshots/02-compute-menu.jpg
+/docs/client-guides/iwinv/screenshots/03-virtual-server.jpg
+/docs/client-guides/iwinv/screenshots/domain-01-register-menu.jpg
+/docs/client-guides/iwinv/screenshots/domain-02-public-search.jpg
+/docs/client-guides/iwinv/screenshots/domain-03-search-result.jpg

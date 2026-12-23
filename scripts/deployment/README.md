@@ -56,9 +56,9 @@ the same binding flag and the approved versioned policy texts on actual startup.
 
 ## 2026-10-10 Implementation
 
-[WI012](../../deliverables/agent/WI-20261010-ATS-012-evidence-pack.md) extends the
+[WI012 · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation) extends the
 original WI003 audit to current source/resource/admission contracts; 39 synthetic
-tests passed for SE, MA and PG. [Final PG review](../../deliverables/agent/WI-20261010-ATS-014-evidence-pack.md)
+tests passed for SE, MA and PG. [Final PG review · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation)
 found no new blocking defect within local preparation. This validator remains
 offline and never reports deployment readiness. Native Linux checks are NOT RUN.
 The old JAR must not receive new env/Hikari10 without a reviewed-source build,
@@ -160,5 +160,5 @@ Earlier Gmail, WAV/128kbps MP3 and phone TEST evidence keeps its original bounds
 
 - [Configuration candidates](../../deploy/single-vps/CONFIGURATION.md): Template ownership and later target operations.
 - [Runbook index](../../deploy/single-vps/runbooks/index.md): Deployment, restore and acceptance procedures.
-- [WI003 handoff](../../deliverables/agent/WI-20261003-ATS-003-handoff.md): Scope and output contract.
-- [WI003 evidence](../../deliverables/agent/WI-20261003-ATS-003-evidence-pack.md): Dated local results and limitations.
+- [WI003 handoff · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks): Scope and output contract.
+- [WI003 evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks): Dated local results and limitations.

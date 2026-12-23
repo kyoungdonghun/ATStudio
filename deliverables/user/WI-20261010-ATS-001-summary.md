@@ -15,8 +15,8 @@ dependencies:
 
 ## Result
 
-- [Client PDF](../../docs/client-guides/iwinv/iwinv-console-quick-guide.pdf): 234,014 bytes, two A4 pages, three real privacy-cropped screenshots, numbered PDF-only highlights and three official links.
-- [Folder README](../../docs/client-guides/iwinv/README.md): capture provenance, limits, source index and reproduction command.
+- [Client PDF · public summary](../../docs/registry/git-checkpoint-20261223.md#server-and-console-guides): 234,014 bytes, two A4 pages, three real privacy-cropped screenshots, numbered PDF-only highlights and three official links.
+- [Folder README · public summary](../../docs/registry/git-checkpoint-20261223.md#server-and-console-guides): capture provenance, limits, source index and reproduction command.
 - Korean fonts are embedded; required text and links pass structural checks. Docops and MA independently reviewed both latest rendered pages; visual PASS, with correct targets and no identifying account information.
 - No authentication, agreements, card registration, purchases, server creation, product/config changes or commit/push. Docops performed no browser action. MA reports the browser restored to the console main page.
 - The historical purchase-guide PDF and original screenshot bytes are unchanged. No new price or legal/tax advice was added.
@@ -29,4 +29,4 @@ The screenshots were freshly captured during this WI. The prerequisite alert and
 ## Related Documents
 
 - [Approved REQ](REQ-20261010-ATS-001.md)
-- [Evidence Pack](../agent/WI-20261010-ATS-001-evidence-pack.md)
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#server-and-console-guides)

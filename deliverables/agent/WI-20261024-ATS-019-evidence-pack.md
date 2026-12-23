@@ -93,7 +93,7 @@ to their owners and were not rerun by DocOps.
 [exact reset review](../../build/WI20261024-018-stage-one-review/reset-review-receipt.json)
 pin 44 members/manifest `1fd18abc8c15094e57ca4827ac31766d3e5e3e809319bb05fae0d5b51e6a376a`;
 review SHA256 `96853af5bf317e32ced044fc9b7c31e8e4b31337053278e697c58869de810081`.
-[PG018 evidence](WI-20261024-ATS-018-evidence-pack.md) retains the source-allowlist,
+[PG018 evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#october-24-to-30-operations) retains the source-allowlist,
 SQL-context/cost and backup-proof review chain with exact historical pins.
 Preparation documents' earlier native-pending notes are superseded by the MA
 results above, not rewritten. These local allowances alone are not native PASS.
@@ -307,7 +307,7 @@ Private input/provider/server access remains MA-only.
 ## Evidence Pointers
 
 - [Current entry](../../docs/index.md) and [REQ007 verbatim continuous approval](../user/REQ-20261011-ATS-007.md).
-- [SE017 handoff](WI-20261024-ATS-017-handoff.md) -> [PG018 evidence](WI-20261024-ATS-018-evidence-pack.md), with SE020/SE021 evidence above: exact preparation/review history.
+- [SE017 handoff](WI-20261024-ATS-017-handoff.md) -> [PG018 evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#october-24-to-30-operations), with SE020/SE021 evidence above: exact preparation/review history.
 - [WI016 completed read-only precheck](WI-20261024-ATS-016-evidence-pack.md): historical factual input, not a fabricated new native outcome.
 - [Own summary](../user/WI-20261024-ATS-019-summary.md): completed bounded stage one, preserved failures and remaining limits.
 

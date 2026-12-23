@@ -38,7 +38,7 @@ further WI. MA owns final REQ closure, not production release approval.
 The standard document validator passed with exit 0 and 726 supported
 traceability IDs. Independent relative-link/fragment, metadata, language,
 whitespace and scope checks are recorded in the
-[Evidence Pack](../agent/WI-20260929-ATS-002-evidence-pack.md).
+[Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks).
 Only this summary and that Evidence Pack were written by QA.
 
 Verification date: 2026-09-29, local source/documents at main `58b1011`.

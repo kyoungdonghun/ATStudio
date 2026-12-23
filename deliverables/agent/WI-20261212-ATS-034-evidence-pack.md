@@ -58,7 +58,7 @@ The WI034 cases checked a second independent rebuild, exact digest inventory, is
 
 ### Sizing illustration
 
-An isolated Python -I -S -B import of the pinned WI031 ZIP reproduced the MA's arithmetic. With b2_checks.MAXIMUMS and pilot_min_start_seconds=1650, b2_observe.estimate_seconds(config, 575, 10346310503) returned 1,481 seconds. This combines [December 6 historical files](WI-20261206-ATS-006-evidence-pack.md) (422 files, 10,274,444,308 bytes) with the WI020 candidate (153 files, 71,866,195 bytes). The synthetic pair (800, 11000000000) raised DAILY_ENVELOPE. Neither calculation measures the current VPS, actual duration, operational admission or provider charges.
+An isolated Python -I -S -B import of the pinned WI031 ZIP reproduced the MA's arithmetic. With b2_checks.MAXIMUMS and pilot_min_start_seconds=1650, b2_observe.estimate_seconds(config, 575, 10346310503) returned 1,481 seconds. This combines [December 6 historical files · public summary](../../docs/registry/git-checkpoint-20261223.md#december-6-and-7-recovery-inputs) (422 files, 10,274,444,308 bytes) with the WI020 candidate (153 files, 71,866,195 bytes). The synthetic pair (800, 11000000000) raised DAILY_ENVELOPE. Neither calculation measures the current VPS, actual duration, operational admission or provider charges.
 
 ## Risks, rollback and follow-up
 

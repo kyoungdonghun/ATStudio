@@ -1,6 +1,6 @@
 # STEP 6 독립 검토 · WI-20261213-ATS-024
 
-2026년 12월 13일 KST · [요청](REQ-20261213-ATS-004.md) · [검증 근거](../agent/WI-20261213-ATS-024-evidence-pack.md) · [PC·모바일 미리보기](client/b2-local-preview-20261213/index.html)
+2026년 12월 13일 KST · [요청](REQ-20261213-ATS-004.md) · [검증 근거](../agent/WI-20261213-ATS-024-evidence-pack.md) · [PC·모바일 미리보기 · 공개 요약](../../docs/registry/git-checkpoint-20261223.md#b2-proposal-and-previews)
 
 **로컬 핵심 동선은 통과했습니다. B2 전체 시험에 실패 66건이 남아 있고 운영 인수는 보류합니다.**
 

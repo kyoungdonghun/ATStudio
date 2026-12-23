@@ -48,11 +48,11 @@ All required Tier 0 content was confirmed through current handoff pointers. Role
 
 ## Evidence Pointers
 
-- [PDF](../../docs/client-guides/iwinv/atmusic-domain-purchase-guide.pdf)
+- [PDF · public summary](../../docs/registry/git-checkpoint-20261223.md#domain-purchase-guide-2026-10-10)
 - [Generator](../../docs/client-guides/iwinv/build_domain_guide.py)
-- [Additive README section](../../docs/client-guides/iwinv/README.md#domain-purchase-guide-2026-10-10)
-- [Validation receipt](../../docs/client-guides/iwinv/qa/domain-validation.json)
-- Final renders: [page 1](../../docs/client-guides/iwinv/qa/domain-guide-1.png), [page 2](../../docs/client-guides/iwinv/qa/domain-guide-2.png)
+- [Additive README section · public summary](../../docs/registry/git-checkpoint-20261223.md#domain-purchase-guide-2026-10-10)
+- [Validation receipt · public summary](../../docs/registry/git-checkpoint-20261223.md#domain-purchase-guide-2026-10-10)
+- Final renders: [page 1 · public summary](../../docs/registry/git-checkpoint-20261223.md#domain-purchase-guide-2026-10-10), [page 2 · public summary](../../docs/registry/git-checkpoint-20261223.md#domain-purchase-guide-2026-10-10)
 - [User summary](../user/WI-20261010-ATS-002-summary.md), [REQ](../user/REQ-20261010-ATS-002.md)
 
 Docops changed paths: new `build_domain_guide.py`, `atmusic-domain-purchase-guide.pdf`, `qa/domain-guide-1.png`, `qa/domain-guide-2.png`, `qa/domain-validation.json`; additive `README.md`; this Evidence Pack, corresponding user summary and current REQ progress. MA separately saved three `screenshots/domain-*.jpg` files. Earlier guide source/PDF/QA and all unrelated tracked/untracked changes were preserved.
@@ -74,7 +74,7 @@ Docops changed paths: new `build_domain_guide.py`, `atmusic-domain-purchase-guid
 - Source identity: existing dirty `main...origin/main`, HEAD `58b1011dad796017e47dbcc82a4225ca449bcdf6`.
 - Bundled Node ran `mark_artifact_operation_started.mjs --operation-kind create --expected-output-count 1 --output-format pdf` successfully once immediately before first source authoring. No repeated marker.
 - All handwritten source/document/receipt edits used `apply_patch`.
-- Reproduction: [README command](../../docs/client-guides/iwinv/README.md#domain-purchase-guide-2026-10-10), bundled Python with `-B`, ReportLab, pypdf and Windows Malgun fonts; Poppler `pdftoppm.exe -r 144 -png`.
+- Reproduction: [README command notes · public summary](../../docs/registry/git-checkpoint-20261223.md#domain-purchase-guide-2026-10-10), bundled Python with `-B`, ReportLab, pypdf and Windows Malgun fonts; Poppler `pdftoppm.exe -r 144 -png`.
 - The first PDF structural check rejected three font subsets because the inherited check expected two font objects. ReportLab legitimately split the regular Korean font into two subsets. The new validator checks the two expected embedded font families instead; rerun PASS. No historical generator was changed.
 - Current PDF/renders were not regenerated after MA approval, preserving the independently reviewed hash.
 
@@ -113,6 +113,6 @@ Preserved console PDF: `216eee0f6a6eff946e0b90e849b750fe84f16340f4104cde0d747583
 
 ## Related Documents
 
-- [WI Handoff](WI-20261010-ATS-002-handoff.md)
+- [WI Handoff · public summary](../../docs/registry/git-checkpoint-20261223.md#domain-purchase-guide-2026-10-10)
 - [Approved REQ](../user/REQ-20261010-ATS-002.md)
 - [User summary](../user/WI-20261010-ATS-002-summary.md)

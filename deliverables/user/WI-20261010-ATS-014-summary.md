@@ -20,4 +20,4 @@ Guarded capture logic and default-OFF bounded recurring authorization are implem
 
 Deployment gate: build a new artifact from the final reviewed source and verify admission registration/bindings before activating Hikari10/new settings. This review only compiled/tested; it did not build or replace the retained runtime JAR. Applying the new pool setting alone to an older artifact is not approved.
 
-See the [Evidence Pack](../agent/WI-20261010-ATS-014-evidence-pack.md). WI014 now releases WI015: MA must immediately create its skill-based handoff and delegate current-entry/result integration. PG creates no descendants and does not close REQ006.
+See the [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation). WI014 now releases WI015: MA must immediately create its skill-based handoff and delegate current-entry/result integration. PG creates no descendants and does not close REQ006.

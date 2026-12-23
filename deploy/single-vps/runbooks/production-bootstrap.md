@@ -90,7 +90,7 @@ environment, HOME=/root, no inherited MYSQL variables, and history=/dev/null.
 local infile and reconnect are disabled. No `--no-login-paths` is used.
 
 MA temporarily unmasks/starts MySQL only under REQ008, following the bounded
-start/failure-stop procedure in [Host Hardening](host-hardening.md#5-mysql-validate-bounded-internal-probe-stop-again).
+start/failure-stop procedure in [Host Hardening · public summary](host-hardening-public.md#5-mysql-validate-bounded-internal-probe-stop-again).
 Keep Nginx masked/inactive; the app unit must be absent or masked/inactive.
 Require native MySQL8.0.46, loopback3306 only, no X/admin listener, no anonymous
 account and existing root auth_socket. Socket client uses
@@ -231,7 +231,7 @@ backup/restore, single-worker/scheduler checks, alerts and bounded mixed load.
 ## Related Documents
 
 - [WI025 packet](../../../deliverables/agent/WI-20261010-ATS-025-handoff.md): Ownership and exclusions.
-- [WI025 evidence](../../../deliverables/agent/WI-20261010-ATS-025-evidence-pack.md): Local results and final identities.
+- [WI025 evidence · public summary](../../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation): Local results and final identities.
 - [Deployment gates](deployment.md): Separate runtime/release approval.
 - [MySQL 8.0 password management](https://dev.mysql.com/doc/refman/8.0/en/password-management.html): Native random password output and binary-log behavior; checked 2026-10-10.
 - [MySQL 8.0 grant tables](https://dev.mysql.com/doc/refman/8.0/en/grant-tables.html): Supported routine/role/proxy privilege stores; checked 2026-10-10.

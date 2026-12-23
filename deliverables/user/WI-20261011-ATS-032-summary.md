@@ -38,7 +38,7 @@ Rollback is to withhold the new candidate, not delete old evidence. After PG033,
 
 ## Related Documents
 
-- [Evidence Pack](../agent/WI-20261011-ATS-032-evidence-pack.md): delta, reproducible tests, pins and limits.
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): delta, reproducible tests, pins and limits.
 - [Freeze](../../build/WI032-private-diagnostic-start/freeze.json): exact candidate identities.
 - [Recipe pins](../../build/WI032-private-diagnostic-start/recipe-pins.json): three command block identities.
 - [REQ005](REQ-20261011-ATS-005.md): approved scope and responsibilities.

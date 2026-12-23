@@ -18,7 +18,7 @@ dependencies:
 
 Read the resource baseline and restic plan with
 [REQ006](../../../deliverables/user/REQ-20261010-ATS-006.md) and
-[final PG review](../../../deliverables/agent/WI-20261010-ATS-014-evidence-pack.md).
+[final PG review · public summary](../../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation).
 Local source/templates and backup core are implemented; target installation,
 all host hooks and daily-service integration remain incomplete. Historical
 REQ005 design evidence is retained. Stage B and production remain HOLD;

@@ -244,7 +244,7 @@ not close the REQ, invent a Linux PASS, spawn agents or change other handoffs.
 
 **Delivered for independent re-review; PG004 security closure is not claimed.**
 Authority: reopened WI001 handoff follow-up and
-[WI004 findings](WI-20261003-ATS-004-evidence-pack.md). Owner/environment:
+[WI004 findings · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks). Owner/environment:
 SE, 2026-10-03, same Windows/PowerShell checkout. Initial findings/checks above
 remain historical evidence. No product, private config, runtime or DB change.
 

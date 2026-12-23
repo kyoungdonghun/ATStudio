@@ -46,7 +46,7 @@ Read the [resource baseline](runbooks/resource-baseline.md) and
 configuration candidates, validator and backup core after the preserved
 [REQ005 design checkpoint](../../deliverables/user/WI-20261010-ATS-010-summary.md).
 Templates are now updated, not installed. Final
-[PG review](../../deliverables/agent/WI-20261010-ATS-014-evidence-pack.md) found
+[PG review · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation) found
 no new blocking defect within local preparation; it is not target acceptance.
 
 The old JAR is unchanged. Build/hash the reviewed source and prove active
@@ -90,7 +90,7 @@ is selected here.
 | Admission and source bindings | WI-20261010-ATS-011 / se | [Source receipt](../../deliverables/agent/WI-20261010-ATS-011-evidence-pack.md) |
 | Settings and offline validation | WI-20261010-ATS-012 / se | [CONFIGURATION.md](CONFIGURATION.md), [contract](env/contract.json), [validator](../../scripts/deployment/validate_bundle.py) |
 | Backup core and default-OFF policy | WI-20261010-ATS-013 / se | [Integration guide](backup/README.md) |
-| Independent review and current-entry integration | WI-20261010-ATS-014 / pg; WI-20261010-ATS-015 / docops | [Final review](../../deliverables/agent/WI-20261010-ATS-014-evidence-pack.md), [integration evidence](../../deliverables/agent/WI-20261010-ATS-015-evidence-pack.md) |
+| Independent review and current-entry integration | WI-20261010-ATS-014 / pg; WI-20261010-ATS-015 / docops | [Final review · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation), [integration evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation) |
 | Historical Stage A bundle | WI-20261003-ATS-001 through WI-20261003-ATS-006 | [Dated closeout](../../docs/index.md#2026-10-03-stage-a-closeout); original evidence unchanged |
 
 Missing referenced assets or unresolved placeholders block bundle acceptance;

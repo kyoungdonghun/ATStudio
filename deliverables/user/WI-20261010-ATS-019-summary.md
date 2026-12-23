@@ -18,7 +18,7 @@ dependencies:
 
 ## Changes
 
-- Added a [staged runbook](../../deploy/single-vps/runbooks/host-hardening.md) for
+- Added a [staged runbook · public summary](../../deploy/single-vps/runbooks/host-hardening-public.md) for
   atadmin/sudo, independent access acceptance, SSH restriction, service directories,
   bounded MySQL verification and journal policy. Each stage has a stop/rollback gate.
 - Added small [SSH](../../scripts/deployment/host-hardening/00-atstudio-admin.conf),

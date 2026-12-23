@@ -22,7 +22,7 @@ dependencies:
 
 [REQ006](../../deliverables/user/REQ-20261010-ATS-006.md) implements the
 [selected baseline](runbooks/resource-baseline.md) in source and templates.
-WI011/012 isolated tests and [final PG review](../../deliverables/agent/WI-20261010-ATS-014-evidence-pack.md)
+WI011/012 isolated tests and [final PG review · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation)
 cover local preparation only. **No settings were applied to a running service.**
 The old JAR is unchanged: build/hash the reviewed new source and prove active
 pre-body/pre-transaction admission before applying the new env or Hikari10.

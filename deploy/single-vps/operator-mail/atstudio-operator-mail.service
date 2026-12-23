@@ -1,0 +1,31 @@
+[Unit]
+Description=ATStudio operational administrator mail sender
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=atstudio-operator-mail
+StateDirectoryMode=0700
+UMask=0077
+LoadCredentialEncrypted=provider.json:/etc/credstore.encrypted/atstudio-restricted-mail/provider.json.cred
+LoadCredential=smtp-auth:/etc/atstudio-operator-mail/smtp-auth
+BindReadOnlyPaths=/opt/atstudio/operator-mail/namespace:/etc/atstudio
+ExecStart=/usr/bin/python3 -I -B /opt/atstudio/operator-mail/operator_mail.py serve
+Restart=on-failure
+RestartSec=10s
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
+MemoryMax=384M
+
+[Install]
+WantedBy=multi-user.target

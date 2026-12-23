@@ -145,7 +145,7 @@ role. Applied Tier2 create-wi-evidence-pack and validate-docs skills to the
 approved [WI034 handoff](WI-20261011-ATS-034-handoff.md); no subdelegation.
 
 - [REQ005](../user/REQ-20261011-ATS-005.md): approved scoped closeout.
-- [WI032 owner evidence](WI-20261011-ATS-032-evidence-pack.md): current owner report.
+- [WI032 owner evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): current owner report.
 - [WI033 PG evidence](WI-20261011-ATS-033-evidence-pack.md): review-time gate and limits.
 - [WI028 historical evidence](WI-20261011-ATS-028-evidence-pack.md): preserved failure.
 - [WI031 local-only checkpoint](WI-20261011-ATS-031-evidence-pack.md): preceding diagnostics readiness.

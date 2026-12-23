@@ -28,7 +28,7 @@ Ten Python tests, Java compilation, and the no-database self-test pass. Current 
 fdecb0915b6b7974db5cd6dde3e65553e075aae83a14dd44b0b99e8e15941e4d
 ```
 
-The bootstrap has not run. MA reviews the exact SQL and full hash before issuing a fresh one-use record/run ID. The [current Evidence Pack checkpoint](../agent/WI-20261011-ATS-066-evidence-pack.md#current-checkpoint-attempt-4-host-rejection) preserves diagnostics, cleanup, SQL, and the next command.
+The bootstrap has not run. MA reviews the exact SQL and full hash before issuing a fresh one-use record/run ID. The [current Evidence Pack checkpoint · public summary](../../docs/registry/git-checkpoint-20261223.md#current-checkpoint-attempt-4-host-rejection) preserves diagnostics, cleanup, SQL, and the next command.
 
 ## Historical Attempt 2
 
@@ -42,7 +42,7 @@ The fresh diagnostic-only candidate records a fixed stage and exception class wi
 a97873edb843c91b27ab683da734dbe4350e21765f0eadcf491daf1486703a5e
 ```
 
-No retry occurred at this historical checkpoint. MA review of that hash and a fresh one-run record were required. The [historical Evidence Pack checkpoint](../agent/WI-20261011-ATS-066-evidence-pack.md#historical-checkpoint-attempt-2-hold) preserves the then-current command and evidence.
+No retry occurred at this historical checkpoint. MA review of that hash and a fresh one-run record were required. The [historical Evidence Pack checkpoint · public summary](../../docs/registry/git-checkpoint-20261223.md#historical-checkpoint-attempt-2-hold) preserves the then-current command and evidence.
 
 ## Historical Attempt 1
 
@@ -54,7 +54,7 @@ The first attempt and previous bundles are preserved. The missing `--no-monitor`
 c0227a69c606c7eae5c028080eeb74a21f7ac30c6eda0a79427f36ccee51c6e3
 ```
 
-**No retry was performed at this historical checkpoint.** MA review of a new hash/change and a fresh run ID was required. Existing databases/services and production sources remained untouched; `NATIVE_RELEASED=false`. The [historical Evidence Pack checkpoint](../agent/WI-20261011-ATS-066-evidence-pack.md#historical-checkpoint-attempt-1-hold) preserves the logs, hashes, and then-proposed next command.
+**No retry was performed at this historical checkpoint.** MA review of a new hash/change and a fresh run ID was required. Existing databases/services and production sources remained untouched; `NATIVE_RELEASED=false`. The [historical Evidence Pack checkpoint · public summary](../../docs/registry/git-checkpoint-20261223.md#historical-checkpoint-attempt-1-hold) preserves the logs, hashes, and then-proposed next command.
 
 The following sections preserve the earlier readiness checkpoint and are historical.
 
@@ -78,9 +78,9 @@ Verification: 2026-10-11, SE, local Windows preparation. No mysqld start, initia
 
 ## Next Gate
 
-MA reviews the final manifest and launcher, explicitly accepts the adapter and local passwordless-root risk, and supplies an expiring one-run review record plus direct execution authorization. The [Evidence Pack](../agent/WI-20261011-ATS-066-evidence-pack.md#exact-next-executable-gate) contains the exact record shape and next command. SE has created no live authorization and is waiting; no disposable proof has run.
+MA reviews the final manifest and launcher, explicitly accepts the adapter and local passwordless-root risk, and supplies an expiring one-run review record plus direct execution authorization. The [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#exact-next-executable-gate) contains the exact record shape and next command. SE has created no live authorization and is waiting; no disposable proof has run.
 
 ## Related Documents
 
-- [WI066 Evidence Pack](../agent/WI-20261011-ATS-066-evidence-pack.md): Exact hashes, checks, commands, and limits.
+- [WI066 Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#wi066-isolated-launcher): Exact hashes, checks, commands, and limits.
 - [WI066 Handoff](../agent/WI-20261011-ATS-066-handoff.md): Assigned scope and MA process-start gate.

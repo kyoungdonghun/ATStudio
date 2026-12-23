@@ -122,7 +122,7 @@ records/Korean REQ. No actual private/provider/server access is performed.
 
 - [Current entry](../../docs/index.md) and [REQ007 approval/proposal](../user/REQ-20261011-ATS-007.md).
 - [SE011 handoff](WI-20261024-ATS-011-handoff.md) -> [PG012 handoff](WI-20261024-ATS-012-handoff.md): completed local implementation/exact-review chain.
-- [SE011 evidence](WI-20261024-ATS-011-evidence-pack.md) and [PG012 evidence](WI-20261024-ATS-012-evidence-pack.md): implementation/review ownership; final additive receipt above governs the README refreeze.
+- [SE011 evidence](WI-20261024-ATS-011-evidence-pack.md) and [PG012 evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#october-24-to-30-operations): implementation/review ownership; final additive receipt above governs the README refreeze.
 - [WI069 historical evidence](WI-20261011-ATS-069-evidence-pack.md), [WI070 historical review](WI-20261011-ATS-070-evidence-pack.md) and [restore-only handoff](../../build/WI069-backup/restore-only-handoff-20261017.md): existing repository/snapshot preservation and bounded historical acceptance; no reexecution authority.
 - [WI010 current observation](WI-20261024-ATS-010-evidence-pack.md): historical metadata validated/current fixture coverage NOT_ESTABLISHED, no newer-evidence search and no absence claim.
 - [Own summary](../user/WI-20261024-ATS-013-summary.md): completed local preparation and concrete next-approval outline.

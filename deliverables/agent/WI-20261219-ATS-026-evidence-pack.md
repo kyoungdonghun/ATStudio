@@ -24,7 +24,7 @@ Context pointers from [WI026](WI-20261219-ATS-026-handoff.md) and .claude/config
 
 - [Changed tests](../../scripts/deployment/test_sales_candidate_nginx.py) lines 16–51. Rebuild the pinned public renderer via b2_release_check/assemble.py and public_routes.extend. Verify its digest against b2_cutover_host/services_render.py before loading. Apply the WI083 in-memory route renderer, prior UI root, WI128 hold and WI130 UI selection. Use only synthetic peer data. Site pins on these synthetic bytes are patched only inside the test. Verify the candidate input pin and public proxy/HTTP bytes independently against b2_recovery/fallback.py before replacing the site pin.
 - Lines 58–105. Check monitor prefix equivalence, candidate root, dedicated include, exact port, regular expression coverage, 58 concrete SPA paths and the fallback exclusion. Lines 107–159 retain the hold, normalized controller matrix and drift checks. Controller scope uses the same five exclusions as test_b2_nginx.py.
-- [Renderer](../../scripts/deployment/sales_candidate_nginx.py) unchanged. [WI001](WI-20261219-ATS-001-evidence-pack.md) and [WI014](WI-20261219-ATS-014-evidence-pack.md) supply the dated ACL and active release reference. [User summary](../user/WI-20261219-ATS-026-summary.md).
+- [Renderer](../../scripts/deployment/sales_candidate_nginx.py) unchanged. [WI001 · public summary](../../docs/registry/git-checkpoint-20261223.md#december-19-backup-history) and [WI014](WI-20261219-ATS-014-evidence-pack.md) supply the dated ACL and active release reference. [User summary](../user/WI-20261219-ATS-026-summary.md).
 
 ## Commands and tests
 

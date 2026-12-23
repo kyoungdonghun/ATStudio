@@ -54,6 +54,6 @@ and claim; do not delete, overwrite, weaken guards or automatically retry.
 
 ## Related Documents
 
-- [Evidence Pack](../agent/WI-20261011-ATS-026-evidence-pack.md): Delta, pins, commands and limits.
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): Delta, pins, commands and limits.
 - [MA recipe](../../build/WI026-private-start/README.md): Exact staging/approval/run blocks.
 - [Handoff](../agent/WI-20261011-ATS-026-handoff.md): Scope and native metadata.

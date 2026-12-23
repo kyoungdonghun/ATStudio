@@ -49,7 +49,7 @@ class CandidateTests(unittest.TestCase):
                 self.assertTrue(data.endswith(b"\n"))
 
     def test_runbook_references_each_candidate_and_correct_journal_target(self) -> None:
-        body = (REPO / "deploy/single-vps/runbooks/host-hardening.md").read_text()
+        body = (REPO / "deploy/single-vps/runbooks/host-hardening-public.md").read_text()
         for name in ("00-atstudio-admin.conf", "90-atstudio-admin", "sshd-validation.conf"):
             self.assertIn(name, body)
         self.assertIn("/etc/systemd/journald.conf.d/zz-atstudio.conf", body)

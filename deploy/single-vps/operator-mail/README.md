@@ -1,0 +1,11 @@
+# Operational administrator mail
+
+The friends-pilot VPS has a separate persistent, localhost-only sender. Its SMTP address is 127.0.0.1:19437. The authenticated SMTP application identity is `atstudio-app`. Consumers approved for this channel use systemd LoadCredential for the SMTP token. The SENS provider credential is loaded only by the sender. No existing relay, web listener, database or pilot configuration is replaced.
+
+The single recipient is the pinned administrator contact. The relay accepts the existing backup-health template (22) and the explicitly labeled administrator connectivity test (26). The shared SQLite ledger reserves an event before submission. Accepted duplicates return an SMTP acknowledgement without another provider submission. An ambiguous provider response remains held for reconciliation. The combined limits across this channel are 30 per KST calendar month, four per recipient per KST calendar day, and 60 seconds between events of the same type. Other cloud senders have separate ledgers. A new month does not erase historical fingerprints.
+
+The permanent systemd unit is atstudio-operator-mail.service. The service and its ledger survive service restarts. Read bounded service and aggregate delivery status using `operator.py status`. The approved initial connectivity test uses a fixed fingerprint, and `operator.py probe` refuses a second attempt if its entry already exists. Existing sales-application administrator payment and inquiry templates (17 and 21) need a real producer and explicit policy activation at the sales cutover. Member, marketing, policy and payment-success mail do not pass through this relay.
+
+Windows' independent backup monitor can use its own existing provider transport if the VPS is unreachable. VPS acceptance of backup messages is a capability, not proof that the independent monitor has submitted through the VPS.
+
+To disable this sender alone, the server operator uses `systemctl disable --now atstudio-operator-mail.service`. Preserve /var/lib/atstudio-operator-mail, existing sealed provider credentials and ledger records during rollback. The previous isolated authentication mail service remains independent. General site and cloud account-wide operating limits must be reconciled before future activation of additional senders.

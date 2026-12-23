@@ -44,4 +44,4 @@ Restored JVM startup also requires proven scheduler/local-write containment; blo
 Only this summary, its Evidence Pack and the new runbook were added. No existing source/config/template changes, secrets, purchase, DB access, transfer or deletion.
 Historical Gmail/WAV/phone TEST successes remain valid within their original scope.
 WI009 is design-complete, not deployment-ready; WI008 plus WI009 immediately feed MA's WI010 integration.
-Validation results are recorded in the [Evidence Pack](../agent/WI-20261010-ATS-009-evidence-pack.md).
+Validation results are recorded in the [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-sizing-and-recovery).

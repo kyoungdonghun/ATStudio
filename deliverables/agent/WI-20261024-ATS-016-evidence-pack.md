@@ -50,7 +50,7 @@ suites. Four helper pins, retained builder and historical constants matched;
 all 19 prior WI011 members were preserved. Source643/JAR evidence was reused
 from WI012, not a new WI015 hashing suite. The reviewed dispatch checks current
 target identity. See [SE014 evidence](WI-20261024-ATS-014-evidence-pack.md) and
-[PG015 local evidence](WI-20261024-ATS-015-evidence-pack.md).
+[PG015 local evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#october-24-to-30-operations).
 
 MA owns provider/UI/OS/native observations. The provider precheck was observed
 at 2026-10-24T03:37:49+09:00; server probe/inspect/post-probe at

@@ -422,7 +422,7 @@ exact scope and appropriate approval; no new operation is authorized here.
 - [REQ008](../user/REQ-20261010-ATS-008.md): Approval/progress/remaining gates.
 - [User summary](../user/WI-20261010-ATS-028-summary.md): Concise current state.
 - [Current entry](../../docs/index.md#2026-10-10-production-preparation-window): Latest checkpoint.
-- [WI025](WI-20261010-ATS-025-evidence-pack.md): Initial preparation and later correction.
+- [WI025 · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation): Initial preparation and later correction.
 - [WI026 completion](WI-20261010-ATS-026-evidence-pack.md#completion-addendum-approved-isolated-frontend-build): Approved isolated SPA completion.
-- [WI027](WI-20261010-ATS-027-evidence-pack.md): Initial disposition and later re-review.
+- [WI027 · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation): Initial disposition and later re-review.
 - [Native runbook](../../deploy/single-vps/runbooks/production-bootstrap.md): Guard and mandatory cleanup procedure.

@@ -18,7 +18,7 @@ dependencies:
 
 ## Result
 
-[Client PDF](../../output/pdf/ATStudio-server-purchase-guide.pdf) is one A4 page with embedded Korean fonts, VAT-inclusive monthly costs, an illustrative traffic calculation, extra-cost warnings and signup-only next steps. It requests no passwords, verification codes, immediate server creation or payment.
+[Client PDF · public summary](../../docs/registry/git-checkpoint-20261223.md#server-and-console-guides) is one A4 page with embedded Korean fonts, VAT-inclusive monthly costs, an illustrative traffic calculation, extra-cost warnings and signup-only next steps. It requests no passwords, verification codes, immediate server creation or payment.
 
 Monthly server cost is KRW 53,020; average backup storage of 50-100 GB adds KRW 1,100-2,200. The recurring total is KRW 54,120-55,220, not a bill ceiling or one-time fee.
 
@@ -31,4 +31,4 @@ Provider pricing comes from MA's same-date supplied official-source verification
 ## Related Documents
 
 - [Approved REQ](REQ-20261003-ATS-002.md)
-- [Evidence Pack](../agent/WI-20261003-ATS-007-evidence-pack.md)
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#server-and-console-guides)

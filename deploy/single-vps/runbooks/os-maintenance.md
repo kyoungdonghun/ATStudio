@@ -59,7 +59,7 @@ Record this window's agent state/key ownership; no secret is entered by an agent
 
 Require Ubuntu 24.04/noble, correct host identity, synchronized time, and the
 approved architecture. Record current kernel and boot ID privately. Reuse
-[host-hardening sections 2-6](host-hardening.md) as verification only; do not rerun
+[host-hardening sections 2-6 · public summary](host-hardening-public.md) as verification only; do not rerun
 account creation, directory creation, configuration installation or MySQL start.
 
 ```bash
@@ -329,6 +329,6 @@ tokens, raw logs or credentials. No live result is established by this runbook.
 
 - [REQ007](../../../deliverables/user/REQ-20261010-ATS-007.md): Approval and maintenance chain.
 - [WI022 handoff](../../../deliverables/agent/WI-20261010-ATS-022-handoff.md): Local-only scope; WI023 review follows.
-- [Host hardening](host-hardening.md): Verified-policy checks, including dated corrections.
+- [Host hardening · public summary](host-hardening-public.md): Verified-policy checks, including dated corrections.
 - [Configuration contract](../CONFIGURATION.md): Unchanged service and storage boundaries.
 - Primary source links above were checked on 2026-10-10; native versions/options remain a target preflight obligation.

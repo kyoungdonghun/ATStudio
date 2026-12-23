@@ -71,7 +71,7 @@ Full document validator PASS (750 IDs), focused15-document checks PASS,
 git diff --check PASS (existing CRLF notices only), execution assets13/13 SHA-256
 unchanged with no added execution paths. Design-only REQ005 is complete;
 WI010 blocks no further WI. The older deployment REQ remains open/HOLD.
-See the [Evidence Pack](../agent/WI-20261010-ATS-010-evidence-pack.md) for results.
+See the [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-sizing-and-recovery) for results.
 One explicitly authorized memory extension note was added; MEMORY.md and
 memory_summary.md were not edited. No build/runtime/DB/remote/cloud/backup
 operation, secret access, installation, commit or push was performed.

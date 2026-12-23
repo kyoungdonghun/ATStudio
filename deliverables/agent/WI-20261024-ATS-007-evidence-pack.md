@@ -68,7 +68,7 @@ DocOps read only the sanitized readiness receipt, not private pointers/actors.
 PG's interpretation accepts MA's receipt and exact pins only; PG did not
 re-observe actual private input, UI, OS or server state. Its verdict is
 ACCEPT_MA_LOCAL_CAPTURE_RECEIPT_ONLY, as documented in the
-[final PG006 evidence](WI-20261024-ATS-006-evidence-pack.md).
+[final PG006 evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#october-24-to-30-operations).
 
 The current source scoped status is clean and SSH agent Stopped/Disabled,
 observed by MA. Server contact is false; app/login/audio/payment are NOT_RUN.

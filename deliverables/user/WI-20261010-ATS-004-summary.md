@@ -40,7 +40,7 @@ integration; PG/TR own their security and general-guidance reviews.
 - Existing September 8 Gmail delivery is credited; this task neither reads
   private mail settings nor tests the new host. See [current entry](../../docs/index.md#current-decision-entry).
 - October 3 QA's 30/30 PASS is template/synthetic validation, not Linux or VPS
-  performance. See [WI005](../agent/WI-20261003-ATS-005-evidence-pack.md).
+  performance. See [WI005 · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks).
 
 | Layer | Actual requirement / observed version | Sizing significance |
 |---|---|---|

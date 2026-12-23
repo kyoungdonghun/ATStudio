@@ -44,7 +44,7 @@ WI014 must independently review WI011, WI012 and WI013 together. Native Nginx sy
 
 ## Related Documents
 
-- [Evidence Pack](../agent/WI-20261010-ATS-012-evidence-pack.md)
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation)
 - [Approved Handoff](../agent/WI-20261010-ATS-012-handoff.md)
 - [Resource Baseline](../../deploy/single-vps/runbooks/resource-baseline.md)
 - [REQ006](REQ-20261010-ATS-006.md)

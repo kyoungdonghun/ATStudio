@@ -18,7 +18,7 @@ Docops received the following pointers through the [handoff](WI-20261219-ATS-020
 |---|---|---|
 | 0 | `docs/standards/{core-principles,development-standards,documentation-standards,glossary}.md` | Language, traceability and system vocabulary |
 | 1 | `docs/policies/{security-policy,quality-gates}.md` | Sensitive data and acceptance scope |
-| 2 | `docs/index.md`, `docs/ui/atstudio-front-list.md`, [REQ-20261219-ATS-008](../user/REQ-20261219-ATS-008.md), REQ-20261104-ATS-002, REQ-20261212-ATS-001/002, REQ-20261213-ATS-019, [WI-20261213-ATS-130](WI-20261213-ATS-130-evidence-pack.md) | Historical roadmap, trial, consent, download hold and current scope |
+| 2 | `docs/index.md`, `docs/ui/atstudio-front-list.md`, [REQ-20261219-ATS-008](../user/REQ-20261219-ATS-008.md), REQ-20261104-ATS-002, REQ-20261212-ATS-001/002, REQ-20261213-ATS-019, [WI-20261213-ATS-130 · public summary](../../docs/registry/git-checkpoint-20261223.md#december-13-b2-restrictions) | Historical roadmap, trial, consent, download hold and current scope |
 | 2 | `frontend/src`, `src/main`, `scripts/deployment`, WI-20261219-ATS-001/004/008/009/013–019 and their dated completion addenda | Current source, operator observations, inventories and evidence below |
 
 ## Evidence Pointers
@@ -53,9 +53,9 @@ Before starting one sales worker, reconcile trial orders, pending provider key r
 
 ### Historical field evidence
 
-- [001](../user/WI-20261219-ATS-001-summary.md) records successes on December 13–15 and missing PC clearance on 16–18. The operator updated access and verified the probe on 19. No December 20 extension was approved. Check the final December 19 run at 23:40 KST against the recovery point, released protections and matching PC receipt. A successful probe does not establish that result.
-- [004](../user/WI-20261219-ATS-004-summary.md) records removal of track 221 and its two files while preserving 211 other tracks and 423 files. Older recovery points can still contain the test asset.
-- [008](../user/WI-20261219-ATS-008-summary.md) and [009](../user/WI-20261219-ATS-009-summary.md) record 720 successful requests in 30 minutes and 228 across two networks, peaking at 12 concurrent requests. These bounded tests do not establish a user ceiling, paid workload capacity or billed usage.
+- [001 · public summary](../../docs/registry/git-checkpoint-20261223.md#december-19-backup-history) records successes on December 13–15 and missing PC clearance on 16–18. The operator updated access and verified the probe on 19. No December 20 extension was approved. Check the final December 19 run at 23:40 KST against the recovery point, released protections and matching PC receipt. A successful probe does not establish that result.
+- [004 · public summary](../../docs/registry/git-checkpoint-20261223.md#december-19-cleanup) records removal of track 221 and its two files while preserving 211 other tracks and 423 files. Older recovery points can still contain the test asset.
+- [008 · public summary](../../docs/registry/git-checkpoint-20261223.md#december-19-b2-request-tests) and [009 · public summary](../../docs/registry/git-checkpoint-20261223.md#december-19-b2-request-tests) record 720 successful requests in 30 minutes and 228 across two networks, peaking at 12 concurrent requests. These bounded tests do not establish a user ceiling, paid workload capacity or billed usage.
 - [013](../user/WI-20261219-ATS-013-summary.md) and [014](../user/WI-20261219-ATS-014-summary.md) record B2 restart settings and an inactive UI fallback. [015](../user/WI-20261219-ATS-015-summary.md) and [016](../user/WI-20261219-ATS-016-summary.md) record isolated drills only. `b2_recovery/restart.py:108,229` and `b2_recovery/fallback.py:24–25,152,253` pin the timer, window or release identities. Do not replay them for sales. Rehearse a compatible sales fallback and independent off-VPS monitoring.
 
 ## Commands and outputs

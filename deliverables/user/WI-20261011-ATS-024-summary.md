@@ -76,4 +76,4 @@ Current README: `74571c45524a93d7b888809c82e5a3dd0bbaa6995c84e894e57eded568f8881
 
 - [Operator recipe](../../build/WI024-private-start/README.md): Exact minimal staging, approval, invocation and recovery.
 - [Evidence Pack](../agent/WI-20261011-ATS-024-evidence-pack.md): Pins, tests, limitations and next WI025 gate.
-- [REQ](REQ-20261011-ATS-003.md): Approved scope.
+- [REQ · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): Approved scope.

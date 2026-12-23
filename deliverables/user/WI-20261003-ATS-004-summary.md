@@ -60,6 +60,6 @@ phone TEST evidence is unchanged.
 
 ## Related Documents
 
-- [Evidence Pack](../agent/WI-20261003-ATS-004-evidence-pack.md): Reproduction and scope.
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks): Reproduction and scope.
 - [Handoff](../agent/WI-20261003-ATS-004-handoff.md): Ownership and downstream WI005.
 - [Configuration](../../deploy/single-vps/CONFIGURATION.md): Candidate contract and target gates.

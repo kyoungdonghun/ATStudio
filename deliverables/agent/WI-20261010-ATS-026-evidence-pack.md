@@ -327,7 +327,7 @@ closure was created. WI028 remains the later actual-receipt integration owner.
 - [REQ008](../user/REQ-20261010-ATS-008.md): Approved authority and exclusions.
 - [User summary](../user/WI-20261010-ATS-026-summary.md): Compact status and blocker.
 - [Artifact manifest](WI-20261010-ATS-026-artifact.json): File hashes and version evidence.
-- [Prior admission review](WI-20261010-ATS-014-evidence-pack.md): Historical source review.
+- [Prior admission review · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation): Historical source review.
 
 ## Completion Addendum: Approved Isolated Frontend Build
 

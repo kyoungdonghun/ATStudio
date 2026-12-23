@@ -12,4 +12,4 @@ Created the [signup guide PDF](client/ATStudio_signup_guide.pdf) and [editable o
 
 Word structure and contents checked; actual Word rendering remains unverified because no supported renderer is available. No server, account, contract, cost, sending or publication action occurred. Stage two remains open.
 
-Evidence: [WI009](../agent/WI-20261025-ATS-009-evidence-pack.md).
+Evidence: [WI009 · public summary](../../docs/registry/git-checkpoint-20261223.md#october-24-to-30-operations).

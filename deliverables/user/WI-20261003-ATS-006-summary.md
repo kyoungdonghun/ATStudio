@@ -47,6 +47,6 @@ was edited; no service, DB, private configuration, network, commit or push.
 
 ## Related Documents
 
-- [QA evidence](../agent/WI-20261003-ATS-005-evidence-pack.md).
-- [Security evidence](../agent/WI-20261003-ATS-004-evidence-pack.md).
+- [QA evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks).
+- [Security evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks).
 - [Deployment bundle](../../deploy/single-vps/README.md).

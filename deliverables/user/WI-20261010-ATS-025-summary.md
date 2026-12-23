@@ -45,7 +45,7 @@ the later actual receipt; this WI does not close REQ008 or authorize runtime.
 ## Related Documents
 
 - [Operator runbook](../../deploy/single-vps/runbooks/production-bootstrap.md): Gates, commands, partial-failure preservation and cleanup.
-- [Evidence Pack](../agent/WI-20261010-ATS-025-evidence-pack.md): Exact commands, limits and hashes.
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation): Exact commands, limits and hashes.
 
 ## Reopened WI025 Completion Addendum (2026-10-10)
 

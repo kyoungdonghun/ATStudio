@@ -80,7 +80,7 @@ a reason to buy more infrastructure.
 
 ## Deliverables and Next Step
 
-Only this summary and the [Evidence Pack](../agent/WI-20261010-ATS-005-evidence-pack.md)
+Only this summary and the [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-sizing-and-recovery)
 are authored by WI005. No code, templates, secrets or cloud configuration changed.
 WI005 is complete as an audit and blocks **WI-20261010-ATS-007**: MA combines
 this result with WI004, WI006 and its provider findings, then delegates the

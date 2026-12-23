@@ -58,7 +58,7 @@ The declarations yield 56 distinct page components including two error pages. Th
 
 ### Dated evidence
 
-Prior project records WI-20261213-ATS-104 and 121 document B2 administrator views and selected read paths. WI-20261213-ATS-117 covers local examples. [WI130](WI-20261213-ATS-130-evidence-pack.md) supersedes earlier download availability. [WI013](WI-20261219-ATS-013-evidence-pack.md) and [WI014](WI-20261219-ATS-014-evidence-pack.md) document later B2 host and standby checks. None demonstrates paid-mode writes, LIVE acceptance or the current status of external providers.
+Prior project records WI-20261213-ATS-104 and 121 document B2 administrator views and selected read paths. WI-20261213-ATS-117 covers local examples. [WI130 · public summary](../../docs/registry/git-checkpoint-20261223.md#december-13-b2-restrictions) supersedes earlier download availability. [WI013](WI-20261219-ATS-013-evidence-pack.md) and [WI014](WI-20261219-ATS-014-evidence-pack.md) document later B2 host and standby checks. None demonstrates paid-mode writes, LIVE acceptance or the current status of external providers.
 
 ## Commands & Outputs
 

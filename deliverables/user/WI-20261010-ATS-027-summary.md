@@ -58,7 +58,7 @@ does not delegate descendants or close REQ008.
 
 ## Related Documents
 
-- [Evidence Pack](../agent/WI-20261010-ATS-027-evidence-pack.md): Hashes, checks and staging conditions.
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation): Hashes, checks and staging conditions.
 - [Approved requirement](REQ-20261010-ATS-008.md): Authority and exclusions.
 - [Operator runbook](../../deploy/single-vps/runbooks/production-bootstrap.md): Native phases and cleanup.
 

@@ -49,5 +49,5 @@ production readiness, general public access or LIVE payment approval.
 
 ## Related Documents
 
-- [Evidence Pack](../agent/WI-20261003-ATS-005-evidence-pack.md): Exact commands, identities and verification limits.
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks): Exact commands, identities and verification limits.
 - [Runbook index](../../deploy/single-vps/runbooks/index.md): Future named-target gates.

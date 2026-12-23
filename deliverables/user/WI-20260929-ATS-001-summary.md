@@ -41,7 +41,7 @@ REQ remains open for WI-20260929-ATS-002 independent QA.
 
 ## Checks And Limits
 
-The [Evidence Pack](../agent/WI-20260929-ATS-001-evidence-pack.md) records scoped
+The [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks) records scoped
 diff, documentation, metadata and link checks, plus attributed MA preservation
 checks. This is source/document verification on 2026-09-29, not a new runtime
 PASS. Original verification dates remain 2026-09-08/09. Production HOLD,

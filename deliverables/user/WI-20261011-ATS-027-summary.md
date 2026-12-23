@@ -50,5 +50,5 @@ failure. MA owns the approved one attempt and WI028 outcome integration.
 
 ## Related Documents
 
-- [Evidence Pack](../agent/WI-20261011-ATS-027-evidence-pack.md): All file/codeblock pins, actual tests and conditions.
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): All file/codeblock pins, actual tests and conditions.
 - [Exact README](../../build/WI026-private-start/README.md): Staging, approval and invocation.

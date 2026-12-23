@@ -20,7 +20,7 @@ DocOps assembled six reviewed public PNGs in a single Korean offline gallery on 
 ## Evidence Pointers
 - Base checkout `main` at `0d2299ed1b01ac0d4d7aba5405c46a35eb94fc81` with concurrent local changes. The six PNG hashes identify the actual inputs.
 - Under `build/WI-20261213-ATS-`, use `021/public-preview/{desktop,mobile}-home.png` and `022/local-20261213-012710/{desktop,mobile}-{search,seek}.png`. The latter set uses a separate restored synthetic tone. All six were visually inspected before inclusion.
-- Added [gallery](../user/client/b2-local-preview-20261213/index.html) and [summary](../user/WI-20261213-ATS-025-summary.md) alongside this record. HTML is 530,179 bytes, SHA-256 `1E2C499E8B26D1ABC1831619AAC8875FF8D8B0DD5787CE44C6A115E1F64B3D3A`.
+- Added [gallery · public summary](../../docs/registry/git-checkpoint-20261223.md#b2-proposal-and-previews) and [summary](../user/WI-20261213-ATS-025-summary.md) alongside this record. HTML is 530,179 bytes, SHA-256 `1E2C499E8B26D1ABC1831619AAC8875FF8D8B0DD5787CE44C6A115E1F64B3D3A`.
 - Local scratch `build/WI-20261213-ATS-025/` holds `gallery.html`, `check.cjs` (input pins and checks), and reviewed `{desktop,mobile}.png` gallery views.
 
 ## Commands & Outputs / Tests

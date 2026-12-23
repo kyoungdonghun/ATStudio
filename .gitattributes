@@ -32,6 +32,7 @@ scripts/deployment/backup/b2_native/test_b2_receipt.py -text !eol whitespace=cr-
 scripts/deployment/backup/host_adapter.py -text !eol whitespace=cr-at-eol
 scripts/deployment/backup/live_service_capture.py -text !eol whitespace=cr-at-eol
 scripts/deployment/backup/online_capture.py -text !eol whitespace=cr-at-eol
+scripts/validation/backup-admin-monitor/monitor.py -text !eol whitespace=cr-at-eol
 scripts/validation/verify_b2_wi020.py -text !eol whitespace=cr-at-eol
 scripts/validation/vps-selling-web/operator.py -text !eol whitespace=cr-at-eol
 src/main/resources/schema.sql -text !eol whitespace=cr-at-eol
@@ -50,3 +51,6 @@ src/salesRelease/resources/integrated-routes.txt -text !eol
 src/salesRelease/resources/journey-routes.txt -text !eol
 src/salesRelease/resources/pricing-routes.txt -text !eol
 scripts/sales_isolation/project.py.12c1 -text !eol
+
+# The user deliverables keep this historical request in CRLF with -text.
+deliverables/user/REQ-20261024-ATS-001.md whitespace=cr-at-eol

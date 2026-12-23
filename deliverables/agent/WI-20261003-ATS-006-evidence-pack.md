@@ -134,6 +134,6 @@ LIVE financial approval remain separate. No commit or push was performed.
 ## Related Documents
 
 - [WI006 handoff](WI-20261003-ATS-006-handoff.md).
-- [QA evidence](WI-20261003-ATS-005-evidence-pack.md).
-- [PG evidence](WI-20261003-ATS-004-evidence-pack.md).
+- [QA evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks).
+- [PG evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks).
 - [Deployment bundle](../../deploy/single-vps/README.md).

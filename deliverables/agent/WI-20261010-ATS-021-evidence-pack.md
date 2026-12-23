@@ -333,5 +333,5 @@ No purchases, provider actions, commits, memory edits or remote access by DOCOPS
 - [REQ007](../user/REQ-20261010-ATS-007.md)
 - [Summary](../user/WI-20261010-ATS-021-summary.md)
 - [WI019 correction](WI-20261010-ATS-019-evidence-pack.md#2026-10-10-correction-and-recovery-addendum)
-- [WI020 review](WI-20261010-ATS-020-evidence-pack.md)
+- [WI020 review · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation)
 - [Current entry](../../docs/index.md#2026-10-10-host-hardening-continuation)

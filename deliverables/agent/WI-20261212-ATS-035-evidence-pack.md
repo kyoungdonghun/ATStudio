@@ -40,7 +40,7 @@ QA, supplemental regression test. Routing follows AGENTS.md and
 | 0 | docs/standards/{core-principles,development-standards,documentation-standards,glossary}.md for scope, code, evidence and terminology |
 | 1 | docs/policies/{quality-gates,security-policy}.md for verification and data limits |
 | 2 | docs/index.md, linked REQ and WI032, WI-20261212-ATS-{001,020,021,024,028,029,030,031} for elapsed timer, release and pilot constraints. scripts/deployment/backup/{b2_native,successor,full_restore_prep}, scripts/deployment/b2_nginx.py and WI031 ZIP for the rehearsal boundary |
-| 2 | [Previous Ubuntu lab](WI-20261207-ATS-005-evidence-pack.md), build/WI-20261207-ATS-005/{qa_vm_boot.py,qa-ubuntu-image.json} for public image and tool pins only. Prior guest disks and cases were excluded |
+| 2 | [Previous Ubuntu lab · public summary](../../docs/registry/git-checkpoint-20261223.md#december-6-and-7-recovery-inputs), build/WI-20261207-ATS-005/{qa_vm_boot.py,qa-ubuntu-image.json} for public image and tool pins only. Prior guest disks and cases were excluded |
 
 ## Commands and evidence
 

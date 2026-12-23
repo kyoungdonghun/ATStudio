@@ -23,9 +23,9 @@ dependencies:
 **Selected values for the 2 vCPU / 8GB / 100GB candidate are implemented locally,
 not installed settings or a supported-user guarantee.** WI008 was design-only;
 [WI011](../../../deliverables/agent/WI-20261010-ATS-011-evidence-pack.md) and
-[WI012](../../../deliverables/agent/WI-20261010-ATS-012-evidence-pack.md) implement
+[WI012 · public summary](../../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation) implement
 admission, bindings, templates and validator under REQ006. On 2026-10-10 Windows,
-[final PG review](../../../deliverables/agent/WI-20261010-ATS-014-evidence-pack.md)
+[final PG review · public summary](../../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation)
 found no new blocking local defect. Reviewed hashes identify dirty-source
 candidates, not a deployed artifact. **The old JAR is unchanged: build/hash the
 reviewed new source and prove active admission before new env/Hikari10 activation.
@@ -209,5 +209,5 @@ may need a separately approved longer queue window, never relabel a failed test.
 ## Related Documents
 
 - [Configuration](../CONFIGURATION.md): Current source/env mappings.
-- [WI015 integration](../../../deliverables/agent/WI-20261010-ATS-015-evidence-pack.md): Receipts and checks.
+- [WI015 integration · public summary](../../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation): Receipts and checks.
 - [WI008 historical design](../../../deliverables/agent/WI-20261010-ATS-008-evidence-pack.md): Original selection checkpoint.

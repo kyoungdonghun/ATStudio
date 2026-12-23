@@ -6,7 +6,7 @@ Owner: SA. On 2026-11-24 KST, inspected implementation and dated acceptance reco
 
 ## References
 
-- Tier 0: project constitution, development and documentation standards, glossary. Tier 1: security and quality policies. Tier 2: [current decision entry](../../docs/index.md#current-decision-entry), [B1/B2 roadmap](../user/REQ-20261104-ATS-002.md#stage-b-rollout-2026-11-21) and [parent REQ](../user/REQ-20261124-ATS-001.md).
+- Tier 0: project constitution, development and documentation standards, glossary. Tier 1: security and quality policies. Tier 2: [current decision entry](../../docs/index.md#current-decision-entry), [B1/B2 roadmap · public summary](../../docs/registry/git-checkpoint-20261223.md#stage-b-rollout-2026-11-21) and [parent REQ](../user/REQ-20261124-ATS-001.md).
 - Historical accepted main `5328482`, preserved sales UI before listening split `f0c73d4`, and [baseline comparison](../user/WI-20261123-ATS-005-summary.md). [WI017 deployment](../user/WI-20261123-ATS-017-summary.md) and [WI018 live B1 verification](../user/WI-20261123-ATS-018-summary.md) establish B1 exposure on 2026-11-23, not provider activation.
 - [Prior combined provider preparation](../user/WI-20261025-ATS-007-summary.md), [mail implementation and correction](../user/WI-20261025-ATS-008-summary.md), [privacy and terms decisions](../user/WI-20261026-ATS-003-summary.md). No fresh provider-account, tariff or contract assertion.
 

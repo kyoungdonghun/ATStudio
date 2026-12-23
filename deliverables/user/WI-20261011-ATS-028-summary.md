@@ -39,6 +39,6 @@ attempt require new user approval; no next execution was created.
 ## Related Documents
 
 - [Current entry](../../docs/index.md#current-decision-entry): Latest bounded outcome.
-- [REQ003](REQ-20261011-ATS-003.md): Active/HOLD and incomplete cleanup criterion.
+- [REQ003 · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): Active/HOLD and incomplete cleanup criterion.
 - [Evidence Pack](../agent/WI-20261011-ATS-028-evidence-pack.md): Pins, attribution and document validation.
 - [Sanitized receipt](../agent/WI-20261011-ATS-028-native-result.json): Separate startup, cleanup and postcheck records.

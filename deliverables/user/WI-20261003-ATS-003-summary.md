@@ -35,7 +35,7 @@ The WI001 owner's corrected template was consumed without modifying it.
 - [Focused tests](../../scripts/deployment/test_validate_bundle.py)
 - [Usage and limitations](../../scripts/deployment/README.md)
 - This summary.
-- [Evidence Pack](../agent/WI-20261003-ATS-003-evidence-pack.md)
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks)
 
 ## Verification And Open Limits
 
@@ -61,5 +61,5 @@ secret, process, Git commit or remote state was changed by this WI.
 ## Related Documents
 
 - [Approved REQ](REQ-20261003-ATS-001.md): Staged approval boundaries.
-- [WI003 handoff](../agent/WI-20261003-ATS-003-handoff.md): Assigned ownership.
+- [WI003 handoff · public summary](../../docs/registry/git-checkpoint-20261223.md#decision-entries-and-template-checks): Assigned ownership.
 - [Configuration candidates](../../deploy/single-vps/CONFIGURATION.md): Upstream template contract.

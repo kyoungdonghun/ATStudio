@@ -12,7 +12,7 @@
 
 ## Reference Documents
 
-The [handoff](WI-20261219-ATS-021-handoff.md) records context injection. Tier 0 uses core principles, development, documentation and glossary standards. Tier 1 uses project security and quality policies. Tier 2 includes docs/index.md and the UI routes, [approved scope](../user/REQ-20261219-ATS-009.md), [017](../user/WI-20261219-ATS-017-summary.md), [020](../user/WI-20261219-ATS-020-summary.md), [B2 hold](WI-20261213-ATS-130-evidence-pack.md) and the dated release instructions identified in the handoff.
+The [handoff](WI-20261219-ATS-021-handoff.md) records context injection. Tier 0 uses core principles, development, documentation and glossary standards. Tier 1 uses project security and quality policies. Tier 2 includes docs/index.md and the UI routes, [approved scope](../user/REQ-20261219-ATS-009.md), [017](../user/WI-20261219-ATS-017-summary.md), [020](../user/WI-20261219-ATS-020-summary.md), [B2 hold · public summary](../../docs/registry/git-checkpoint-20261223.md#december-13-b2-restrictions) and the dated release instructions identified in the handoff.
 
 ## Evidence Pointers
 

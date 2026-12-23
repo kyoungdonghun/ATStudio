@@ -15,7 +15,7 @@ dependencies:
 
 ## Result
 
-- [Client PDF](../../docs/client-guides/iwinv/atmusic-domain-purchase-guide.pdf): 2 A4 pages with 3 actual privacy-cropped screenshots.
+- [Client PDF · public summary](../../docs/registry/git-checkpoint-20261223.md#domain-purchase-guide-2026-10-10): 2 A4 pages with 3 actual privacy-cropped screenshots.
 - Explains the current console entry/prerequisite, public `atmusic` search input, exact `atmusic.co.kr` result, owner/contact and renewal/expiry checks, and final registration/payment boundary.
 - Dated 2026-10-10 public fee: KRW 17,000 before VAT; arithmetic one-year prepaid estimate KRW 18,700 including VAT. Final price/availability must be checked at purchase; the domain is not reserved.
 - Authenticated post-prerequisite fields and final checkout were not reached. Their explanation is based on the linked official registration manual, not fabricated screenshots.
@@ -33,4 +33,4 @@ dependencies:
 
 - [REQ](REQ-20261010-ATS-002.md)
 - [Evidence Pack](../agent/WI-20261010-ATS-002-evidence-pack.md)
-- [Guide folder index](../../docs/client-guides/iwinv/README.md#domain-purchase-guide-2026-10-10)
+- [Guide folder index · public summary](../../docs/registry/git-checkpoint-20261223.md#domain-purchase-guide-2026-10-10)

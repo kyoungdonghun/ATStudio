@@ -21,7 +21,7 @@ dependencies:
 Restic is selected; **guarded capture core and default-OFF recurring policy are
 implemented locally**, not an operational backup service. See
 [WI013](../../../deliverables/agent/WI-20261010-ATS-013-evidence-pack.md),
-[final PG review](../../../deliverables/agent/WI-20261010-ATS-014-evidence-pack.md)
+[final PG review · public summary](../../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation)
 and the [host integration contract](../backup/README.md).
 Installation, binary execution, repository creation, DB dump, transfer, deletion and restore: **NOT RUN**.
 Historical WI009/010 design-only/unchanged-template evidence is superseded by
@@ -169,7 +169,7 @@ Keep passwords separately recoverable, outside this Git repo and not solely on t
 
 Monitor **actual billed retained bytes**: live referenced chunks plus old versions, metadata, incomplete uploads and repack peaks. Logical snapshot sizes and snapshot counts are not an invoice; no guaranteed deduplication ratio.
 Use monthly average stored GB, actual external retrieved GB and request usage separately, including retries, off-provider copies and remote verification/restore reads.
-MA's dated2026-10-10 audit records storage20KRW/GB/month and external outbound first band60KRW/GB, both exVAT; request pricing was temporarily free. [Dated audit P8](../../../deliverables/agent/WI-20261010-ATS-007-handoff.md)
+MA's dated2026-10-10 audit records storage20KRW/GB/month and external outbound first band60KRW/GB, both exVAT; request pricing was temporarily free. [Dated audit P8 · public summary](../../../docs/registry/git-checkpoint-20261223.md#october-10-sizing-and-recovery)
 Illustrations only: average50GB storage =1,100KRW inclVAT; **50GB actually retrieved externally =3,300KRW inclVAT**, additional to storage/server. Four such full reads =13,200KRW if all remain in that band. API, other transfers and future tariffs remain separate.
 The earlier54,120KRW server-plus50GB-storage figure is **not the whole backup bill**. Verify account billing/IDC treatment before execution; do not assume every copy costs only changed logical file bytes or that traffic is free.
 Record projected and observed storage/read costs before each large check/copy. If budget is exceeded, pause the operation and escalate; never silently prune protected data or buy capacity.
@@ -197,5 +197,5 @@ precondition; actual service application/invitation gates remain in force.
 ## Related Documents
 
 - [Backup interfaces](../backup/README.md): Current executable boundary and all host hooks.
-- [WI015 integration](../../../deliverables/agent/WI-20261010-ATS-015-evidence-pack.md): Owners, identities and checks.
-- [WI009 historical design](../../../deliverables/agent/WI-20261010-ATS-009-evidence-pack.md): Preserved design evidence.
+- [WI015 integration · public summary](../../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation): Owners, identities and checks.
+- [WI009 historical design · public summary](../../../docs/registry/git-checkpoint-20261223.md#october-10-sizing-and-recovery): Preserved design evidence.

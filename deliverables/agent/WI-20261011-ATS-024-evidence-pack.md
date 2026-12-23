@@ -204,8 +204,8 @@ executable fallback recommendation. No new architecture or target action occurre
 
 ## Related Documents
 
-- [WI024 handoff](WI-20261011-ATS-024-handoff.md): Scope and acceptance criteria.
-- [REQ approval](../user/REQ-20261011-ATS-003.md): Approved bounded direction.
+- [WI024 handoff · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): Scope and acceptance criteria.
+- [REQ approval · public summary](../../docs/registry/git-checkpoint-20261223.md#october-11-startup-checks): Approved bounded direction.
 - [User summary](../user/WI-20261011-ATS-024-summary.md): Concise completion report.
 - [WI025 handoff](WI-20261011-ATS-025-handoff.md): Independent security gate.
 - [Operator README](../../build/WI024-private-start/README.md): Frozen staging, invocation, references and recovery.

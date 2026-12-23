@@ -17,7 +17,7 @@ The handoff uses `.claude/config/context-injection-rules.json` for re, required 
 | --- | --- |
 | 0 | docs/standards/{core-principles,development-standards,documentation-standards,glossary}.md for scope, code, evidence and terminology |
 | 1 | docs/policies/{security-policy,quality-gates}.md for minimal disclosure and verification |
-| 2 | docs/index.md, REQ008 and WI-20261212-ATS-{001,020,021,024,028,029,030,031,032,033,034,035} evidence for existing receipts and deployment limits. scripts/deployment/backup/{b2_native,b2_rehearsal,successor,daily_native} and WI031 archive for provenance. [December 6 deployment](WI-20261206-ATS-006-evidence-pack.md) for actual B1 bindings |
+| 2 | docs/index.md, REQ008 and WI-20261212-ATS-{001,020,021,024,028,029,030,031,032,033,034,035} evidence for existing receipts and deployment limits. scripts/deployment/backup/{b2_native,b2_rehearsal,successor,daily_native} and WI031 archive for provenance. [December 6 deployment · public summary](../../docs/registry/git-checkpoint-20261223.md#december-6-and-7-recovery-inputs) for actual B1 bindings |
 
 ## Native observations supplied by MA
 

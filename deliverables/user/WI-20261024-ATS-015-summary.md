@@ -17,4 +17,4 @@ Host reference agreement, optional PC digest agreement and historical repository
 
 Exact candidate: `e7b69cc9e44abbbac971621160285f2c55a22111729420ff3b6b0196a147eb19`.
 
-Evidence: [restricted allowance](../../build/WI20261024-015-preflight-review/review-receipt.json), [review and reproduction](../agent/WI-20261024-ATS-015-evidence-pack.md), [MA usage boundaries](../../build/WI20261024-014-backup-preflight/README.md). WI016 integrates the later factual results. No backup or other execution authority follows from this review.
+Evidence: [restricted allowance](../../build/WI20261024-015-preflight-review/review-receipt.json), [review and reproduction · public summary](../../docs/registry/git-checkpoint-20261223.md#october-24-to-30-operations), [MA usage boundaries](../../build/WI20261024-014-backup-preflight/README.md). WI016 integrates the later factual results. No backup or other execution authority follows from this review.

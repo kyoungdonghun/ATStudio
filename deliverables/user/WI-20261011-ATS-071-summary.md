@@ -36,14 +36,14 @@ MA may preserve only the fixed v2 tools, stage v3 tools, then run the reviewed
 read-only listener proof. Fresh Release/private producer/trial still require
 actual listener PASS, backup/restore, fresh target/provider and human readiness.
 No automatic retry or public release. PG did not access secrets or the target.
-[Incremental evidence and proof recipe](../agent/WI-20261011-ATS-071-evidence-pack.md#listener-padding-continuation-2026-10-18).
+[Incremental evidence and proof recipe · public summary](../../docs/registry/git-checkpoint-20261223.md#listener-padding-continuation-2026-10-18).
 
 **Earlier checkpoint: v3 padding repair under incremental review.** MA's native listener-only
 HOLD is independently reproduced locally:16 trailing ASCII display spaces cause
 LISTENER_OWNER. The separate MA DNS/DHCP identity PASS is diagnostic only. Prior
 v2 review is preserved; it does not establish native listener acceptance. Await
 exact v3 bytes and tools-only cold preservation review before further MA action.
-[Current continuation](../agent/WI-20261011-ATS-071-evidence-pack.md#listener-padding-continuation-2026-10-18).
+[Current continuation · public summary](../../docs/registry/git-checkpoint-20261223.md#listener-padding-continuation-2026-10-18).
 
 ## Previous V2 Decision
 
@@ -58,7 +58,7 @@ reviewed read-only listener proof. Only after listener PASS and fresh target,
 provider/DNS, backup/restore and human/recovery gates may a fresh Release and one
 producer invocation proceed. Existing bounded Start/Status/HumanReceipt/Finish
 gates remain. No automatic retry, overwrite or public release is authorized.
-[Full evidence and proof command](../agent/WI-20261011-ATS-071-evidence-pack.md#final-v2-operator-review-2026-10-18).
+[Evidence and proof procedure · public summary](../../docs/registry/git-checkpoint-20261223.md#final-v2-operator-review-2026-10-18).
 MA1ecc89 observations are attributed, not independently observed by PG. No native
 or secret operation was performed. SE's100% aggregate coverage report identities
 were checked; this turn reran focused tests, not the entire coverage suite.
@@ -89,7 +89,7 @@ Read-only probes and source order identify a listener preflight failure before
 private-stage writes; no retry is authorized. The new handoff limits repair to
 strict scoped DNS/DHCP identities and fixed cold supersession with old artifacts
 preserved. New bytes/freezes must be independently reviewed before MA use.
-[Current review scope and attributed evidence](../agent/WI-20261011-ATS-071-evidence-pack.md#listener-v2-continuation-2026-10-17).
+[Current review scope and attributed evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#listener-v2-continuation-2026-10-17).
 Older checkpoint statements below retain their historical scope, including the
 formerly pending backup status. PG has not accessed private inputs or the target.
 
@@ -99,7 +99,7 @@ and ordered bundle `8e3affd51b426e7d733331054df7a13b7447a54cc914e867599a5990493b
 match all7 files and11 references. Independent18 Python tests plus8 PowerShell
 cases PASS; original runtime/delivery bytes are unchanged.
 [Exact verdict](../../build/WI071-review/pg-producer-final-20261017.json) and
-[review evidence](../agent/WI-20261011-ATS-071-evidence-pack.md#exact-private-producer-review-2026-10-17).
+[review evidence · public summary](../../docs/registry/git-checkpoint-20261223.md#exact-private-producer-review-2026-10-17).
 
 PC selects only approved mail/profile; the server obtains base after live release
 validation and feeds the unchanged stage entry. The producer adds no secret file;
@@ -137,7 +137,7 @@ allowed. Native/SSH/private-input actions were not run by PG.
 The sole historical reference drift is MA's approved WI067 handoff continuation;
 all16 original component files and the38-file runtime are unchanged. Old hashes
 and verifiers were preserved. Full pins, tests and limitations are in the
-[PC delivery review](../agent/WI-20261011-ATS-071-evidence-pack.md#exact-pc-delivery-review-2026-10-17).
+[PC delivery review · public summary](../../docs/registry/git-checkpoint-20261223.md#exact-pc-delivery-review-2026-10-17).
 
 **2026-10-17: ALLOW_NATIVE_EXACT_BYTES, bounded independent code review.**
 SE repaired all five concrete findings: receipt validation, startup resource
@@ -188,7 +188,7 @@ PG's12:43:16+09:00 targeted review found no additional code blocker. Although
 child environment and excludes HOME and MYSQL_TEST_LOGIN_FILE. Official MySQL
 8.0.46 source selects no login file when both are absent; startup does not restore
 HOME. Two supplemental mocked checks PASS, with runtime and quality bytes unchanged.
-[Targeted evidence and official references](../agent/WI-20261011-ATS-071-evidence-pack.md#targeted-mysql-login-file-review-2026-10-17).
+[Targeted review · public summary](../../docs/registry/git-checkpoint-20261223.md#targeted-mysql-login-file-review-2026-10-17).
 No unsupported flag, candidate edit or new freeze is needed for this question.
 No actual login file, credential or target was accessed. Public-source review and
 local mocks are not deployed-binary proof; backup/isolated-restore remains the
@@ -225,6 +225,6 @@ REQ007. The local coverage gate is now satisfied; operational gates still apply.
 
 ## Related Documents
 
-- [Evidence Pack](../agent/WI-20261011-ATS-071-evidence-pack.md)
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#wi071-listener-review)
 - [Local test receipt](../../build/WI071-review/local-test-evidence.json)
 - [WI071 handoff](../agent/WI-20261011-ATS-071-handoff.md)

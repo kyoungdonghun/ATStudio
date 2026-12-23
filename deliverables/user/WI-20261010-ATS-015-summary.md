@@ -40,10 +40,10 @@ No new purchase precondition, supported-user promise or cost cap is introduced.
   `git diff --check` PASS. No application test reruns by DOCOPS.
 - Seven current-entry/guide files, REQ006 and these two deliverables only; root
   README and application/templates/historical evidence/unrelated dirty files preserved.
-- [Evidence Pack](../agent/WI-20261010-ATS-015-evidence-pack.md): Exact paths, checks and identities.
+- [Evidence Pack · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation): Exact paths, checks and identities.
 - [REQ006](REQ-20261010-ATS-006.md): Local scope and closure record.
 
 ## Related Documents
 
 - [Current decision entry](../../docs/index.md#current-decision-entry).
-- [Final independent review](../agent/WI-20261010-ATS-014-evidence-pack.md).
+- [Final independent review · public summary](../../docs/registry/git-checkpoint-20261223.md#october-10-deployment-preparation).
