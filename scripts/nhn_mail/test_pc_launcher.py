@@ -3,6 +3,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime
 from email.message import EmailMessage
+from functools import cached_property, partial
 from http.client import HTTPConnection
 from io import BytesIO
 import os
@@ -29,14 +30,18 @@ class LauncherTest(TestCase):
         self.day = datetime.now(m.mail.monitor.KST).date().isoformat()
         self.bridge = m.trial.offline_bridge(launcher.DIST, "TRIAL", trial=m.app.GMAIL)
         self.plan = replace(SAMPLE, month=self.day[:7])
-        self.book = Reservations.fixture(self.root / "quota.sqlite", "TRIAL", self.plan)
         self.enrollment = launcher.Enrollment("a"*64, self.day, m.edge.OFFLINE_USER,
                                              self.bridge.binding, True, True, 0)
+
+    @cached_property
+    def book(self):
+        return Reservations.fixture(self.root / "quota.sqlite", "TRIAL", self.plan)
 
     def test_hold_before_measurement_or_private_inputs(self):
         with patch.object(launcher, "modules", side_effect=AssertionError()), \
                 patch.object(launcher, "fingerprint", side_effect=AssertionError()), patch("builtins.print"):
-            for args in ([], ["--run"], ["--run", "--fingerprint"], ["--status"]):
+            for args in ([], ["--run"], ["--run", "--fingerprint"], ["--status"],
+                         ["--once"], ["--dispose-once"]):
                 self.assertEqual(launcher.main(args), 2)
             with self.assertRaises(RuntimeError):
                 launcher.operator()
@@ -363,6 +368,7 @@ class LauncherTest(TestCase):
             for step in m.trial.STEPS[:2]:
                 gate.forward(step, lambda: (200,))
             window = launcher.CheckoutWindow(current)
+            window.signup_accepted.set()  # Signup and the first two checkout steps already succeeded.
             handler = object.__new__(launcher.guarded_handler(m, window))
             handler.command, handler.path = "POST", m.trial.STEPS[-1]
             handler.server = SimpleNamespace(purchase=gate, pin=edge.OFFLINE)
@@ -494,10 +500,13 @@ class LauncherTest(TestCase):
             value = "test_" + prefix + "_offline_stub"
             keys["ATS_PC_" + tag + "_KEY"] = value
             keys["ATS_PC_" + tag + "_SHA256"] = m.op.digest(value)
-        approved = replace(self.enrollment, reviewed=launcher.fingerprint())
+        approved = replace(self.enrollment, reviewed=launcher.fingerprint(), once=True,
+                           client_pin=keys["ATS_PC_CLIENT_SHA256"], secret_pin=keys["ATS_PC_SECRET_SHA256"])
+        book = m.once.Claim(m, approved)
+        self.assertEqual(book.take("TRIAL", launcher.RELEASE, self.day), 2)
         with m.db.trial_database(self.state / "database") as fx:
             password = launcher.secrets.token_urlsafe(32)
-            with launcher.application(m, fx, password, m.app.GMAIL, keys, approved) as child:
+            with launcher.application(m, fx, password, m.app.GMAIL, keys, approved, claim=book) as child:
                 conn = HTTPConnection(m.edge.IP, 19412, timeout=10)
                 try:
                     self.assertTrue(m.edge._capabilities(conn, m.edge.OFFLINE))
@@ -508,24 +517,113 @@ class LauncherTest(TestCase):
             for table in ("payment_orders", "email_verification_tokens", "billing_mail_notices", "billing_agreements"):
                 self.assertEqual(fx["sql"]("SELECT COUNT(*) FROM " + table), "0")
             with self.assertRaises(FileExistsError), launcher.application(
-                    m, fx, password, m.app.GMAIL, keys, approved):
+                    m, fx, password, m.app.GMAIL, keys, approved, claim=book):
                 self.fail("reused archive")
+        self.assertEqual(book.snapshot()["units"], 2)
         self.assertFalse(any(m.app._listeners(p) for p in m.op.PORTS))
 
     @skipUnless(os.environ.get("ATS_PC15_LOCAL_SYNTHETIC") == "1", "dedicated offline fixture")
     def test_retained_mysql_chrome_nhn(self):
+        self.chrome_trial(once=False)
+
+    @skipUnless(os.environ.get("ATS_PC15_LOCAL_SYNTHETIC") == "1", "dedicated offline fixture")
+    def test_direct_once_mysql_chrome_nhn(self):
+        self.chrome_trial(once=True)
+
+    @skipUnless(os.environ.get("ATS_PC15_LOCAL_SYNTHETIC") == "1", "dedicated offline fixture")
+    def test_direct_lost_receipt_mysql_chrome_nhn(self):
+        self.chrome_trial(once=True, lost=True)
+
+    def direct_checkout(self, approved, application, participant, capture, lost):
+        """Exercise the real operator and session with no private prompts or provider process."""
+        keys = {"ATS_PC_CLIENT_SHA256": approved.client_pin, "ATS_PC_SECRET_SHA256": approved.secret_pin}
+        answers = [self.day, "SEND 2 FREE", "TEST 9900 ONCE"]
+        if not lost:
+            answers.append("MATCHED 2")
+
+        def synthetic(mod, fx, password, recipient, supplied, enrollment, *, claim):
+            self.assertIs(mod, m)
+            self.assertIs(supplied, keys)
+            self.assertEqual((recipient, enrollment), (m.app.GMAIL, approved))
+            self.assertEqual(claim.snapshot()["units"], 2)
+            self.book = claim
+            return application(fx, password)
+
+        self.enterContext(patch.object(launcher, "modules", return_value=m))
+        self.enterContext(patch.object(launcher, "trusted_once", return_value=approved.reviewed))
+        self.enterContext(patch.object(m.op, "tty"))
+        self.enterContext(patch.object(m.once, "getpass", side_effect=AssertionError()))
+        self.enterContext(patch.object(m.op.getpass, "getpass", side_effect=AssertionError()))
+        with patch("builtins.input", side_effect=answers) as prompts, \
+                patch.object(m.once, "provision", return_value=(self.bridge, m.app.GMAIL)) as provision, \
+                patch.object(m.op, "merchant", return_value=keys) as merchant, \
+                patch.object(m.op, "supervise_children") as supervise, \
+                patch.object(m.op, "instructions", side_effect=participant) as browser, \
+                patch.object(launcher, "application", side_effect=synthetic) as app, \
+                patch.object(launcher, "_session", wraps=partial(launcher._session, wrap_relay=capture)) as session, \
+                patch.object(launcher, "reconcile", wraps=launcher.reconcile) as reconcile, \
+                patch.object(m.op, "compare_receipt", wraps=m.op.compare_receipt) as compare:
+            if lost:
+                with self.assertRaises(RuntimeError):
+                    launcher.once_operator()
+                compare.assert_not_called()
+            else:
+                launcher.once_operator()
+                compare.assert_called_once()
+        self.assertEqual(prompts.call_count, len(answers))
+        provision.assert_called_once_with(m, launcher, self.day)
+        merchant.assert_called_once_with(self.state.parent)
+        self.assertEqual(keys, {})
+        for action in (supervise, session, app, browser, reconcile):
+            action.assert_called_once()
+        self.assertIs(session.call_args.args[4], self.book)
+
+    def check_retained_direct(self, lost):
+        state = self.state
+        before = m.db.snapshot(state)
+        with patch("builtins.input", side_effect=AssertionError()), \
+                patch.object(m.once, "provision", side_effect=AssertionError()), self.assertRaises(RuntimeError):
+            launcher.once_operator()
+        if lost:
+            for name in ("matched", "summary", "disposing", m.disposition.PROOF, "mail/receipt.accepted"):
+                self.assertFalse((state / name).exists())
+            self.assertEqual((state / "mail/receipt.claim").read_bytes(), b"1")
+            result = m.mail.monitor.opened(state / "mail/receipt.nhn.result.dpapi")
+            attempt = m.mail.monitor.opened(state / "mail/receipt.nhn.attempt.dpapi")
+            self.assertEqual(result, dict(attempt=attempt["attempt"], status="UNKNOWN"))
+            with patch("builtins.input", side_effect=AssertionError()), \
+                    self.assertRaises((FileNotFoundError, RuntimeError, m.mail.monitor.Hold)):
+                launcher.once_operator(dispose=True)
+        else:
+            # A match is not permission to delete the retained trial.
+            with patch("builtins.input", return_value="MATCHED 2") as confirm, self.assertRaises(RuntimeError):
+                launcher.once_operator(dispose=True)
+            confirm.assert_called_once()
+        self.assertEqual(m.op.status(state), "CONSUMED_REVIEW_REQUIRED")
+        self.assertEqual(m.db.snapshot(state), before)
+
+    def chrome_trial(self, *, once, lost=False):
         self.assertTrue(sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode)
-        # A disposable private ACL for the two trial-only copies, outside the run directory.
+        # A disposable private ACL outside the run directory.
         private = self.state
         m.op.reserve(private, m.db)
         self.enterContext(patch.object(m.op, "private_root", return_value=private))
         self.state = m.op.run_state()
         self.enterContext(patch.object(m.db, "location", return_value=self.state / "database"))
-        path = private / ("nhn-trial-" + self.day[:7] + ".sqlite")
-        self.book = Reservations.fixture(path, "TRIAL", self.plan)
         copies = [private / name for name in (m.approval.APPROVAL, m.approval.CREDENTIALS)]
-        for path in copies:
-            m.mail.monitor.seal(path, {"fixture": path.name})
+        approved = replace(self.enrollment, reviewed=launcher.fingerprint())
+        if once:
+            self.enterContext(patch.object(Reservations, "fixture", side_effect=AssertionError()))
+            self.enterContext(patch.object(launcher, "external_review", side_effect=AssertionError()))
+            approved = replace(approved, once=True, client_pin=m.edge.OFFLINE,
+                               secret_pin=m.op.digest("test_sk_offline_stub"))
+        else:
+            path = private / ("nhn-trial-" + self.day[:7] + ".sqlite")
+            self.book = Reservations.fixture(path, "TRIAL", self.plan)
+            for path in copies:
+                m.mail.monitor.seal(path, {"fixture": path.name})
+            approved = replace(approved, ledger_id=f"{self.book.identity.st_dev}:{self.book.identity.st_ino}",
+                               approval_digest=launcher.digest(copies[0]), credentials_digest=launcher.digest(copies[1]))
         with patch.object(m.app, "ROOT", launcher.BUILD):
             package = m.app.package()
         self.assertEqual(package, (launcher.ARCHIVE, launcher.JAR))
@@ -533,45 +631,69 @@ class LauncherTest(TestCase):
         self.enterContext(patch.object(m.nhn.Bridge, "_command", side_effect=AssertionError()))
         self.enterContext(patch.object(m.op, "merchant", side_effect=AssertionError()))
         self.enterContext(patch.object(m.op, "contacts", side_effect=AssertionError()))
-        self.enterContext(patch("builtins.input", return_value="MATCHED 2"))
-        approved = replace(self.enrollment, reviewed=launcher.fingerprint(),
-                           ledger_id=f"{self.book.identity.st_dev}:{self.book.identity.st_ino}",
-                           approval_digest=launcher.digest(copies[0]), credentials_digest=launcher.digest(copies[1]))
-        from trial_faults import exchange
+        self.enterContext(patch("builtins.input", side_effect=AssertionError()))
+        from trial_faults import database, exchange
         counter = self.root / "submissions.txt"
         counter.touch(exist_ok=False)
-        fixture = exchange(0, "ok", counter)
+        fixture = exchange(10, "lost", counter) if lost else exchange(0, "ok", counter)
         self.enterContext(patch.object(m.offline._Offline, "_command", type(fixture)._command))
         inbox, logs = m.app.Inbox(), []
 
         @contextmanager
         def application(fx, password):
             with m.app.synthetic(fx, password) as log:
-                logs.append(log)
+                logs.append((log, fx["sql"]))
                 yield SimpleNamespace(pid=int(m.app._listeners(19412)[0][1]), poll=lambda: None)
 
         def participant(*_):
             m.trial.slow_browser(self.root / "browser", inbox)
-            markers = logs[0].read_bytes().splitlines()
+            log, sql = logs[0]
+            if lost:
+                self.assertIsNone(inbox.order)
+                self.assertTrue(database(sql, 10, "lost", log))
+                return ""
+            markers = log.read_bytes().splitlines()
             for marker in (b"WI141_ISSUE", b"WI141_CHARGE", b"ATS_PC_RECEIPT_ACCEPTED"):
                 self.assertEqual(markers.count(marker), 1)
             self.assertNotIn(b"WI141_REFUSED", markers)
             return inbox.order
 
-        launcher._session(m, approved, self.bridge, m.app.GMAIL, self.book, m.edge.OFFLINE,
-                          application, participant, lambda relay: m.trial.Capture(relay, inbox))
+        def capture(relay):
+            return m.trial.Capture(relay, inbox)
+
+        if once:
+            self.direct_checkout(approved, application, participant, capture, lost)
+        else:
+            with patch("builtins.input", side_effect=["MATCHED 2"]):
+                launcher._session(m, approved, self.bridge, m.app.GMAIL, self.book, m.edge.OFFLINE,
+                                  application, participant, capture)
         self.assertEqual(counter.read_text("ascii").splitlines(), ["POST 1", "POST 10"])
         self.assertEqual(m.op.status(self.state), "CONSUMED_REVIEW_REQUIRED")
         self.assertFalse((self.state / "complete").exists())
         self.assertFalse(any(m.app._listeners(p) for p in m.op.PORTS))
         self.assertEqual(launcher.fingerprint(), approved.reviewed)
-        self.assertEqual((self.state / "matched").read_bytes(), m.db.MATCH)
+        if not lost:
+            self.assertEqual((self.state / "matched").read_bytes(), m.db.MATCH)
         self.assertTrue((self.state / "database/closed").is_file())
         with self.assertRaises(RuntimeError):
             self.book.take("TRIAL", launcher.RELEASE, self.day)
         with self.assertRaises(RuntimeError):
             m.op.reserve(self.state, m.db)
-        m.disposition.dispose(m, lambda: "DISPOSE PC15 MATCHED")
+        if once:
+            claim = m.once.snapshot(m, self.state)
+            self.assertEqual(set(claim), {"day", "release", "units", "reviewed", "identity", "digest"})
+            self.assertEqual((claim["units"], claim["day"], claim["reviewed"]), (2, self.day, approved.reviewed))
+            self.assertFalse(any(path.exists() for path in copies))
+            self.assertFalse(list(self.root.rglob("*.sqlite*")))
+            self.check_retained_direct(lost)
+            self.assertEqual(counter.read_text("ascii").splitlines(), ["POST 1", "POST 10"])
+            if lost:
+                return
+            with patch("builtins.input", return_value="DISPOSE PC15 MATCHED") as confirm:
+                launcher.once_operator(dispose=True)
+                confirm.assert_called_once()
+        else:
+            m.disposition.dispose(m, lambda: "DISPOSE PC15 MATCHED")
         self.assertFalse(any(path.exists() for path in copies))
         self.assertEqual(m.op.status(self.state), "MATCHED_LOCAL_CLEANUP_COMPLETE")
         for name in ("mail", "database"):
@@ -582,6 +704,15 @@ class LauncherTest(TestCase):
             m.op.reserve(self.state, m.db)
         with self.assertRaises(RuntimeError):
             self.book.take("TRIAL", launcher.RELEASE, self.day)
+        if once:
+            with self.assertRaises(RuntimeError):
+                launcher.once_operator()
+            with patch.object(m.op, "reserve", side_effect=AssertionError()), self.assertRaises(RuntimeError):
+                launcher._session(m, approved, self.bridge, m.app.GMAIL, m.once.Claim(m, approved),
+                                  m.edge.OFFLINE, application, participant)
+            self.assertEqual(m.once.snapshot(m, self.state), claim)
+            self.assertFalse(list(self.root.rglob("*.sqlite*")))
+            self.assertEqual(counter.read_text("ascii").splitlines(), ["POST 1", "POST 10"])
 
 
 if __name__ == "__main__":

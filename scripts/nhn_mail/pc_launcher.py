@@ -34,7 +34,7 @@ FIXTURES = {
     HERE / "trial_faults.py": "4d3a502fcded74634dcedb42b95df70c20249308d375d177f80b40a1e37974b5",
 }
 FILES = (
-    *FIXTURES, HERE / "test_pc_launcher.py",
+    *FIXTURES, HERE / "test_pc_launcher.py", HERE / "pc_once.py", HERE / "test_pc_once.py",
     *(HERE / name for name in ("pc_launcher.py", "pc_approval.py", "pc_disposition.py",
         "pc_candidate.py", "nhn_bridge.py",
         "vps_smtp.py", "package_runner.py", "trial.py", "offline_bridge.py")),
@@ -88,11 +88,12 @@ def modules():
     import pc_approval
     import pc_candidate
     import pc_disposition
+    import pc_once
     import trial
     from scripts.validation.sales_pc import pc_database, pc_operator
     return SimpleNamespace(nhn=nhn_bridge, offline=offline_bridge, mail=pc_candidate, trial=trial, app=trial.pc,
                            edge=trial.edge, db=pc_database, op=pc_operator,
-                           approval=pc_approval, disposition=pc_disposition)
+                           approval=pc_approval, disposition=pc_disposition, once=pc_once)
 
 
 @dataclass(frozen=True, repr=False)
@@ -110,6 +111,7 @@ class Enrollment:
     approval_digest: str = ""
     credentials_digest: str = ""
     ledger_id: str = ""
+    once: bool = False
 
 
 def validate(mod, enrollment, bridge, recipient, book):
@@ -117,15 +119,22 @@ def validate(mod, enrollment, bridge, recipient, book):
     require(e.sender_verified is True and e.billing_verified is True
             and type(e.incremental_krw) is int and e.incremental_krw == 0
             and e.day == datetime.now(mod.mail.monitor.KST).date().isoformat()
-            and book.host == bridge.route == "TRIAL" and book.plan.reconciled is True
-            and book.plan.month == e.day[:7] and book.plan.spent[3] == 0
-            and book.plan.allocation[3] == 2 and e.binding == bridge.binding
+            and book.host == bridge.route == "TRIAL" and e.binding == bridge.binding
             and re.fullmatch(r"[a-z0-9._%+-]{1,64}@gmail\.com", recipient)
             and not recipient.startswith(".") and ".." not in recipient and ".@" not in recipient
             and e.recipient_pin == bridge.trial_pin == mod.op.digest(recipient)
             and bridge.dist == DIST and bridge.java == JAVA
             and mod.app.RELEASE == mod.edge.ID == mod.db.RELEASE == RELEASE)
-    book.plan.validate()
+    if e.once:
+        require(e.once is True and type(book) is mod.once.Claim and book.enrollment == e
+                and book.mod is mod and book.path == mod.op.run_state() / mod.once.FILE
+                and not (e.ledger_id or e.approval_digest or e.credentials_digest)
+                and all(mod.mail.monitor.exact(getattr(e, name)) for name in mod.once.PINS))
+        mod.once.unmixed(mod, book.path.parent.parent, e.day)
+    else:
+        require(book.plan.reconciled is True and book.plan.month == e.day[:7]
+                and book.plan.spent[3] == 0 and book.plan.allocation[3] == 2)
+        book.plan.validate()
     require(e.reviewed == fingerprint() and mod.edge.assets())
     require(all(digest(DIST / p) == expected for p, expected in mod.nhn._JARS.items()))
 
@@ -150,6 +159,8 @@ class CheckoutWindow:
         self.expiry = time.monotonic() + 1800
         self.closed = Event()
         self.sending = Lock()
+        self.signup_started = False
+        self.signup_accepted = Event()
 
     def close(self):
         self.closed.set()
@@ -162,7 +173,12 @@ class CheckoutWindow:
             with self.sending:
                 require(not self.closed.is_set() and time.monotonic() < self.expiry)
                 self.current()
-                if relay is not None:
+                if relay is None:
+                    # Claim signup before forwarding. A lost HTTP reply cannot reopen it.
+                    require(not self.signup_started)
+                    self.signup_started = True
+                else:
+                    require(self.signup_accepted.is_set())
                     relay.check_verification()
                 require(not self.closed.is_set() and time.monotonic() < self.expiry)
                 dispatch()
@@ -181,7 +197,15 @@ def guarded_handler(mod, window):
     class Handler(mod.trial.Handler):
         def _dispatch(self):
             self.started = time.monotonic()
-            return super()._dispatch()
+            result = super()._dispatch()
+            if self.command == "POST" and self.path == "/api/users":
+                require(result[0] == 201)
+                user = mod.edge._json(result[2]).get("data")
+                require(type(user) is dict and type(user.get("id")) is int and user["id"] == 3
+                        and user.get("role") == "USER" and user.get("userType") == "INDIVIDUAL"
+                        and type(user.get("email")) is str and mod.op.digest(user["email"]) == self.server.recipient)
+                window.signup_accepted.set()
+            return result
 
         def _send_upstream(self, conn, target, body, forward):
             send = super()._send_upstream
@@ -264,9 +288,24 @@ def external_review(mod=None):
     return mod.approval.review(mod, sys.modules[__name__], pin)
 
 
-def current_review(mod, enrollment, recipient, *, claimed=False):
+ONCE_REVIEW = HERE / "reviewed.sha256"
+
+
+def trusted_once():
+    # Same public review format as pc_operator, separate artifact set. Never self-enroll.
+    require(ONCE_REVIEW.lstat().st_size <= 66)
+    before = digest(ONCE_REVIEW)
+    pin = ONCE_REVIEW.read_text("ascii").strip()
+    require(re.fullmatch("[0-9a-f]{64}", pin) and before == digest(ONCE_REVIEW))
+    return pin
+
+
+def current_review(mod, enrollment, recipient, *, claimed=False, claim=None):
     require(enrollment.reviewed == fingerprint())
-    if recipient != mod.app.GMAIL:
+    if enrollment.once and recipient != mod.app.GMAIL:
+        require(trusted_once() == enrollment.reviewed)
+        mod.once.check_pins(mod, enrollment, recipient)
+    elif recipient != mod.app.GMAIL:
         current, _ = external_review(mod)
         require(current == enrollment and current.sender_verified is True and current.billing_verified is True
                 and type(current.incremental_krw) is int and current.incremental_krw == 0
@@ -277,13 +316,18 @@ def current_review(mod, enrollment, recipient, *, claimed=False):
         state = mod.op.run_state()
         require(mod.op.status(state) == "CONSUMED_REVIEW_REQUIRED"
                 and mod.mail.monitor.file_bytes(state / "consumed", 1) == b"1")
+        if enrollment.once:
+            require(type(claim) is mod.once.Claim and claim.mod is mod and claim.enrollment == enrollment
+                    and claim.path == state / mod.once.FILE)
+            claim.snapshot()
+            require(enrollment.day == mod.once.today(mod))
 
 
 @contextmanager
-def application(mod, fx, password, recipient, keys, enrollment):
+def application(mod, fx, password, recipient, keys, enrollment, *, claim=None):
     """Start only the paired JAR. Standalone readiness uses inert TEST values."""
     op, app = mod.op, mod.app
-    current_review(mod, enrollment, recipient, claimed=True)
+    current_review(mod, enrollment, recipient, claimed=True, claim=claim)
     env = {}
     for role, prefix in (("CLIENT", "ck"), ("SECRET", "sk")):
         name = "ATS_PC_" + role
@@ -307,7 +351,7 @@ def application(mod, fx, password, recipient, keys, enrollment):
                "-Djava.io.tmpdir=" + str(database), "-Dfile.encoding=UTF-8", "-XX:-CreateCoredumpOnCrash",
                "-jar", str(local), "--pc-test"]
     require(digest(local) == JAR)
-    current_review(mod, enrollment, recipient, claimed=True)
+    current_review(mod, enrollment, recipient, claimed=True, claim=claim)
     with subprocess.Popen(command, cwd=database, env=env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
         env.clear()
@@ -359,12 +403,62 @@ def operator():
         keys.clear()
 
 
+def once_operator(*, dispose=False):
+    require(sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode
+            and not sys.flags.optimize)
+    reviewed = trusted_once()
+    require(reviewed == fingerprint())
+    mod = modules()
+    op = mod.op
+    op.tty()
+    state = op.run_state()
+    mod.approval._folder(mod, state.parent)
+    if dispose:
+        require(op.status(state) == "CONSUMED_REVIEW_REQUIRED"
+                and mod.once.snapshot(mod, state)["reviewed"] == reviewed)
+
+        def confirm():
+            answer = input("대조한 PC 시험 자료만 정리합니다. DISPOSE PC15 MATCHED 입력 > ")
+            require(trusted_once() == reviewed == fingerprint()
+                    and mod.once.snapshot(mod, state)["reviewed"] == reviewed)
+            return answer
+
+        mod.disposition.dispose(mod, confirm, once=True)
+        return
+    require(op.status(state) == "UNUSED" and not any(mod.app._listeners(p) for p in op.PORTS))
+    mod.once.unmixed(mod, state.parent, mod.once.today(mod))
+    day = mod.once.confirm(mod)
+    bridge, recipient = mod.once.provision(mod, sys.modules[__name__], day)
+    keys = op.merchant(state.parent)
+    try:
+        enrollment = Enrollment(reviewed, day, bridge.trial_pin, bridge.binding, True, True, 0,
+                                client_pin=keys["ATS_PC_CLIENT_SHA256"],
+                                secret_pin=keys["ATS_PC_SECRET_SHA256"], once=True)
+        book = mod.once.Claim(mod, enrollment)
+        op.supervise_children()
+
+        def start(fx, password):
+            return application(mod, fx, password, recipient, keys, enrollment, claim=book)
+
+        _session(mod, enrollment, bridge, recipient, book,
+                 enrollment.client_pin, start, op.instructions)
+    finally:
+        keys.clear()
+
+
 def _session(mod, enrollment, bridge, recipient, book, client_pin, application, participant,
              wrap_relay=lambda relay: relay):
     """Internal shared session. No credential lookup, cleanup, provider polling or retry."""
     # Do not accept a network-capable Bridge even via a direct call.
     if type(bridge) is mod.offline._Offline:
         require(recipient == mod.app.GMAIL and client_pin == mod.edge.OFFLINE)
+        if enrollment.once:
+            require(client_pin == enrollment.client_pin
+                    and enrollment.secret_pin == mod.op.digest("test_sk_offline_stub"))
+    elif enrollment.once:
+        require(type(bridge) is mod.nhn.Bridge and recipient != mod.app.GMAIL
+                and client_pin == enrollment.client_pin and client_pin != mod.edge.OFFLINE)
+        current_review(mod, enrollment, recipient)
     else:
         require(external_review(mod)[0] == enrollment and type(bridge) is mod.nhn.Bridge
                 and recipient != mod.app.GMAIL and client_pin != mod.edge.OFFLINE
@@ -387,7 +481,7 @@ def _session(mod, enrollment, bridge, recipient, book, client_pin, application, 
 
         def review():
             require(op.run_state() == state)
-            current_review(mod, enrollment, recipient, claimed=True)
+            current_review(mod, enrollment, recipient, claimed=True, claim=book)
 
         approval = mod.mail.Approval("TRIAL", enrollment.binding, enrollment.recipient_pin,
                                      enrollment.day, units, RELEASE, True, RELEASE)
@@ -428,13 +522,17 @@ def main(args):
     if args == ["--fingerprint"] and isolated:
         print(fingerprint())
         return 0
-    if args == ["--run"] and isolated:
+    if args in (["--run"], ["--once"], ["--dispose-once"]) and isolated:
         try:
-            operator()
+            if args == ["--run"]:
+                operator()
+            else:
+                once_operator(dispose=args == ["--dispose-once"])
         except BaseException:
             print("PC15 NHN HOLD")
             return 2
-        print("PC15 NHN MATCHED · RETAINED FOR REVIEW")
+        print("PC15 NHN LOCAL DISPOSITION COMPLETE" if args == ["--dispose-once"]
+              else "PC15 NHN MATCHED · RETAINED FOR REVIEW")
         return 0
     # No approved operator enrollment or protected NHN credential source exists.
     # No CLI argument, environment override or digest can activate an external trial.
