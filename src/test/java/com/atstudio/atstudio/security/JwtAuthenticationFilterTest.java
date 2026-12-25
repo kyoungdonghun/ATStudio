@@ -4,6 +4,8 @@ import com.atstudio.atstudio.entity.enums.UserRole;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -13,6 +15,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.never;
@@ -90,6 +93,50 @@ class JwtAuthenticationFilterTest {
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
         assertThat(response.getHeader("X-Token-Expired")).isNull();
         verify(filterChain).doFilter(request, response);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "GET, /api/questions/17/attachments/4, true",
+            "GET, /api/company-certifications/7/documents/93, true",
+            "POST, /api/questions/17/attachments/4, false",
+            "GET, /api/questions/17, false",
+            "GET, /api/tracks/1/download, false"
+    })
+    void streamingAuthenticationSurvivesOnlyTheSameRequest(String method, String path, boolean streaming)
+            throws Exception {
+        var repository = new RequestAttributeSecurityContextRepository();
+        var request = bearerRequest("stream");
+        request.setMethod(method);
+        request.setContextPath("/test");
+        request.setRequestURI("/test" + path);
+        var user = CustomUserDetails.builder().id(7L).email("user@example.invalid")
+                .password("encoded").role(UserRole.USER).build();
+        when(jwtTokenProvider.validateAccessToken("stream")).thenReturn(TokenValidationResult.VALID);
+        when(jwtTokenProvider.getUserID("stream")).thenReturn(7L);
+        when(userDetailsService.loadUserById(7L)).thenReturn(user);
+
+        filter.doFilter(request, new MockHttpServletResponse(), filterChain);
+        SecurityContextHolder.clearContext();
+        request.setDispatcherType(jakarta.servlet.DispatcherType.ASYNC);
+        assertThat(repository.containsContext(request)).isEqualTo(streaming);
+        if (streaming) {
+            var restored = repository.loadDeferredContext(request).get().getAuthentication();
+            assertThat(restored.getPrincipal()).isSameAs(user);
+            assertThat(restored.getAuthorities()).isEqualTo(user.getAuthorities());
+        }
+        assertThat(request.getSession(false)).isNull();
+        assertThat(repository.containsContext(new MockHttpServletRequest(method, path))).isFalse();
+    }
+
+    @Test
+    void expiredStreamingRequestHasNoDispatchIdentity() throws Exception {
+        var request = bearerRequest("expired");
+        request.setMethod("GET");
+        request.setRequestURI("/api/questions/17/attachments/4");
+        when(jwtTokenProvider.validateAccessToken("expired")).thenReturn(TokenValidationResult.EXPIRED);
+        filter.doFilter(request, new MockHttpServletResponse(), filterChain);
+        assertThat(new RequestAttributeSecurityContextRepository().containsContext(request)).isFalse();
     }
 
     @Test

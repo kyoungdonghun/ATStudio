@@ -1,0 +1,12 @@
+gradle.rootProject { root ->
+    root.afterEvaluate {
+        root.layout.buildDirectory.set(root.layout.projectDirectory.dir('build/WI-20261225-ATS-003/repair'))
+        root.tasks.named('bootJar') { destinationDirectory.set(root.layout.buildDirectory.dir('libs')) }
+        root.tasks.named('test') {
+            environment 'HELD_TRACK_BUILD_DIR', root.layout.buildDirectory.get().asFile.absolutePath
+            testLogging { exceptionFormat = 'full' }
+            def pass = ['PATH','SystemRoot','WINDIR','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA','ProgramFiles','ProgramFiles(x86)']
+            setEnvironment(System.getenv().findAll { key, value -> pass.any { it.equalsIgnoreCase(key) } })
+        }
+    }
+}

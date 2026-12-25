@@ -14,14 +14,21 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.regex.Pattern;
 
 @Component
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    private static final Pattern PRIVATE_STREAM = Pattern.compile(
+            "/api/(?:questions/[0-9]+/attachments|company-certifications/[0-9]+/documents)/[0-9]+");
+    private static final RequestAttributeSecurityContextRepository REQUEST_CONTEXT =
+            new RequestAttributeSecurityContextRepository();
 
     private final JwtTokenProvider jwtTokenProvider;
     private final CustomUserDetailsService userDetailsService;
@@ -114,6 +121,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
                 authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
                 SecurityContextHolder.getContext().setAuthentication(authentication);
+                // StreamingResponseBody finishes on a second dispatch of this request.
+                // Keep its verified identity request-local so authorization runs again without a session.
+                if (!B2TestRelease.packaged() && "GET".equals(request.getMethod())
+                        && PRIVATE_STREAM.matcher(request.getRequestURI()
+                                .substring(request.getContextPath().length())).matches()) {
+                    REQUEST_CONTEXT.saveContext(SecurityContextHolder.getContext(), request, response);
+                }
             } catch (UsernameNotFoundException deactivatedOrRemoved) {
                 SecurityContextHolder.clearContext();
             }
