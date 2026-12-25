@@ -210,13 +210,17 @@ class _Handler(BaseHTTPRequestHandler):
                 return 200, 'application/json', caps
             require(conn.sock is not None)
             conn.auto_open = False
-            conn.request(self.command, target, body, forward)
+            self._send_upstream(conn, target, body, forward)
             status, payload = _read(conn)
             if not 200 <= status < 300:
                 return (status if 400 <= status < 600 else 502), 'application/json', b'{}'
             return status, 'application/json', payload
         finally:
             conn.close()
+
+    def _send_upstream(self, conn, target, body, forward):
+        # An owning launcher can recheck its session after preflight on this socket.
+        conn.request(self.command, target, body, forward)
 
 
 class _Edge(ThreadingHTTPServer):
